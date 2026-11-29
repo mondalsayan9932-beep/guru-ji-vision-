@@ -27,6 +27,10 @@ import {
   buildMergedShopPayload,
   computeSyncUpsertPlan
 } from "./women-nearby-sync.js";
+import {
+  DEFAULT_HOME_PROMO_BANNER,
+  normalizeHomePromoBanner
+} from "./iywf-banner.js";
 
 const FB_CDN = "https://www.gstatic.com/firebasejs/10.14.1";
 
@@ -449,7 +453,7 @@ class FirebaseService {
   unsubscribePrivate() {
     const publicKeys = new Set([
       "studyMaterials", "quizzes", "careerOpportunities", "communityPosts",
-      "announcements", "meetings", "professors", "appSettings", "firestoreMarketPrices",
+      "announcements", "meetings", "professors", "appSettings", "homePromoBanner", "firestoreMarketPrices",
       "agricultureSchemes", "universitySyllabi", "discoveredStudyResources", "mockTests",
       "nearbyServiceListings", "nearbySyncMeta"
     ]);
@@ -653,7 +657,7 @@ class FirebaseService {
       "announcements", "meetings", "professors", "firestoreMarketPrices", "agricultureSchemes",
       "universitySyllabi", "discoveredStudyResources", "mockTests",
       "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
-      "shgDirectoryListings", "appSettings"
+      "shgDirectoryListings", "appSettings", "homePromoBanner"
     ];
     // Prevent duplicate tear-down and re-subscription when the public query scope has not changed
     if (this.publicSubScopeKey === scopeKey && requiredPublicKeys.every((k) => this.activeUnsubs.has(k))) {
@@ -936,6 +940,15 @@ class FirebaseService {
     this.setSub("appSettings", onSnapshot(doc(this.db, "appSettings", "global"), (snap) => {
       if (snap.exists()) {
         onUpdate("appSettings", { ...DEFAULT_APP_SETTINGS, ...snap.data() }, true);
+      }
+    }, () => {}));
+
+    // Home Promo Banner (/app_settings/home_promo_banner — public read, Admin write)
+    this.setSub("homePromoBanner", onSnapshot(doc(this.db, "app_settings", "home_promo_banner"), (snap) => {
+      if (snap.exists()) {
+        onUpdate("homePromoBanner", normalizeHomePromoBanner(snap.data()), true);
+      } else {
+        onUpdate("homePromoBanner", normalizeHomePromoBanner(DEFAULT_HOME_PROMO_BANNER), true);
       }
     }, () => {}));
   }
@@ -2360,6 +2373,23 @@ class FirebaseService {
       iywfScene1Image: String(settings.iywfScene1Image || "").trim().slice(0, 400),
       iywfScene2Image: String(settings.iywfScene2Image || "").trim().slice(0, 400),
       iywfScene3Image: String(settings.iywfScene3Image || "").trim().slice(0, 400),
+      updatedAt: serverTimestamp()
+    });
+  }
+
+  async saveHomePromoBanner(rawConfig) {
+    if (!this.ready) throw new Error("Firebase is not connected. Check your internet connection.");
+    const { doc, setDoc, serverTimestamp } = this.mods.fsMod;
+    const normalized = normalizeHomePromoBanner(rawConfig);
+    await setDoc(doc(this.db, "app_settings", "home_promo_banner"), {
+      enabled: Boolean(normalized.enabled),
+      ctaText: normalized.ctaText,
+      slides: normalized.slides.map((s) => ({
+        imageUrl: s.imageUrl,
+        badge: s.badge,
+        title: s.title,
+        subtitle: s.subtitle
+      })),
       updatedAt: serverTimestamp()
     });
   }

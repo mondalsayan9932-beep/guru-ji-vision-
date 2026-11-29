@@ -285,165 +285,145 @@ button, a.gv-btn, select, input[type="submit"] {
 }
 
 /* ============================================================================
-   INTERNATIONAL YEAR OF THE WOMAN FARMER 2026 — COMPACT ANIMATED HOME BANNER
-   Lightweight GPU-composited 3-scene CSS loop (15s cycle), zero audio,
-   strictly contained inside banner boundaries with prefers-reduced-motion fallback.
+   INTERNATIONAL YEAR OF THE WOMAN FARMER 2026 — COMPACT HOME PROMO BANNER
+   Compact (~154px mobile / ~175px desktop), rounded-2xl, green-white-gold theme,
+   full-bleed slide image + dark forest-green gradient scrim, 4s smooth auto-fade,
+   clickable manual dot indicators, and prefers-reduced-motion accessibility.
    ============================================================================ */
-.iywf-banner {
+.iywf-promo-banner {
   position: relative;
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
   width: 100%;
-  min-height: 148px;
-  border-radius: 1.25rem;
+  height: 154px;
+  border-radius: 1rem;
   overflow: hidden;
-  background: linear-gradient(125deg, #0D3B22 0%, #14532D 46%, #166534 80%, #15803D 100%);
-  border: 1px solid rgba(251, 191, 36, 0.42);
-  box-shadow: 0 12px 26px -14px rgba(20, 83, 45, 0.45), inset 0 1px 0 rgba(254, 243, 199, 0.22);
+  background: linear-gradient(125deg, #052E16 0%, #14532D 55%, #166534 100%);
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  box-shadow: 0 12px 26px -14px rgba(20, 83, 45, 0.48), inset 0 1px 0 rgba(254, 243, 199, 0.24);
   color: #FFFFFF;
   isolation: isolate;
 }
 
-.iywf-banner::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(circle at 92% 14%, rgba(251, 191, 36, 0.18), transparent 46%);
-  pointer-events: none;
-  z-index: 0;
-}
-
-.iywf-visual-pane {
-  position: relative;
-  flex: 0 0 34%;
-  min-width: 112px;
-  max-width: 152px;
-  overflow: hidden;
-  background: linear-gradient(150deg, #064E3B 0%, #14532D 55%, #15803D 100%);
-  border-right: 1px solid rgba(254, 243, 199, 0.18);
-  z-index: 1;
-}
-
-.iywf-scene-layer {
+.iywf-promo-slide {
   position: absolute;
   inset: 0;
   opacity: 0;
-  will-change: opacity, transform;
+  transition: opacity 700ms ease-in-out, transform 4200ms ease-out;
+  transform: scale(1.03);
+  z-index: 1;
+  pointer-events: none;
 }
 
-.iywf-scene-layer img {
+.iywf-promo-slide.is-active {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.iywf-promo-slide img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center 22%;
+  object-position: center 26%;
   display: block;
 }
 
-.iywf-scene-1 {
-  animation: iywfScene1 15s ease-in-out infinite;
-}
-
-.iywf-scene-2 {
-  animation: iywfScene2 15s ease-in-out infinite;
-}
-
-.iywf-scene-3 {
-  animation: iywfScene3 15s ease-in-out infinite;
-}
-
-.iywf-visual-scrim {
+.iywf-promo-scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(6, 46, 22, 0.12) 0%, rgba(6, 46, 22, 0.28) 54%, rgba(5, 36, 18, 0.90) 100%);
-  pointer-events: none;
   z-index: 2;
-}
-
-.iywf-scene-caption-wrap {
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 15px;
-  min-height: 24px;
-  z-index: 3;
   pointer-events: none;
+  background:
+    linear-gradient(96deg, rgba(5, 46, 22, 0.92) 0%, rgba(13, 59, 34, 0.80) 48%, rgba(6, 78, 59, 0.44) 84%, rgba(5, 46, 22, 0.56) 100%),
+    linear-gradient(180deg, rgba(5, 46, 22, 0.14) 0%, rgba(5, 46, 22, 0.42) 100%);
 }
 
-.iywf-scene-caption {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  opacity: 0;
-  will-change: opacity, transform;
-}
-
-.iywf-scene-caption-1 {
-  animation: iywfCaption1 15s ease-in-out infinite;
-}
-
-.iywf-scene-caption-2 {
-  animation: iywfCaption2 15s ease-in-out infinite;
-}
-
-.iywf-scene-caption-3 {
-  animation: iywfCaption3 15s ease-in-out infinite;
-}
-
-.iywf-scene-dots {
-  position: absolute;
-  left: 7px;
-  right: 7px;
-  bottom: 6px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  z-index: 3;
-  pointer-events: none;
-}
-
-.iywf-scene-dot {
-  height: 3px;
-  flex: 1 1 0;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.28);
-  overflow: hidden;
+.iywf-promo-inner {
   position: relative;
-}
-
-.iywf-scene-dot > span {
-  display: block;
-  width: 100%;
+  z-index: 3;
   height: 100%;
-  border-radius: 999px;
-  background: #FCD34D;
-  transform-origin: left center;
-  opacity: 0.25;
-}
-
-.iywf-dot-1 > span { animation: iywfDot1 15s linear infinite; }
-.iywf-dot-2 > span { animation: iywfDot2 15s linear infinite; }
-.iywf-dot-3 > span { animation: iywfDot3 15s linear infinite; }
-
-.iywf-content-pane {
-  position: relative;
-  z-index: 1;
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 9px 11px;
+  padding: 12px 14px 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  gap: 6px;
+}
+
+.iywf-promo-copy-stack {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.iywf-promo-copy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 550ms ease-in-out, transform 550ms ease-out;
+  pointer-events: none;
+}
+
+.iywf-promo-copy.is-active {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.iywf-promo-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.iywf-dot-list {
+  display: inline-flex;
+  align-items: center;
   gap: 4px;
 }
 
-.iywf-cta-btn {
+.iywf-dot-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 4px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.iywf-dot-pill {
+  display: block;
+  width: 8px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.45);
+  transition: width 260ms ease, background-color 260ms ease;
+}
+
+.iywf-dot-btn.is-active .iywf-dot-pill {
+  width: 24px;
+  background: #FCD34D;
+  box-shadow: 0 0 8px rgba(252, 211, 77, 0.6);
+}
+
+.iywf-dot-btn:focus-visible {
+  outline: 2px solid #FDE68A;
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+
+.iywf-promo-cta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 40px;
+  min-height: 36px;
   padding: 6px 12px;
   border-radius: 0.75rem;
   background: linear-gradient(135deg, #FEF3C7 0%, #FCD34D 100%);
@@ -451,146 +431,50 @@ button, a.gv-btn, select, input[type="submit"] {
   font-weight: 800;
   font-size: 11.5px;
   line-height: 1.15;
-  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.4);
   transition: transform 0.16s ease, filter 0.16s ease;
   white-space: nowrap;
 }
 
-.iywf-cta-btn:hover {
+.iywf-promo-cta:hover {
   filter: brightness(1.04);
   transform: translateY(-1px);
 }
 
-.iywf-cta-btn:focus-visible {
+.iywf-promo-cta:focus-visible {
   outline: 2px solid #FDE68A;
   outline-offset: 2px;
 }
 
 @media (min-width: 640px) {
-  .iywf-banner {
-    min-height: 158px;
-    border-radius: 1.5rem;
+  .iywf-promo-banner {
+    height: 175px;
   }
-  .iywf-visual-pane {
-    flex: 0 0 34%;
-    max-width: 300px;
+  .iywf-promo-inner {
+    padding: 16px 22px 13px;
   }
-  .iywf-scene-caption-wrap {
-    left: 12px;
-    right: 12px;
-    bottom: 18px;
-  }
-  .iywf-scene-dots {
-    left: 12px;
-    right: 12px;
-    bottom: 8px;
-  }
-  .iywf-content-pane {
-    padding: 13px 18px;
-    gap: 5px;
-  }
-  .iywf-cta-btn {
+  .iywf-promo-cta {
+    min-height: 40px;
     padding: 8px 16px;
     font-size: 12.5px;
   }
 }
 
-@media (min-width: 1024px) {
-  .iywf-visual-pane {
-    flex: 0 0 35%;
-    max-width: 360px;
-  }
-  .iywf-content-pane {
-    padding: 14px 22px;
-  }
-}
-
-/* 3-Scene Smooth Looping Keyframes (5s per scene, gentle fade + subtle zoom) */
-@keyframes iywfScene1 {
-  0%      { opacity: 1; transform: scale(1.00); }
-  28%     { opacity: 1; transform: scale(1.05); }
-  34%     { opacity: 0; transform: scale(1.06); }
-  94%     { opacity: 0; transform: scale(1.00); }
-  100%    { opacity: 1; transform: scale(1.00); }
-}
-
-@keyframes iywfScene2 {
-  0%, 28% { opacity: 0; transform: scale(1.00); }
-  34%     { opacity: 1; transform: scale(1.01); }
-  61%     { opacity: 1; transform: scale(1.05); }
-  67%     { opacity: 0; transform: scale(1.06); }
-  100%    { opacity: 0; transform: scale(1.00); }
-}
-
-@keyframes iywfScene3 {
-  0%, 61% { opacity: 0; transform: scale(1.00); }
-  67%     { opacity: 1; transform: scale(1.01); }
-  94%     { opacity: 1; transform: scale(1.05); }
-  100%    { opacity: 0; transform: scale(1.06); }
-}
-
-@keyframes iywfCaption1 {
-  0%      { opacity: 1; transform: translateY(0); }
-  28%     { opacity: 1; transform: translateY(0); }
-  33%     { opacity: 0; transform: translateY(-4px); }
-  95%     { opacity: 0; transform: translateY(5px); }
-  100%    { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes iywfCaption2 {
-  0%, 29% { opacity: 0; transform: translateY(5px); }
-  34%     { opacity: 1; transform: translateY(0); }
-  61%     { opacity: 1; transform: translateY(0); }
-  66%     { opacity: 0; transform: translateY(-4px); }
-  100%    { opacity: 0; transform: translateY(5px); }
-}
-
-@keyframes iywfCaption3 {
-  0%, 62% { opacity: 0; transform: translateY(5px); }
-  67%     { opacity: 1; transform: translateY(0); }
-  94%     { opacity: 1; transform: translateY(0); }
-  99%     { opacity: 0; transform: translateY(-4px); }
-  100%    { opacity: 0; transform: translateY(5px); }
-}
-
-@keyframes iywfDot1 {
-  0%, 32% { opacity: 1; transform: scaleX(1); }
-  34%, 99% { opacity: 0.25; transform: scaleX(0.35); }
-  100% { opacity: 1; transform: scaleX(1); }
-}
-
-@keyframes iywfDot2 {
-  0%, 32% { opacity: 0.25; transform: scaleX(0.35); }
-  34%, 65% { opacity: 1; transform: scaleX(1); }
-  67%, 100% { opacity: 0.25; transform: scaleX(0.35); }
-}
-
-@keyframes iywfDot3 {
-  0%, 65% { opacity: 0.25; transform: scaleX(0.35); }
-  67%, 98% { opacity: 1; transform: scaleX(1); }
-  100% { opacity: 0.25; transform: scaleX(0.35); }
-}
-
-/* Reduced-motion accessibility: show Scene 1 cleanly as a static banner */
 @media (prefers-reduced-motion: reduce) {
-  .iywf-scene-1, .iywf-scene-2, .iywf-scene-3,
-  .iywf-scene-caption-1, .iywf-scene-caption-2, .iywf-scene-caption-3,
-  .iywf-dot-1 > span, .iywf-dot-2 > span, .iywf-dot-3 > span {
-    animation: none !important;
+  .iywf-promo-slide,
+  .iywf-promo-copy,
+  .iywf-dot-pill {
+    transition: none !important;
     transform: none !important;
   }
-  .iywf-scene-1, .iywf-scene-caption-1 { opacity: 1 !important; }
-  .iywf-scene-2, .iywf-scene-3,
-  .iywf-scene-caption-2, .iywf-scene-caption-3 { opacity: 0 !important; }
-  .iywf-dot-1 > span { opacity: 1 !important; }
 }
 
 @media (prefers-color-scheme: dark) {
-  .iywf-banner {
-    background: linear-gradient(125deg, #0D3B22 0%, #14532D 46%, #166534 80%, #15803D 100%);
+  .iywf-promo-banner {
+    background: linear-gradient(125deg, #052E16 0%, #14532D 55%, #166534 100%);
     color: #FFFFFF;
   }
-  .iywf-cta-btn {
+  .iywf-promo-cta {
     background: linear-gradient(135deg, #FEF3C7 0%, #FCD34D 100%);
     color: #14532D;
   }

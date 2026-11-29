@@ -42,6 +42,12 @@ import { mergeSkillPrograms } from "./skill-zone-data.js";
 import { renderSkillZoneWorkspace } from "./skill-zone-ui.js";
 import { computePublishedNearbyCategoryCounts, formatShopCountLabel } from "./women-nearby-data.js";
 import { renderNearbyServicesView } from "./women-nearby-ui.js";
+import {
+  buildHomePromoBannerSignature,
+  mountHomePromoBannerController,
+  normalizeHomePromoBanner,
+  renderHomePromoBanner
+} from "./iywf-banner.js";
 
 const GREEN_HEAVEN_LOGO_SVG = `
   <span class="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-[#14532D] to-[#15803D] text-[#DCFCE7] shadow-sm shrink-0" aria-hidden="true">
@@ -147,184 +153,6 @@ function renderGreenHeavenCompactCard() {
   `;
 }
 
-const IYWF_ALLOWED_ROUTES = new Set([
-  "women-farmer",
-  "farmer-zone",
-  "skill-zone",
-  "student-zone",
-  "community"
-]);
-
-const IYWF_FALLBACK_VISUAL_SVG = `
-  <svg class="absolute inset-0 w-full h-full pointer-events-none select-none" viewBox="0 0 360 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <defs>
-      <linearGradient id="iywfSky" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#064E3B"/>
-        <stop offset="55%" stop-color="#14532D"/>
-        <stop offset="100%" stop-color="#15803D"/>
-      </linearGradient>
-      <radialGradient id="iywfSun" cx="76%" cy="22%" r="36%">
-        <stop offset="0%" stop-color="#FDE68A" stop-opacity="0.72"/>
-        <stop offset="55%" stop-color="#F59E0B" stop-opacity="0.22"/>
-        <stop offset="100%" stop-color="#14532D" stop-opacity="0"/>
-      </radialGradient>
-    </defs>
-    <rect width="360" height="220" fill="url(#iywfSky)"/>
-    <rect width="360" height="220" fill="url(#iywfSun)"/>
-    <path d="M0 156 C 85 128, 175 170, 260 138 C 308 122, 336 128, 360 120 L 360 220 L 0 220 Z" fill="#22C55E" fill-opacity="0.24"/>
-    <path d="M0 182 C 95 162, 195 196, 360 156 L 360 220 L 0 220 Z" fill="#15803D" fill-opacity="0.55"/>
-    <g stroke="#DCFCE7" stroke-opacity="0.34" stroke-width="1.6" fill="none" stroke-linecap="round">
-      <path d="M62 150 Q 64 118 52 94"/>
-      <path d="M62 126 Q 74 114 82 118"/>
-      <path d="M58 112 Q 48 104 42 108"/>
-      <path d="M112 156 Q 114 128 104 108"/>
-      <path d="M112 136 Q 124 126 130 130"/>
-    </g>
-  </svg>
-`;
-
-function resolveIywfImageUrl(rawUrl, fallbackPath) {
-  const trimmed = String(rawUrl || "").trim();
-  if (!trimmed) return fallbackPath;
-  if (/^\.\/assets\/images\/[a-zA-Z0-9._-]+$/.test(trimmed)) return trimmed;
-  const validated = safeUrl(trimmed);
-  return validated || fallbackPath;
-}
-
-function resolveIywfCtaRoute(rawRoute) {
-  const candidate = String(rawRoute || "").trim();
-  return IYWF_ALLOWED_ROUTES.has(candidate) ? candidate : "women-farmer";
-}
-
-function getIywfBannerConfig(settings = {}) {
-  const merged = { ...DEFAULT_APP_SETTINGS, ...(settings || {}) };
-  return {
-    enabled: merged.iywfBannerEnabled !== false,
-    headline: String(merged.iywfBannerHeadline || DEFAULT_APP_SETTINGS.iywfBannerHeadline).trim() || DEFAULT_APP_SETTINGS.iywfBannerHeadline,
-    subtext: String(merged.iywfBannerSubtext || DEFAULT_APP_SETTINGS.iywfBannerSubtext).trim() || DEFAULT_APP_SETTINGS.iywfBannerSubtext,
-    ctaText: String(merged.iywfBannerCtaText || DEFAULT_APP_SETTINGS.iywfBannerCtaText).trim() || DEFAULT_APP_SETTINGS.iywfBannerCtaText,
-    ctaRoute: resolveIywfCtaRoute(merged.iywfBannerCtaRoute),
-    scene1Img: resolveIywfImageUrl(merged.iywfScene1Image, DEFAULT_APP_SETTINGS.iywfScene1Image),
-    scene2Img: resolveIywfImageUrl(merged.iywfScene2Image, DEFAULT_APP_SETTINGS.iywfScene2Image),
-    scene3Img: resolveIywfImageUrl(merged.iywfScene3Image, DEFAULT_APP_SETTINGS.iywfScene3Image)
-  };
-}
-
-function buildIywfBannerSignature(cfg) {
-  return [
-    cfg.enabled ? "1" : "0",
-    cfg.headline,
-    cfg.subtext,
-    cfg.ctaText,
-    cfg.ctaRoute,
-    cfg.scene1Img,
-    cfg.scene2Img,
-    cfg.scene3Img
-  ].join("|");
-}
-
-function renderIywfCampaignBanner(settings) {
-  const cfg = getIywfBannerConfig(settings);
-  if (!cfg.enabled) return "";
-
-  return `
-    <section
-      aria-label="International Year of the Woman Farmer 2026 — Guru Ji Vision Campaign"
-      data-iywf-campaign-banner="true"
-      class="iywf-banner"
-    >
-      <!-- Left Animated 3-Scene Agricultural Visual Pane (Pure CSS loop + SVG fallback) -->
-      <div class="iywf-visual-pane" aria-hidden="true">
-        ${IYWF_FALLBACK_VISUAL_SVG}
-        <div class="iywf-scene-layer iywf-scene-1">
-          <img
-            src="${escapeHtml(cfg.scene1Img)}"
-            alt="Indian woman farmer working in a lush green agricultural field"
-            loading="eager"
-            decoding="async"
-            onerror="this.style.display='none'"
-          />
-        </div>
-        <div class="iywf-scene-layer iywf-scene-2">
-          <img
-            src="${escapeHtml(cfg.scene2Img)}"
-            alt="Women farmers learning modern agricultural techniques with a smartphone"
-            loading="lazy"
-            decoding="async"
-            onerror="this.style.display='none'"
-          />
-        </div>
-        <div class="iywf-scene-layer iywf-scene-3">
-          <img
-            src="${escapeHtml(cfg.scene3Img)}"
-            alt="Confident woman farmer standing in a thriving green agricultural field"
-            loading="lazy"
-            decoding="async"
-            onerror="this.style.display='none'"
-          />
-        </div>
-        <div class="iywf-visual-scrim"></div>
-        <div class="iywf-scene-caption-wrap">
-          <div class="iywf-scene-caption iywf-scene-caption-1">
-            <span class="block text-[9.5px] sm:text-[11px] font-extrabold text-[#FEF3C7] leading-tight drop-shadow">She Feeds the World.</span>
-          </div>
-          <div class="iywf-scene-caption iywf-scene-caption-2">
-            <span class="block text-[9.5px] sm:text-[11px] font-extrabold text-[#FEF3C7] leading-tight drop-shadow">Learn • Grow • Lead.</span>
-          </div>
-          <div class="iywf-scene-caption iywf-scene-caption-3">
-            <span class="block text-[9px] sm:text-[10.5px] font-extrabold text-[#FEF3C7] leading-tight drop-shadow">Empowered Women, Stronger Agriculture.</span>
-            <span class="block text-[7.5px] sm:text-[8.5px] font-bold text-[#DCFCE7]/95 leading-tight mt-0.5">International Year of the Woman Farmer 2026</span>
-          </div>
-        </div>
-        <div class="iywf-scene-dots">
-          <span class="iywf-scene-dot iywf-dot-1"><span></span></span>
-          <span class="iywf-scene-dot iywf-dot-2"><span></span></span>
-          <span class="iywf-scene-dot iywf-dot-3"><span></span></span>
-        </div>
-      </div>
-
-      <!-- Right Compact Campaign Message & CTA Pane -->
-      <div class="iywf-content-pane">
-        <div class="space-y-1 min-w-0">
-          <div class="flex flex-wrap items-center justify-between gap-1.5">
-            <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#F59E0B]/20 border border-[#FCD34D]/45 text-[8.5px] sm:text-[10px] font-extrabold tracking-wider uppercase text-[#FDE68A] max-w-full truncate">
-              <span class="w-1.5 h-1.5 rounded-full bg-[#FCD34D] shrink-0"></span>
-              <span class="truncate">INTERNATIONAL YEAR OF THE WOMAN FARMER 2026</span>
-            </span>
-            <span class="hidden md:inline-flex items-center px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[9.5px] font-bold text-[#DCFCE7] shrink-0">
-              Guru Ji Vision Campaign
-            </span>
-          </div>
-
-          <h2 class="font-display text-[11.5px] sm:text-[15px] md:text-[17px] font-extrabold leading-[1.18] tracking-tight text-white">
-            ${escapeHtml(cfg.headline)}
-          </h2>
-
-          <p class="text-[10px] sm:text-xs text-[#ECFDF5]/95 leading-snug line-clamp-2 sm:line-clamp-1">
-            ${escapeHtml(cfg.subtext)}
-          </p>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 pt-0.5">
-          <div class="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[8.5px] sm:text-[10.5px] leading-tight">
-            <span class="font-bold text-[#FEF3C7]">Learn • Empower • Innovate • Grow</span>
-            <span class="font-semibold text-[#BBF7D0]">#IYWF2026</span>
-            <span class="font-semibold text-[#BBF7D0]">#YearOfTheWomanFarmer</span>
-          </div>
-          <button
-            type="button"
-            data-nav="${escapeHtml(cfg.ctaRoute)}"
-            data-iywf-cta="true"
-            class="iywf-cta-btn shrink-0"
-          >
-            <span>${escapeHtml(cfg.ctaText)}</span>
-          </button>
-        </div>
-      </div>
-    </section>
-  `;
-}
-
 // ----------------------------------------------------------------------------
 // 1. HOME DASHBOARD — TWO-ZONE SMART AGRICULTURE ENTRY (STUDENT & FARMER ZONES)
 // ----------------------------------------------------------------------------
@@ -357,15 +185,6 @@ export function renderHomeView(state) {
             <span data-home-slot="maintenance-text">${escapeHtml(settings.maintenanceBanner)}</span>
           </div>
         ` : ""}
-      </div>
-
-      <!-- ==================== INTERNATIONAL YEAR OF THE WOMAN FARMER 2026 CAMPAIGN BANNER ==================== -->
-      <div
-        data-home-slot="iywf-banner-wrap"
-        data-iywf-sig="${escapeHtml(buildIywfBannerSignature(getIywfBannerConfig(settings)))}"
-        class="${getIywfBannerConfig(settings).enabled ? "" : "hidden"}"
-      >
-        ${renderIywfCampaignBanner(settings)}
       </div>
 
       <!-- ==================== SMART AGRICULTURE HERO HEADER ==================== -->
@@ -467,6 +286,15 @@ export function renderHomeView(state) {
           </div>
         </div>
       </section>
+
+      <!-- ==================== INTERNATIONAL YEAR OF THE WOMAN FARMER 2026 PROMO BANNER ==================== -->
+      <div
+        data-home-slot="iywf-banner-wrap"
+        data-iywf-sig="${escapeHtml(buildHomePromoBannerSignature(state.homePromoBanner))}"
+        class="${normalizeHomePromoBanner(state.homePromoBanner).enabled ? "" : "hidden"}"
+      >
+        ${renderHomePromoBanner(state.homePromoBanner)}
+      </div>
 
       <!-- ==================== PRIMARY FOUR-ZONE DASHBOARD CARDS ==================== -->
       <section class="space-y-4">
@@ -1329,16 +1157,17 @@ export function patchHomeDashboardInPlace(root, state) {
     }
   }
 
-  // International Year of the Woman Farmer 2026 Campaign Banner — replace ONLY when banner settings change
+  // International Year of the Woman Farmer 2026 Promo Banner — replace ONLY when Firestore banner settings change
   const iywfWrap = dash.querySelector("[data-home-slot='iywf-banner-wrap']");
   if (iywfWrap) {
-    const iywfCfg = getIywfBannerConfig(settings);
-    const nextSig = buildIywfBannerSignature(iywfCfg);
+    const promoCfg = normalizeHomePromoBanner(state.homePromoBanner);
+    const nextSig = buildHomePromoBannerSignature(promoCfg);
     if (iywfWrap.dataset.iywfSig !== nextSig) {
       iywfWrap.dataset.iywfSig = nextSig;
-      iywfWrap.innerHTML = renderIywfCampaignBanner(settings);
+      iywfWrap.innerHTML = renderHomePromoBanner(promoCfg);
+      mountHomePromoBannerController(root);
     }
-    iywfWrap.classList.toggle("hidden", !iywfCfg.enabled);
+    iywfWrap.classList.toggle("hidden", !promoCfg.enabled);
   }
 
   // Cloud status & hero copy

@@ -58,6 +58,12 @@ import {
   searchWeatherLocations
 } from "./weather-market.js";
 import { farmerFinanceService } from "./farmer-finance-service.js";
+import {
+  DEFAULT_HOME_PROMO_BANNER,
+  bindHomePromoBannerAdminEvents,
+  mountHomePromoBannerController,
+  normalizeHomePromoBanner
+} from "./iywf-banner.js";
 import { renderFarmerFinanceView } from "./farmer-finance-ui-core.js";
 import {
   bindFarmerFinanceEvents,
@@ -170,6 +176,7 @@ const state = {
 
   // Public / Ecosystem Collections (Hydrated immediately with safe reference fallback until live public Firestore connects)
   appSettings: { ...DEFAULT_APP_SETTINGS },
+  homePromoBanner: normalizeHomePromoBanner(DEFAULT_HOME_PROMO_BANNER),
   studyMaterials: [...FALLBACK_STUDY_MATERIALS],
   quizzes: [...FALLBACK_QUIZZES],
   careerOpportunities: [...FALLBACK_CAREERS],
@@ -540,7 +547,7 @@ async function loadOfficialMandiData(force = false) {
 // ----------------------------------------------------------------------------
 const ROUTE_DATA_DEPS = {
   home: new Set([
-    "appSettings", "studyMaterials", "announcements", "meetings",
+    "appSettings", "homePromoBanner", "studyMaterials", "announcements", "meetings",
     "professors", "studentDoubtThreads", "professorDoubtThreads", "userProfile",
     "agricultureSchemes", "communityPosts", "careerOpportunities", "skillPrograms"
   ]),
@@ -586,7 +593,7 @@ const ROUTE_DATA_DEPS = {
   ]),
   doubt: new Set(["studentDoubtThreads", "professorDoubtThreads", "activeDoubtMessages"]),
   admin: new Set([
-    "appSettings", "studyMaterials", "quizzes", "mockTests", "universitySyllabi", "discoveredStudyResources",
+    "appSettings", "homePromoBanner", "studyMaterials", "quizzes", "mockTests", "universitySyllabi", "discoveredStudyResources",
     "announcements", "careerOpportunities", "farmerQueries", "professors", "firestoreMarketPrices",
     "agricultureSchemes", "agricultureSchemeHistory", "communityPosts",
     "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
@@ -841,6 +848,9 @@ function renderActiveView({ fromLiveUpdate = false } = {}) {
 
   // Mount/refresh interactive Leaflet.js + OpenStreetMap map when Map View is visible
   syncWomenNearbyLeafletMap(state);
+
+  // Mount/unmount Home Promo Banner 4-second auto-fade & manual dot controller
+  mountHomePromoBannerController(root);
 
   // Auto-scroll active consultation chat to bottom
   const chatBox = document.getElementById("doubtMessagesContainer");
@@ -3303,17 +3313,9 @@ function bindGlobalEvents() {
             whatsappGroupInviteUrl: document.getElementById("setWaGroup").value,
             heroHeadline: document.getElementById("setHeadline").value,
             aboutText: document.getElementById("setAbout").value,
-            maintenanceBanner: document.getElementById("setMaint").value,
-            iywfBannerEnabled: document.getElementById("setIywfEnabled")?.checked !== false,
-            iywfBannerHeadline: document.getElementById("setIywfHeadline")?.value || "",
-            iywfBannerSubtext: document.getElementById("setIywfSubtext")?.value || "",
-            iywfBannerCtaText: document.getElementById("setIywfCtaText")?.value || "",
-            iywfBannerCtaRoute: document.getElementById("setIywfCtaRoute")?.value || "women-farmer",
-            iywfScene1Image: document.getElementById("setIywfImg1")?.value || "",
-            iywfScene2Image: document.getElementById("setIywfImg2")?.value || "",
-            iywfScene3Image: document.getElementById("setIywfImg3")?.value || ""
+            maintenanceBanner: document.getElementById("setMaint").value
           });
-          showToast("Global App Settings & Campaign Banner updated live!");
+          showToast("Global App Settings & WhatsApp config updated live!");
         });
         return;
       }
@@ -3448,6 +3450,13 @@ bindSkillZoneEvents({
   renderActiveView,
   showToast,
   openAuthModal
+});
+bindHomePromoBannerAdminEvents({
+  state,
+  firebaseService,
+  renderActiveView,
+  showToast,
+  withBusySubmit
 });
 const initialHash = (window.location.hash || "").replace(/^#/, "");
 if (initialHash && VALID_ROUTES.has(initialHash)) {

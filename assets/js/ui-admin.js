@@ -21,6 +21,7 @@ import {
 import { renderAdminEducationCmsView } from "./edu-cms-admin-ui.js";
 import { renderAdminWomenCmsView } from "./women-cms-admin-ui.js";
 import { renderAdminSkillCmsView } from "./skill-cms-admin-ui.js";
+import { renderAdminHomePromoBannerCard } from "./iywf-banner.js";
 
 // ----------------------------------------------------------------------------
 // 1. ADMIN DASHBOARD
@@ -52,6 +53,7 @@ export function renderAdminView(state) {
     ["edu-cms", "Education CMS"],
     ["women-cms", "Women Farmer CMS"],
     ["skill-cms", "Skill Zone CMS"],
+    ["home-banner", "Home Promo Banner"],
     ["notices", "Notices"],
     ["market", "Market Prices"],
     ["schemes", "Govt Schemes"],
@@ -92,6 +94,7 @@ export function renderAdminView(state) {
       ${sub === "edu-cms" ? renderAdminEducationCmsView(state) : ""}
       ${sub === "women-cms" ? renderAdminWomenCmsView(state) : ""}
       ${sub === "skill-cms" ? renderAdminSkillCmsView(state) : ""}
+      ${sub === "home-banner" ? renderAdminHomePromoBannerCard(state.homePromoBanner) : ""}
       ${sub === "notices" ? renderAdminNotices(state) : ""}
       ${sub === "market" ? renderAdminMarketPrices(state) : ""}
       ${sub === "schemes" ? renderAdminSchemes(state) : ""}
@@ -802,56 +805,6 @@ function renderAdminSettings(state) {
             <span class="text-xs font-bold">Maintenance Banner (leave blank to hide)</span>
             <input id="setMaint" type="text" value="${escapeHtml(s.maintenanceBanner || "")}" class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
           </label>
-        </div>
-
-        <div class="mt-4 pt-4 border-t border-[#D9EAE0] space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h4 class="text-sm font-extrabold text-[#14532D]">International Year of the Woman Farmer 2026 — Home Banner</h4>
-              <p class="text-[11px] text-[#496052]">Displayed compactly near the top of the Main Home Dashboard only.</p>
-            </div>
-            <label class="inline-flex items-center gap-2 text-xs font-extrabold text-[#14532D] cursor-pointer shrink-0">
-              <input id="setIywfEnabled" type="checkbox" ${s.iywfBannerEnabled !== false ? "checked" : ""} class="w-4 h-4 accent-[#15803D]" />
-              <span>Enable Banner</span>
-            </label>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label class="sm:col-span-2 block">
-              <span class="text-xs font-bold">Campaign Headline</span>
-              <input id="setIywfHeadline" type="text" maxlength="160" value="${escapeHtml(s.iywfBannerHeadline || "HER HANDS GROW FOOD. HER KNOWLEDGE GROWS THE FUTURE.")}" class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
-            </label>
-            <label class="sm:col-span-2 block">
-              <span class="text-xs font-bold">Campaign Supporting Message</span>
-              <input id="setIywfSubtext" type="text" maxlength="240" value="${escapeHtml(s.iywfBannerSubtext || "Recognizing the strength, contribution and leadership of women in agriculture.")}" class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
-            </label>
-            <label class="block">
-              <span class="text-xs font-bold">CTA Button Text</span>
-              <input id="setIywfCtaText" type="text" maxlength="60" value="${escapeHtml(s.iywfBannerCtaText || "Explore Women Farmer Zone →")}" class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
-            </label>
-            <label class="block">
-              <span class="text-xs font-bold">CTA Destination</span>
-              <select id="setIywfCtaRoute" class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm bg-white">
-                <option value="women-farmer" ${(s.iywfBannerCtaRoute || "women-farmer") === "women-farmer" ? "selected" : ""}>Women Farmer Zone (Default)</option>
-                <option value="farmer-zone" ${s.iywfBannerCtaRoute === "farmer-zone" ? "selected" : ""}>Farmer Zone</option>
-                <option value="skill-zone" ${s.iywfBannerCtaRoute === "skill-zone" ? "selected" : ""}>Skill Zone</option>
-                <option value="student-zone" ${s.iywfBannerCtaRoute === "student-zone" ? "selected" : ""}>Student Zone</option>
-                <option value="community" ${s.iywfBannerCtaRoute === "community" ? "selected" : ""}>Community</option>
-              </select>
-            </label>
-            <label class="sm:col-span-2 block">
-              <span class="text-xs font-bold">Scene 1 Image URL (The Woman Farmer — leave blank for default)</span>
-              <input id="setIywfImg1" type="text" maxlength="400" placeholder="./assets/images/iywf-scene-1.jpg or https://..." value="${escapeHtml(s.iywfScene1Image || "./assets/images/iywf-scene-1.jpg")}" class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-            </label>
-            <label class="sm:col-span-2 block">
-              <span class="text-xs font-bold">Scene 2 Image URL (Learning &amp; Empowerment — leave blank for default)</span>
-              <input id="setIywfImg2" type="text" maxlength="400" placeholder="./assets/images/iywf-scene-2.jpg or https://..." value="${escapeHtml(s.iywfScene2Image || "./assets/images/iywf-scene-2.jpg")}" class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-            </label>
-            <label class="sm:col-span-2 block">
-              <span class="text-xs font-bold">Scene 3 Image URL (A Better Agricultural Future — leave blank for default)</span>
-              <input id="setIywfImg3" type="text" maxlength="400" placeholder="./assets/images/iywf-scene-3.jpg or https://..." value="${escapeHtml(s.iywfScene3Image || "./assets/images/iywf-scene-3.jpg")}" class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-            </label>
-          </div>
         </div>
         <button type="submit" class="w-full py-3 rounded-xl bg-[#14532D] text-white text-sm font-extrabold">Save Global App Settings</button>
       </form>

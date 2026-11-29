@@ -820,6 +820,27 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidHomePromoSlide(slide) {
+      return slide is map &&
+        slide.keys().hasAll(['imageUrl', 'badge', 'title', 'subtitle']) &&
+        slide.keys().hasOnly(['imageUrl', 'badge', 'title', 'subtitle']) &&
+        slide.imageUrl is string && slide.imageUrl.size() <= 275000 &&
+        slide.badge is string && slide.badge.size() >= 1 && slide.badge.size() <= 120 &&
+        slide.title is string && slide.title.size() >= 1 && slide.title.size() <= 120 &&
+        slide.subtitle is string && slide.subtitle.size() >= 1 && slide.subtitle.size() <= 220;
+    }
+
+    function isValidHomePromoBanner(data) {
+      return data.enabled is bool &&
+        data.ctaText is string && data.ctaText.size() >= 1 && data.ctaText.size() <= 80 &&
+        data.slides is list &&
+        data.slides.size() == 3 &&
+        isValidHomePromoSlide(data.slides[0]) &&
+        isValidHomePromoSlide(data.slides[1]) &&
+        isValidHomePromoSlide(data.slides[2]) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     function isValidAdminRecord(data) {
       return data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
         data.roleTitle is string && data.roleTitle.size() >= 2 && data.roleTitle.size() <= 60 &&
@@ -1520,6 +1541,21 @@ service cloud.firestore {
           'updatedAt'
         ]) &&
         isSuperAdmin();
+
+      allow delete: if false;
+    }
+
+    // --- 8B. HOME PROMO BANNER CONFIG (app_settings/home_promo_banner — Public Read, Admin-Only Write) ---
+    match /app_settings/{settingId} {
+      allow get: if settingId == 'home_promo_banner';
+      allow list: if isAdmin();
+
+      allow create, update: if isSignedIn() &&
+        settingId == 'home_promo_banner' &&
+        isAdmin() &&
+        isValidHomePromoBanner(incoming()) &&
+        incoming().keys().hasAll(['enabled', 'slides', 'ctaText', 'updatedAt']) &&
+        incoming().keys().hasOnly(['enabled', 'slides', 'ctaText', 'updatedAt']);
 
       allow delete: if false;
     }
