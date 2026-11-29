@@ -15,6 +15,9 @@ export const FIREBASE_CONFIG = {
 
 export const FIRESTORE_DATABASE_ID = "ai-studio-android-gurujivi-641f324c-f73f-4600-a445-e4253ef6fa80";
 export const FOUNDER_EMAIL = "mondalsayan9932@gmail.com";
+// Optional custom Discovery Proxy URL (e.g., deployed Cloudflare Worker https://<worker>.workers.dev/lookup).
+// Leave empty to use built-in Netlify Functions (/.netlify/functions/nearby-services-lookup & /api/nearby-services-lookup).
+export const NEARBY_DISCOVERY_PROXY_URL = "";
 
 export const DEFAULT_APP_SETTINGS = {
   whatsappNumber: "+919000000000",

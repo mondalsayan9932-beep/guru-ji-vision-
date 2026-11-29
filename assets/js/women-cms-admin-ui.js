@@ -29,6 +29,8 @@ import {
   NEARBY_SERVICE_CATEGORY_MAP,
   SHG_GOVT_SUPPORT_OPTIONS,
   WEST_BENGAL_PIN_HUBS,
+  computePublishedNearbyCategoryCounts,
+  formatShopCountLabel,
   getPublicationBadgeMeta,
   getVerificationBadgeMeta
 } from "./women-nearby-data.js";
@@ -36,8 +38,10 @@ import {
   ALLOWED_SEARCH_RADII_KM,
   detectDuplicatePairs,
   formatDisplayField,
+  formatLastSyncLabel,
   formatSyncTimestamp,
-  resolveEffectiveShop
+  resolveEffectiveShop,
+  resolveLastSuccessfulSyncTimestamp
 } from "./women-nearby-sync.js";
 
 const DEFAULT_SOURCE_CAPABILITIES = [
@@ -483,13 +487,17 @@ function renderAdminNearbyServicesSection(state, allNearby) {
   const syncBusy = Boolean(nb.adminSyncLoading);
   const syncMsg = nb.adminSyncMessage || "";
   const syncRuns = Array.isArray(state.nearbySyncRuns) ? state.nearbySyncRuns : [];
-  const lastSyncLabel = formatSyncTimestamp(state.nearbySyncMeta?.lastSyncedAt || syncRuns[0]?.createdAt, false);
+  const lastSuccessIso = resolveLastSuccessfulSyncTimestamp(state.nearbySyncMeta || null, allNearby || []);
+  const lastSyncLabel = formatLastSyncLabel(lastSuccessIso, false);
+  const lastSyncError = state.nearbySyncMeta?.lastStatus === "FAILED" ? String(state.nearbySyncMeta?.lastError || "").trim() : "";
 
   const resolvedAll = (allNearby || []).map((x) => resolveEffectiveShop(x)).filter(Boolean);
   const duplicates = detectDuplicatePairs(resolvedAll);
+  const publishedDirCounts = computePublishedNearbyCategoryCounts(allNearby || []);
 
   const counts = {
     total: resolvedAll.length,
+    published: publishedDirCounts.totalPublished,
     newDiscoveries: resolvedAll.filter((x) => x.verificationStatus === "AUTO_DISCOVERED" && !x.published && !x.isArchived).length,
     pendingReview: resolvedAll.filter((x) => x.verificationStatus === "PENDING_REVIEW" && !x.isArchived).length,
     verifiedLive: resolvedAll.filter((x) => x.verificationStatus === "ADMIN_VERIFIED" && x.published && !x.isArchived).length,
@@ -523,6 +531,40 @@ function renderAdminNearbyServicesSection(state, allNearby) {
 
   return `
     <div data-admin-nearby-section="1" class="space-y-5">
+      <!-- 0. Admin Directory Summary & 6-Category Published Shop Counts -->
+      <div data-admin-nearby-counts="1" class="gv-card p-5 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 class="text-sm sm:text-base font-extrabold text-[#14532D]">Nearby Services Directory Counts (Live Firestore)</h4>
+            <p class="text-[11px] text-[#496052]">
+              Exact published, non-archived, deduplicated shop counts per category (excluding unpublished, pending, rejected &amp; archived records).
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-1.5 text-[11px] font-extrabold">
+            <span class="px-2.5 py-1 rounded-full bg-[#DCFCE7] text-[#14532D]">Published: ${counts.published}</span>
+            <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900">Pending Review: ${counts.pendingReview}</span>
+            <span class="px-2.5 py-1 rounded-full bg-sky-100 text-sky-900">New OSM: ${counts.newDiscoveries}</span>
+            <span class="px-2.5 py-1 rounded-full bg-slate-200 text-slate-700">Archived: ${counts.archived}</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          ${NEARBY_SERVICE_CATEGORIES.map((c) => {
+            const cCount = publishedDirCounts.byCategory?.[c.key] ?? 0;
+            return `
+              <div data-admin-cat-count="${escapeHtml(c.key)}" class="p-2.5 rounded-xl bg-[#F8FBF8] border border-[#D9EAE0] flex flex-col justify-between gap-1">
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-base" aria-hidden="true">${c.icon}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${cCount > 0 ? "bg-[#DCFCE7] text-[#14532D]" : "bg-slate-100 text-slate-600"}">
+                    ${escapeHtml(formatShopCountLabel(cCount, false))}
+                  </span>
+                </div>
+                <div class="text-[11px] font-extrabold text-[#132219] leading-tight">${escapeHtml(c.en)}</div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+
       <!-- 1. Manual OpenStreetMap Synchronization & Status Panel -->
       <div class="gv-card p-5 space-y-3 border-emerald-200 bg-gradient-to-r from-[#ECFDF5] via-white to-[#F0FDF4]">
         <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -532,7 +574,8 @@ function renderAdminNearbyServicesSection(state, allNearby) {
               Discovers real OpenStreetMap shops strictly by verified OSM tags (6 categories). Sync updates <code>sourceData</code> only — <strong>Admin edits in <code>adminOverrides</code> are NEVER overwritten</strong>, stored listings are NEVER auto-deleted, and OSM items are NEVER auto-verified as Admin Verified.
             </p>
             <div class="text-[11px] font-bold text-[#14532D]">
-              Last Sync: <span>${escapeHtml(lastSyncLabel)}</span> •
+              Last Successful Sync: <span data-admin-last-sync="1">${escapeHtml(lastSyncLabel)}</span> •
+              Published: <span>${counts.published}</span> •
               New Discoveries: <span>${counts.newDiscoveries}</span> •
               Pending Review: <span>${counts.pendingReview}</span> •
               Source Review: <span>${counts.sourceReview}</span> •
@@ -559,6 +602,11 @@ function renderAdminNearbyServicesSection(state, allNearby) {
             </button>
           </div>
         </div>
+        ${lastSyncError ? `
+          <div data-admin-last-sync-error="1" class="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs font-bold text-rose-900">
+            ⚠️ Last sync attempt error (existing directory preserved): ${escapeHtml(lastSyncError)}
+          </div>
+        ` : ""}
         ${syncMsg ? `
           <div data-admin-sync-status="1" class="rounded-xl bg-white border border-emerald-200 px-3.5 py-2 text-xs font-bold text-[#14532D]">
             ${escapeHtml(syncMsg)}
@@ -770,6 +818,7 @@ function renderAdminNearbyServicesSection(state, allNearby) {
                   <th class="py-2 pr-3 font-extrabold">Area / Radius</th>
                   <th class="py-2 pr-3 font-extrabold">Status</th>
                   <th class="py-2 pr-3 font-extrabold">Discovered / New / Updated / Missing</th>
+                  <th class="py-2 pr-3 font-extrabold">Error / Notes</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-[#EDF4EE]">
@@ -785,6 +834,9 @@ function renderAdminNearbyServicesSection(state, allNearby) {
                     </td>
                     <td class="py-2 pr-3 font-semibold text-[#14532D]">
                       ${Number(run.discoveredCount || 0)} found • +${Number(run.newCount || 0)} new • ${Number(run.updatedCount || 0)} upd • ${Number(run.flaggedMissingCount || 0)} missing
+                    </td>
+                    <td class="py-2 pr-3 text-[11px] ${run.errorMessage ? "text-rose-800 font-semibold" : "text-[#64748B]"}">
+                      ${escapeHtml(run.errorMessage || "—")}
                     </td>
                   </tr>
                 `).join("")}

@@ -348,6 +348,136 @@ function extractValidCategories(raw = {}) {
 }
 
 /**
+ * Formats a shop count cleanly (e.g. "0 Shops", "1 Shop", "12 Shops").
+ */
+export function formatShopCountLabel(count = 0, bn = false) {
+  const n = Math.max(0, Number.isFinite(Number(count)) ? Math.floor(Number(count)) : 0);
+  if (bn) return `${n}টি দোকান`;
+  return n === 1 ? "1 Shop" : `${n} Shops`;
+}
+
+/**
+ * Distinguishes clearly between OpenStreetMap data, Admin-added data, and Admin-verified listings.
+ */
+export function getShopSourceBadgeMeta(item = {}) {
+  const isOsm = Boolean(
+    item?.osmElementId ||
+    String(item?.dataSource || "").toLowerCase().includes("openstreetmap") ||
+    String(item?.dataSource || "").toLowerCase().includes("overpass")
+  );
+  const isAdminVerified = String(item?.verificationStatus || "").toUpperCase() === "ADMIN_VERIFIED";
+  if (isOsm && isAdminVerified) {
+    return {
+      kind: "OSM_ADMIN_VERIFIED",
+      en: "OSM + Admin Verified",
+      bn: "OSM + অ্যাডমিন যাচাইকৃত",
+      cls: "bg-emerald-50 text-emerald-900 border-emerald-200"
+    };
+  }
+  if (isOsm) {
+    return {
+      kind: "OSM_DATA",
+      en: "OpenStreetMap Data",
+      bn: "OpenStreetMap তথ্য",
+      cls: "bg-sky-50 text-sky-900 border-sky-200"
+    };
+  }
+  if (isAdminVerified) {
+    return {
+      kind: "ADMIN_ADDED",
+      en: "Admin-Added Verified",
+      bn: "অ্যাডমিন সংযোজিত ও যাচাইকৃত",
+      cls: "bg-indigo-50 text-indigo-900 border-indigo-200"
+    };
+  }
+  return {
+    kind: "COMMUNITY_SUBMITTED",
+    en: "Directory Submission",
+    bn: "ডিরেক্টরি জমা",
+    cls: "bg-amber-50 text-amber-900 border-amber-200"
+  };
+}
+
+/**
+ * Computes exact, deduplicated per-category shop counts directly from Firestore
+ * `nearbyServiceListings` documents.
+ *
+ * Strictly includes ONLY published, non-archived, non-rejected, non-pending records
+ * (`published === true && !isArchived && publicationStatus !== "ARCHIVED" &&
+ *  (verificationStatus === "ADMIN_VERIFIED" || verificationStatus === "AUTO_DISCOVERED")`).
+ * Deduplicates by `id` and `osmElementId` so duplicate records never inflate counts.
+ * Respects multi-category records (`adminOverrides.categories` > `categories` > `sourceData.categories` > `category`).
+ */
+export function computePublishedNearbyCategoryCounts(allListings = []) {
+  const byCategory = Object.fromEntries(NEARBY_SERVICE_CATEGORY_KEYS.map((k) => [k, 0]));
+  const seenIds = new Set();
+  const seenOsmIds = new Set();
+
+  let totalPublished = 0;
+  let totalPending = 0;
+  let totalNewDiscoveries = 0;
+  let totalArchived = 0;
+  let totalDirectory = 0;
+
+  for (const raw of allListings || []) {
+    if (!raw || typeof raw !== "object") continue;
+    const docId = raw.id ? String(raw.id) : "";
+    if (docId && seenIds.has(docId)) continue;
+    if (docId) seenIds.add(docId);
+
+    totalDirectory += 1;
+
+    const isArchived = Boolean(raw.isArchived === true || raw.publicationStatus === "ARCHIVED");
+    if (isArchived) {
+      totalArchived += 1;
+      continue;
+    }
+
+    const status = String(raw.verificationStatus || "").toUpperCase();
+    if (status === "PENDING_REVIEW") {
+      totalPending += 1;
+      continue;
+    }
+    if (status === "REJECTED") {
+      continue;
+    }
+
+    const isPublished = raw.published === true && raw.publicationStatus !== "UNPUBLISHED";
+    if (!isPublished) {
+      if (status === "AUTO_DISCOVERED") totalNewDiscoveries += 1;
+      continue;
+    }
+
+    if (status !== "ADMIN_VERIFIED" && status !== "AUTO_DISCOVERED") {
+      continue;
+    }
+
+    const osmId = raw.osmElementId ? String(raw.osmElementId).trim() : "";
+    if (osmId && seenOsmIds.has(osmId)) continue;
+    if (osmId) seenOsmIds.add(osmId);
+
+    const cats = extractValidCategories(raw);
+    if (!cats.length) continue;
+
+    totalPublished += 1;
+    for (const catKey of cats) {
+      if (Object.prototype.hasOwnProperty.call(byCategory, catKey)) {
+        byCategory[catKey] += 1;
+      }
+    }
+  }
+
+  return {
+    byCategory,
+    totalPublished,
+    totalPending,
+    totalNewDiscoveries,
+    totalArchived,
+    totalDirectory
+  };
+}
+
+/**
  * Merges published Firestore Nearby Services (with Admin Edit Protection overrides
  * applied) + live OpenStreetMap Overpass discoveries (deduplicated by osmElementId)
  * + strictly the signed-in submitter's own private pending items.

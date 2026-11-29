@@ -3119,17 +3119,32 @@ test("Automatic Nearby Services System: OSM AUTO_DISCOVERED, multi-category, sou
     })
   );
 
-  // 6. /nearbySyncMeta/latest — Guest can read 'latest', Admin writes, non-Admin blocked, no delete
+  // 6. /nearbySyncMeta/latest — Guest can read 'latest', Admin writes, preserves lastSuccessfulSyncAt on FAILED, non-Admin blocked, no delete
   const metaRef = adminDb.collection("nearbySyncMeta").doc("latest");
   await assertSucceeds(
     metaRef.set({
       lastSyncedAt: "2026-11-28T10:00:00.000Z",
+      lastSuccessfulSyncAt: "2026-11-28T10:00:00.000Z",
       lastStatus: "SUCCESS",
       lastTriggerType: "ADMIN_MANUAL",
       lastAreaLabel: "PIN 741235 — Nadia, West Bengal",
       lastDiscoveredCount: 8,
       lastNewCount: 3,
+      lastError: "",
       updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    metaRef.set({
+      lastSyncedAt: "2026-11-28T10:00:00.000Z",
+      lastSuccessfulSyncAt: "2026-11-28T10:00:00.000Z",
+      lastStatus: "FAILED",
+      lastTriggerType: "ADMIN_MANUAL",
+      lastAreaLabel: "PIN 741235",
+      lastDiscoveredCount: 8,
+      lastNewCount: 3,
+      lastError: "Overpass API timeout",
+      updatedAt: pastTime(500),
     })
   );
   await assertSucceeds(guestDb.collection("nearbySyncMeta").doc("latest").get());

@@ -28,7 +28,13 @@ export const DEFAULT_WB_SYNC_HUBS = [
   { label: "Baruipur, South 24 Parganas", pinCode: "743329", district: "South 24 Parganas", state: "West Bengal", lat: 22.3654, lng: 88.4325 }
 ];
 
-const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
+const OVERPASS_ENDPOINTS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter"
+];
+const DEFAULT_FIRESTORE_DATABASE_ID = "ai-studio-android-gurujivi-641f324c-f73f-4600-a445-e4253ef6fa80";
+const WORKER_USER_AGENT = "GuruJiVision-NearbyServicesWorker/2.1 (+https://guru-ji-vision.netlify.app; read-only rural directory lookup)";
 const TOKEN_URI = "https://oauth2.googleapis.com/token";
 const FIRESTORE_SCOPE = "https://www.googleapis.com/auth/datastore";
 
@@ -332,16 +338,18 @@ function fromFirestoreDoc(doc) {
   return out;
 }
 
-async function firestoreGetDoc(projectId, token, collection, docId, fetchImpl = fetch) {
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${collection}/${encodeURIComponent(docId)}`;
+async function firestoreGetDoc(projectId, databaseId, token, collection, docId, fetchImpl = fetch) {
+  const dbId = String(databaseId || DEFAULT_FIRESTORE_DATABASE_ID).trim();
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/${collection}/${encodeURIComponent(docId)}`;
   const res = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}` } });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Firestore GET ${collection}/${docId} failed (${res.status})`);
   return fromFirestoreDoc(await res.json());
 }
 
-async function firestoreSetDoc(projectId, token, collection, docId, dataObj, fetchImpl = fetch) {
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${collection}/${encodeURIComponent(docId)}`;
+async function firestoreSetDoc(projectId, databaseId, token, collection, docId, dataObj, fetchImpl = fetch) {
+  const dbId = String(databaseId || DEFAULT_FIRESTORE_DATABASE_ID).trim();
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/${collection}/${encodeURIComponent(docId)}`;
   const fields = {};
   for (const [k, v] of Object.entries(dataObj)) {
     if (v !== undefined) fields[k] = toFirestoreValue(v);
@@ -356,6 +364,33 @@ async function firestoreSetDoc(projectId, token, collection, docId, dataObj, fet
   });
   if (!res.ok) throw new Error(`Firestore PATCH ${collection}/${docId} failed (${res.status})`);
   return res.json();
+}
+
+async function queryOverpassWithMirrors(ql, fetchImpl = fetch) {
+  const errors = [];
+  for (const endpoint of OVERPASS_ENDPOINTS) {
+    const host = new URL(endpoint).hostname;
+    try {
+      const res = await fetchImpl(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+          "Accept": "application/json",
+          "User-Agent": WORKER_USER_AGENT
+        },
+        body: `data=${encodeURIComponent(ql)}`
+      });
+      if (!res.ok) {
+        errors.push(`${host} HTTP ${res.status}`);
+        continue;
+      }
+      const json = await res.json();
+      return { ok: true, elements: Array.isArray(json?.elements) ? json.elements : [], mirror: host, error: "" };
+    } catch (err) {
+      errors.push(`${host} ${err?.message || "error"}`);
+    }
+  }
+  return { ok: false, elements: [], mirror: "", error: errors.join("; ") || "All Overpass mirrors unavailable" };
 }
 
 function timingSafeEquals(a = "", b = "") {
@@ -378,6 +413,7 @@ export async function runOsmSyncJob(env, {
   skipDelay = false
 } = {}) {
   const projectId = String(env?.FIREBASE_PROJECT_ID || "").trim();
+  const databaseId = String(env?.FIREBASE_DATABASE_ID || DEFAULT_FIRESTORE_DATABASE_ID).trim();
   if (!projectId) throw new Error("Missing FIREBASE_PROJECT_ID Worker secret.");
 
   const startedAt = new Date().toISOString();
@@ -397,28 +433,20 @@ export async function runOsmSyncJob(env, {
 
     try {
       const ql = buildOverpassQuery(hub.lat, hub.lng, radiusKm);
-      const res = await fetchImpl(OVERPASS_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-          "User-Agent": "GuruJiVision-DailySyncWorker/2.0"
-        },
-        body: `data=${encodeURIComponent(ql)}`
-      });
-      if (!res.ok) {
+      const ovRes = await queryOverpassWithMirrors(ql, fetchImpl);
+      if (!ovRes.ok) {
         failedHubs += 1;
-        errors.push(`${hub.label}: Overpass HTTP ${res.status}`);
+        errors.push(`${hub.label}: ${ovRes.error}`);
         continue;
       }
-      const json = await res.json();
       const syncedAtIso = new Date().toISOString();
-      const items = mapOverpassElements(json?.elements || [], hub, syncedAtIso);
+      const items = mapOverpassElements(ovRes.elements, hub, syncedAtIso);
       discoveredCount += items.length;
 
       for (const item of items) {
-        const existing = await firestoreGetDoc(projectId, token, "nearbyServiceListings", item.docId, fetchImpl);
+        const existing = await firestoreGetDoc(projectId, databaseId, token, "nearbyServiceListings", item.docId, fetchImpl);
         const plan = buildProtectedFirestoreMerge(existing, item, syncedAtIso);
-        await firestoreSetDoc(projectId, token, "nearbyServiceListings", item.docId, plan.data, fetchImpl);
+        await firestoreSetDoc(projectId, databaseId, token, "nearbyServiceListings", item.docId, plan.data, fetchImpl);
         if (plan.isNew) newCount += 1;
         else if (plan.changed) updatedCount += 1;
         else unchangedCount += 1;
@@ -451,14 +479,26 @@ export async function runOsmSyncJob(env, {
     createdAt: new Date(completedAt)
   };
 
-  await firestoreSetDoc(projectId, token, "nearbySyncRuns", runId, runRecord, fetchImpl);
-  await firestoreSetDoc(projectId, token, "nearbySyncMeta", "latest", {
-    lastSyncedAt: completedAt,
+  await firestoreSetDoc(projectId, databaseId, token, "nearbySyncRuns", runId, runRecord, fetchImpl);
+
+  // CRITICAL: NEVER overwrite lastSuccessfulSyncAt on a FAILED synchronization!
+  const prevMeta = await firestoreGetDoc(projectId, databaseId, token, "nearbySyncMeta", "latest", fetchImpl).catch(() => null);
+  const prevSuccessAt =
+    String(prevMeta?.lastSuccessfulSyncAt || "").trim() ||
+    (prevMeta?.lastStatus !== "FAILED" && prevMeta?.lastSyncedAt && prevMeta.lastSyncedAt !== "NONE"
+      ? String(prevMeta.lastSyncedAt)
+      : "");
+  const nextSuccessAt = status !== "FAILED" ? completedAt : prevSuccessAt;
+
+  await firestoreSetDoc(projectId, databaseId, token, "nearbySyncMeta", "latest", {
+    lastSyncedAt: nextSuccessAt || "NOT_SYNCED_YET",
+    lastSuccessfulSyncAt: nextSuccessAt,
     lastStatus: status,
     lastTriggerType: triggerType,
     lastAreaLabel: runRecord.areaLabel,
     lastDiscoveredCount: discoveredCount,
     lastNewCount: newCount,
+    lastError: status === "FAILED" ? runRecord.errorMessage : "",
     updatedAt: new Date(completedAt)
   }, fetchImpl);
 
@@ -488,8 +528,132 @@ export default {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
       return new Response(
-        JSON.stringify({ ok: true, service: "guruji-vision-osm-nearby-sync", schedule: "0 21 * * * UTC" }),
+        JSON.stringify({ ok: true, service: "guruji-vision-osm-nearby-sync", routes: ["/health", "/lookup", "/sync"], schedule: "0 21 * * * UTC" }),
         { status: 200, headers }
+      );
+    }
+
+    // Public Read-Only Discovery Proxy Route (GET /lookup) — mirrors Netlify Function
+    if (url.pathname === "/lookup") {
+      const publicHeaders = { ...headers, "Access-Control-Allow-Origin": "*" };
+      if (request.method !== "GET") {
+        return new Response(JSON.stringify({ ok: false, error: "Method Not Allowed. Use GET /lookup." }), { status: 405, headers: publicHeaders });
+      }
+      const rawPin = String(url.searchParams.get("pin") || "").replace(/\s+/g, "").trim();
+      const pin = /^[1-9][0-9]{5}$/.test(rawPin) ? rawPin : null;
+      const rawLat = url.searchParams.get("lat");
+      const rawLng = url.searchParams.get("lng");
+      const la = Number(rawLat);
+      const lo = Number(rawLng);
+      const hasPoint = rawLat !== null && rawLng !== null && rawLat !== "" && rawLng !== "" && Number.isFinite(la) && Number.isFinite(lo) && la >= 6 && la <= 38 && lo >= 67 && lo <= 98;
+      const locality = String(url.searchParams.get("locality") || "").trim().slice(0, 100);
+      const radiusKm = [5, 10, 20].includes(Number(url.searchParams.get("radiusKm"))) ? Number(url.searchParams.get("radiusKm")) : 5;
+
+      if (rawPin && !pin) {
+        return new Response(JSON.stringify({ ok: false, error: "Invalid 6-digit Indian PIN Code." }), { status: 400, headers: publicHeaders });
+      }
+      if (!pin && !hasPoint) {
+        return new Response(JSON.stringify({ ok: false, error: "Provide a 6-digit PIN Code or valid lat & lng." }), { status: 400, headers: publicHeaders });
+      }
+
+      let postal = null;
+      let postalFound = false;
+      let postalNotFound = false;
+      let postalError = "";
+      if (pin) {
+        try {
+          const pRes = await fetch(`https://api.postalpincode.in/pincode/${pin}`, { headers: { Accept: "application/json" } });
+          if (pRes.ok) {
+            const pJson = await pRes.json();
+            const first = Array.isArray(pJson) ? pJson[0] : null;
+            if (first?.Status === "Success" && Array.isArray(first.PostOffice) && first.PostOffice.length) {
+              const offices = first.PostOffice.slice(0, 20);
+              const primary = offices[0];
+              postalFound = true;
+              postal = {
+                pinCode: pin,
+                state: String(primary.State || "").trim(),
+                district: String(primary.District || "").trim(),
+                block: String(primary.Block || primary.Taluk || "").trim(),
+                division: String(primary.Division || "").trim(),
+                postOffices: offices.map((po) => String(po.Name || "").trim()).filter(Boolean)
+              };
+            } else {
+              postalNotFound = true;
+              postalError = String(first?.Message || "PIN Code not found in India Post directory.");
+            }
+          }
+        } catch (err) {
+          postalError = err?.message || "India Post unreachable";
+        }
+      }
+
+      let centerCoords = hasPoint ? { lat: la, lng: lo, displayName: locality || "Selected Map Location" } : null;
+      let needsLocationSelection = !hasPoint;
+      if (!centerCoords && pin && !postalNotFound) {
+        const qStr = [locality, pin, postal?.district, postal?.state || "West Bengal", "India"].filter(Boolean).join(", ");
+        try {
+          const nRes = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(qStr)}&format=json&limit=3&countrycodes=in`, {
+            headers: { Accept: "application/json", "User-Agent": WORKER_USER_AGENT }
+          });
+          if (nRes.ok) {
+            const hits = await nRes.json();
+            const valid = (Array.isArray(hits) ? hits : []).find((h) => Number(h.lat) >= 6 && Number(h.lat) <= 38 && Number(h.lon) >= 67 && Number(h.lon) <= 98);
+            if (valid) {
+              centerCoords = { lat: Number(valid.lat), lng: Number(valid.lon), displayName: String(valid.display_name || "").slice(0, 220) };
+              needsLocationSelection = !locality;
+            }
+          }
+        } catch (_) {}
+      }
+
+      let liveListings = [];
+      let overpassStatus = "SKIPPED";
+      let syncedAt = null;
+      let liveSourceError = "";
+      let overpassMirror = "";
+      if (centerCoords) {
+        const ovRes = await queryOverpassWithMirrors(buildOverpassQuery(centerCoords.lat, centerCoords.lng, radiusKm));
+        if (ovRes.ok) {
+          syncedAt = new Date().toISOString();
+          overpassStatus = "OK";
+          overpassMirror = ovRes.mirror;
+          liveListings = mapOverpassElements(ovRes.elements, { district: postal?.district || "", state: postal?.state || "West Bengal" }, syncedAt)
+            .map((entry) => ({
+              id: entry.docId,
+              osmElementId: entry.osmElementId,
+              ...entry.sourceData,
+              area: entry.sourceData.locality,
+              verificationStatus: "AUTO_DISCOVERED",
+              sourceUpdatedAt: syncedAt,
+              lastSyncedAt: syncedAt
+            }));
+        } else {
+          overpassStatus = "UNAVAILABLE";
+          liveSourceError = ovRes.error;
+        }
+      }
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          pinCode: pin || "",
+          locality,
+          radiusKm,
+          postal,
+          postalFound,
+          postalNotFound,
+          postalError,
+          centerCoords,
+          needsLocationSelection,
+          liveListings,
+          liveSourceOk: overpassStatus === "OK",
+          overpassStatus,
+          overpassMirror,
+          syncedAt,
+          liveSourceError
+        }),
+        { status: 200, headers: publicHeaders }
       );
     }
 

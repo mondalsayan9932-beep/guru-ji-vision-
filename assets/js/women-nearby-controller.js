@@ -13,6 +13,7 @@
 //    Verify/Unverify, Publish/Unpublish, Archive/Restore, Duplicate Merge & Delete.
 // ============================================================================
 
+import { NEARBY_DISCOVERY_PROXY_URL } from "./config.js";
 import { firebaseService } from "./firebase-service.js";
 import { isValidIndiaCoordinate, validatePinCode } from "./women-nearby-data.js";
 import {
@@ -24,6 +25,79 @@ import {
   resolveEffectiveShop,
   setCachedAreaLookup
 } from "./women-nearby-sync.js";
+
+/**
+ * Returns ordered read-only Discovery Proxy endpoints to try:
+ *  1. Optional custom proxy URL (e.g., deployed Cloudflare Worker /lookup)
+ *  2. Built-in Netlify Functions route (/.netlify/functions/nearby-services-lookup)
+ *  3. Netlify API redirect alias (/api/nearby-services-lookup)
+ */
+export function getDiscoveryProxyEndpoints(state = {}) {
+  const urls = [];
+  const customRaw = String(
+    state?.appSettings?.nearbyDiscoveryProxyUrl || NEARBY_DISCOVERY_PROXY_URL || ""
+  ).trim();
+  if (customRaw && /^https:\/\//i.test(customRaw)) {
+    urls.push(customRaw.replace(/\/+$/, ""));
+  }
+  urls.push("/.netlify/functions/nearby-services-lookup");
+  urls.push("/api/nearby-services-lookup");
+  return Array.from(new Set(urls));
+}
+
+/**
+ * Calls configured Discovery Proxy routes in order, falling over cleanly on HTTP 404
+ * or HTML SPA fallback responses so both Netlify Functions and optional Cloudflare Worker
+ * endpoints work seamlessly without exposing credentials.
+ */
+export async function fetchFromDiscoveryProxy(params, state = {}, fetchImpl = fetch) {
+  const endpoints = getDiscoveryProxyEndpoints(state);
+  const queryString = params.toString();
+  let lastStatus = 0;
+  let lastError = "";
+  let all404 = true;
+
+  for (const base of endpoints) {
+    const sep = base.includes("?") ? "&" : "?";
+    const fullUrl = `${base}${sep}${queryString}`;
+    try {
+      const res = await fetchImpl(fullUrl, { headers: { Accept: "application/json" } });
+      const contentType = String(res.headers.get("content-type") || "").toLowerCase();
+      lastStatus = res.status;
+
+      if (res.ok && contentType.includes("application/json")) {
+        const data = await res.json();
+        if (data?.ok) {
+          return { ok: true, data, endpoint: base, status: res.status };
+        }
+        all404 = false;
+        lastError = data?.error || `Discovery proxy returned an error (HTTP ${res.status})`;
+        continue;
+      }
+
+      // If SPA fallback returned HTML 200 or host returned 404, try next proxy candidate
+      if (res.status === 404 || (res.ok && contentType.includes("text/html"))) {
+        lastError = `Discovery proxy route not deployed on this host (HTTP ${res.status})`;
+        continue;
+      }
+
+      all404 = false;
+      lastError = `Discovery proxy HTTP ${res.status}`;
+    } catch (err) {
+      all404 = false;
+      lastError = err?.message || "Network error contacting discovery proxy";
+    }
+  }
+
+  return {
+    ok: false,
+    status: lastStatus || 404,
+    all404,
+    error: all404
+      ? "Discovery proxy endpoint not active on this host (HTTP 404) — showing synced Firestore directory"
+      : (lastError || "Discovery proxy temporarily unavailable")
+  };
+}
 
 export function createInitialWomenNearbyState() {
   return {
@@ -258,25 +332,22 @@ export function bindWomenNearbyEvents({
     if (fresh) params.set("fresh", "1");
 
     try {
-      const res = await fetch(`/.netlify/functions/nearby-services-lookup?${params.toString()}`);
-      const contentType = res.headers.get("content-type") || "";
-      if (res.ok && contentType.includes("application/json")) {
-        const data = await res.json();
-        if (data?.ok) {
-          nb.apiResult = data;
-          if (data.overpassStatus === "UNAVAILABLE") {
-            recordLookupFailure();
-          } else {
-            setCachedAreaLookup(cacheKey, data);
-          }
-          return;
+      const proxyRes = await fetchFromDiscoveryProxy(params, state);
+      if (proxyRes.ok && proxyRes.data) {
+        nb.apiResult = proxyRes.data;
+        if (proxyRes.data.overpassStatus === "UNAVAILABLE") {
+          recordLookupFailure();
+        } else {
+          setCachedAreaLookup(cacheKey, proxyRes.data);
         }
+        return;
       }
+
       recordLookupFailure();
       if (activePin) {
         nb.apiResult = await lookupIndiaPostDirectFallback(activePin, {
           radiusKm: safeRadius,
-          overpassError: `Discovery proxy HTTP ${res.status}`
+          overpassError: proxyRes.error
         });
       } else {
         nb.apiResult = {
@@ -286,7 +357,7 @@ export function bindWomenNearbyEvents({
           centerCoords: hasGeo ? { lat: Number(lat), lng: Number(lng), label: "Selected Map Point", basis: "SELECTED_LOCATION" } : null,
           liveListings: [],
           overpassStatus: "UNAVAILABLE",
-          liveSourceError: `Discovery proxy HTTP ${res.status}`
+          liveSourceError: proxyRes.error
         };
       }
     } catch (err) {
@@ -564,14 +635,16 @@ export function bindWomenNearbyEvents({
       renderActiveView();
 
       try {
-        const res = await fetch(
-          `/.netlify/functions/nearby-services-lookup?pin=${encodeURIComponent(pinCheck.pin)}&radiusKm=${encodeURIComponent(radiusVal)}&fresh=1`
-        );
-        const contentType = res.headers.get("content-type") || "";
-        if (!res.ok || !contentType.includes("application/json")) {
-          throw new Error(`Overpass lookup proxy unavailable (HTTP ${res.status}). Deploy on Netlify or use the Cloudflare Sync Worker.`);
+        const syncParams = new URLSearchParams({
+          pin: pinCheck.pin,
+          radiusKm: String(radiusVal),
+          fresh: "1"
+        });
+        const proxyRes = await fetchFromDiscoveryProxy(syncParams, state);
+        if (!proxyRes.ok || !proxyRes.data) {
+          throw new Error(proxyRes.error || "Overpass lookup proxy unavailable. Deploy on Netlify (Git/CLI) or configure the Cloudflare Sync Worker.");
         }
-        const data = await res.json();
+        const data = proxyRes.data;
         if (!data?.ok) throw new Error(data?.error || "Discovery lookup returned an error.");
         if (data.overpassStatus === "UNAVAILABLE") {
           throw new Error(data.liveSourceError || "Overpass API temporarily unavailable. Please retry shortly.");
@@ -595,8 +668,22 @@ export function bindWomenNearbyEvents({
         nb.adminSyncMessage = `Sync complete for ${areaLabel} (${radiusVal} km): ${summary.discoveredCount} mapped shops found • +${summary.newCount} new (Unpublished) • ${summary.updatedCount} source updated (Admin edits protected) • ${summary.duplicateCount} duplicates skipped • ${summary.flaggedMissingCount} flagged missing.`;
         showToast(`OSM Sync complete: +${summary.newCount} new, ${summary.updatedCount} updated.`);
       } catch (err) {
-        nb.adminSyncMessage = `Sync failed: ${err?.message || "Unable to complete OSM sync."}`;
-        showToast(err?.message || "Synchronization failed.", true);
+        const errMsg = err?.message || "Unable to complete OSM sync.";
+        nb.adminSyncMessage = `Sync failed: ${errMsg}`;
+        showToast(errMsg, true);
+        // Log failed sync run to Firestore WITHOUT overwriting lastSuccessfulSyncAt
+        try {
+          await firebaseService.recordFailedNearbySyncRun(
+            state.user.uid,
+            state.userProfile?.displayName || "Admin",
+            {
+              areaLabel: `PIN ${pinCheck.pin}`,
+              radiusKm: radiusVal,
+              errorMessage: errMsg,
+              previousMeta: state.nearbySyncMeta || null
+            }
+          );
+        } catch (_) {}
       } finally {
         nb.adminSyncLoading = false;
         renderActiveView();

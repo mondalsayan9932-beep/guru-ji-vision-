@@ -23,10 +23,12 @@ import {
   SHG_GOVT_SUPPORT_OPTIONS,
   WEST_BENGAL_PIN_HUBS,
   buildDirectionsUrl,
-  buildMapExternalUrl,
   buildOsmEmbedUrl,
+  computePublishedNearbyCategoryCounts,
   filterNearbyListings,
   filterShgListings,
+  formatShopCountLabel,
+  getShopSourceBadgeMeta,
   getSurroundingPinSuggestions,
   getVerificationBadgeMeta,
   isValidIndiaCoordinate,
@@ -37,9 +39,11 @@ import {
   EMPTY_AREA_MESSAGE_BN,
   EMPTY_AREA_MESSAGE_EN,
   formatDisplayField,
+  formatLastSyncLabel,
   formatSyncTimestamp,
   getRetryCooldownRemainingMs,
-  normalizeRadiusKm
+  normalizeRadiusKm,
+  resolveLastSuccessfulSyncTimestamp
 } from "./women-nearby-sync.js";
 
 // ----------------------------------------------------------------------------
@@ -109,9 +113,16 @@ export function renderWomenNearbyServicesSubView(state, lang) {
   const selectedDirUrl = selectedMapItem ? safeUrl(buildDirectionsUrl(selectedMapItem, originCoords)) : "";
   const activeCategoryMeta = category !== "ALL" ? (NEARBY_SERVICE_CATEGORY_MAP[category] || null) : null;
 
+  const directoryCounts = computePublishedNearbyCategoryCounts(state.nearbyServiceListings || []);
+  const hasAreaFilter = Boolean(activePin || selectedCoords || String(search || "").trim());
+
   const postOffices = Array.isArray(apiRes?.postal?.postOffices) ? apiRes.postal.postOffices : [];
-  const lastSyncedRaw = apiRes?.syncedAt || state.nearbySyncMeta?.lastSyncedAt || null;
-  const lastSyncedLabel = formatSyncTimestamp(lastSyncedRaw, bn);
+  const lastSyncedRaw = resolveLastSuccessfulSyncTimestamp(
+    state.nearbySyncMeta || null,
+    state.nearbyServiceListings || [],
+    apiRes
+  );
+  const lastSyncedLabel = formatLastSyncLabel(lastSyncedRaw, bn);
   const overpassUnavailable = apiRes?.overpassStatus === "UNAVAILABLE" || apiRes?.overpassStatus === "CACHED_FALLBACK";
   const retryWaitSec = Math.ceil(getRetryCooldownRemainingMs() / 1000);
   const nextRadius = radiusKm === 5 ? 10 : radiusKm === 10 ? 20 : null;
@@ -340,27 +351,39 @@ export function renderWomenNearbyServicesSubView(state, lang) {
         <!-- Dedicated Selectable Cards for Exactly the 6 Nearby Services Shop Categories -->
         <div data-wf-nearby-cat-grid="1" class="space-y-2.5 pt-1">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="text-xs font-extrabold text-[#14532D]">
-              ${bn ? "দোকানের বিভাগ নির্বাচন করুন (৬টি বিভাগ):" : "Select a Nearby Services Category (6 Shop Categories):"}
+            <div>
+              <div class="text-xs font-extrabold text-[#14532D]">
+                ${bn ? "দোকানের বিভাগ নির্বাচন করুন (৬টি বিভাগ):" : "Select a Nearby Services Category (6 Shop Categories):"}
+              </div>
+              <div class="text-[11px] text-[#496052]">
+                ${bn
+                  ? `প্রকাশিত Firestore ডিরেক্টরিতে মোট ${formatShopCountLabel(directoryCounts.totalPublished, true)} • সর্বশেষ সিঙ্ক: ${escapeHtml(lastSyncedLabel)}`
+                  : `Published Firestore directory: ${formatShopCountLabel(directoryCounts.totalPublished, false)} • Last synchronized: ${escapeHtml(lastSyncedLabel)}`}
+              </div>
             </div>
             <button type="button" data-wf-nearby-cat="ALL" class="px-3 py-1.5 min-h-[34px] rounded-xl text-[11px] font-extrabold transition-colors ${
               category === "ALL" ? "bg-[#14532D] text-white shadow-sm" : "bg-[#F4F9F5] border border-[#CDE0D3] text-[#14532D] hover:bg-[#DCFCE7]"
             }">
-              ${bn ? `সব ৬টি বিভাগ (${filtered.totalBeforeCategory ?? filtered.allResults.length})` : `All 6 Categories (${filtered.totalBeforeCategory ?? filtered.allResults.length})`}
+              ${bn
+                ? `সব ৬টি বিভাগ — ${formatShopCountLabel(hasAreaFilter ? (filtered.totalBeforeCategory ?? filtered.allResults.length) : directoryCounts.totalPublished, true)}`
+                : `All 6 Categories — ${formatShopCountLabel(hasAreaFilter ? (filtered.totalBeforeCategory ?? filtered.allResults.length) : directoryCounts.totalPublished, false)}`}
             </button>
           </div>
 
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             ${NEARBY_SERVICE_CATEGORIES.map((c) => {
               const isSelected = category === c.key;
-              const catCount = filtered.categoryCounts?.[c.key] ?? 0;
+              const publishedDirCount = directoryCounts.byCategory?.[c.key] ?? 0;
+              const areaMatchCount = filtered.categoryCounts?.[c.key] ?? 0;
+              const countLabel = formatShopCountLabel(publishedDirCount, bn);
               return `
                 <button
                   type="button"
                   data-wf-nearby-cat="${escapeHtml(c.key)}"
                   data-wf-nearby-cat-card="${escapeHtml(c.key)}"
+                  data-wf-cat-published-count="${publishedDirCount}"
                   aria-pressed="${isSelected ? "true" : "false"}"
-                  class="text-left p-3.5 rounded-2xl border-2 transition-all flex flex-col justify-between gap-2 min-h-[104px] ${
+                  class="text-left p-3.5 rounded-2xl border-2 transition-all flex flex-col justify-between gap-2 min-h-[108px] ${
                     isSelected
                       ? "bg-[#14532D] border-[#14532D] text-white shadow-md"
                       : "bg-white border-[#D9EAE0] hover:border-[#15803D] hover:bg-[#F8FBF8] text-[#132219]"
@@ -368,12 +391,21 @@ export function renderWomenNearbyServicesSubView(state, lang) {
                 >
                   <div class="flex items-start justify-between gap-2">
                     <span class="text-xl leading-none" aria-hidden="true">${c.icon}</span>
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                      isSelected ? "bg-white/20 text-white" : "bg-[#ECFDF5] text-[#14532D] border border-[#BBF7D0]"
-                    }">${catCount}</span>
+                    <div class="flex flex-wrap items-center justify-end gap-1">
+                      <span data-wf-cat-count-badge="${escapeHtml(c.key)}" class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                        isSelected ? "bg-white/20 text-white" : (publishedDirCount > 0 ? "bg-[#DCFCE7] text-[#14532D] border border-[#BBF7D0]" : "bg-slate-100 text-slate-600 border border-slate-200")
+                      }">${escapeHtml(countLabel)}</span>
+                      ${hasAreaFilter && areaMatchCount !== publishedDirCount ? `
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          isSelected ? "bg-amber-300/25 text-amber-100" : "bg-sky-50 text-sky-900 border border-sky-200"
+                        }">${areaMatchCount} ${bn ? "এই এলাকায়" : "in area"}</span>
+                      ` : ""}
+                    </div>
                   </div>
                   <div class="space-y-0.5">
-                    <div class="text-xs sm:text-sm font-extrabold leading-snug">${escapeHtml(bn ? c.bn : c.en)}</div>
+                    <div class="text-xs sm:text-sm font-extrabold leading-snug">
+                      ${escapeHtml(bn ? c.bn : c.en)} <span class="font-bold ${isSelected ? "text-[#DCFCE7]" : "text-[#15803D]"}">— ${escapeHtml(countLabel)}</span>
+                    </div>
                     <div class="text-[10px] leading-snug ${isSelected ? "text-[#DCFCE7]" : "text-[#496052]"}">${escapeHtml(bn ? c.descBn : c.descEn)}</div>
                   </div>
                 </button>
@@ -386,7 +418,7 @@ export function renderWomenNearbyServicesSubView(state, lang) {
           <div data-wf-active-cat-banner="${escapeHtml(activeCategoryMeta.key)}" class="rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div class="font-extrabold text-[#14532D]">
               ${activeCategoryMeta.icon} ${bn ? `নির্বাচিত বিভাগ: ${escapeHtml(activeCategoryMeta.bn)}` : `Viewing Category: ${escapeHtml(activeCategoryMeta.en)}`}
-              <span class="font-bold text-[#15803D]">(${filtered.allResults.length} within ${radiusKm} km)</span>
+              <span class="font-bold text-[#15803D]">— ${escapeHtml(formatShopCountLabel(filtered.allResults.length, bn))}${hasAreaFilter ? (bn ? ` (${radiusKm} কিমি এলাকায়)` : ` in current search`) : (bn ? " (প্রকাশিত ডিরেক্টরি)" : " in published directory")}</span>
             </div>
             <button type="button" data-wf-nearby-cat="ALL" class="px-2.5 py-1 rounded-lg bg-white border border-[#CDE0D3] text-[#14532D] text-[11px] font-extrabold">
               ${bn ? "সব ৬টি বিভাগ দেখুন" : "Show All 6 Categories"}
@@ -549,16 +581,17 @@ export function renderWomenNearbyServicesSubView(state, lang) {
 
 function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
   const badge = getVerificationBadgeMeta(item.verificationStatus);
+  const sourceBadge = getShopSourceBadgeMeta(item);
   const categories = Array.isArray(item.categories) && item.categories.length
     ? item.categories
     : [item.category].filter(Boolean);
   const hasCoords = isValidIndiaCoordinate(item.lat, item.lng);
   const dirUrl = hasCoords ? safeUrl(buildDirectionsUrl(item, originCoords)) : "";
-  const mapUrl = safeUrl(buildMapExternalUrl(item));
   const websiteUrl = item.website ? safeUrl(item.website) : "";
   const cleanTel = String(item.phone || "").replace(/[^+\d]/g, "");
 
   const addressText = formatDisplayField(item.address || item.locality, bn);
+  const localityText = formatDisplayField(item.locality || item.area, bn);
   const districtText = formatDisplayField(item.district, bn);
   const pinText = formatDisplayField(item.pinCode, bn);
   const coordsText = hasCoords
@@ -577,11 +610,14 @@ function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
   );
 
   return `
-    <article data-wf-nearby-card="${escapeHtml(item.id || "")}" class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+    <article data-wf-nearby-card="${escapeHtml(item.id || "")}" data-wf-source-kind="${escapeHtml(sourceBadge.kind)}" class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
       <div class="space-y-2.5">
         <div class="flex flex-wrap items-center gap-1.5">
           <span class="px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${escapeHtml(badge.cls)}">
             ${escapeHtml(bn ? badge.bn : badge.en)}
+          </span>
+          <span class="px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${escapeHtml(sourceBadge.cls)}">
+            ${escapeHtml(bn ? sourceBadge.bn : sourceBadge.en)}
           </span>
           ${categories.map((catKey) => {
             const cat = NEARBY_SERVICE_CATEGORY_MAP[catKey] || { en: catKey, bn: catKey, icon: "📍" };
@@ -602,8 +638,12 @@ function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
 
         <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] bg-[#F8FBF8] border border-[#E2ECE5] rounded-xl p-3">
           <div class="sm:col-span-2">
-            <dt class="inline font-extrabold text-[#14532D]">📍 ${bn ? "ঠিকানা / এলাকা:" : "Address / Locality:"}</dt>
+            <dt class="inline font-extrabold text-[#14532D]">📍 ${bn ? "ঠিকানা:" : "Address:"}</dt>
             <dd class="inline text-[#334155]"> ${escapeHtml(addressText)}</dd>
+          </div>
+          <div>
+            <dt class="inline font-extrabold text-[#14532D]">${bn ? "এলাকা / গ্রাম:" : "Locality:"}</dt>
+            <dd class="inline text-[#334155]"> ${escapeHtml(localityText)}</dd>
           </div>
           <div>
             <dt class="inline font-extrabold text-[#14532D]">${bn ? "জেলা:" : "District:"}</dt>
@@ -655,24 +695,18 @@ function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
       </div>
 
       <div class="flex flex-wrap gap-2 pt-2 border-t border-[#EDF4EE]">
-        ${dirUrl ? `
+        ${hasCoords && dirUrl ? `
           <a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
             🧭 ${bn ? "OSM দিকনির্দেশ ↗" : "OSM Directions ↗"}
           </a>
-        ` : `
-          <span class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-bold">
-            🧭 ${bn ? "দিকনির্দেশ: উপলব্ধ নয়" : "Directions: Not Available"}
-          </span>
-        `}
-        ${hasCoords ? `
           <button type="button" data-wf-focus-map="${escapeHtml(item.id || "")}" class="min-h-[40px] px-3 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
             🗺️ ${viewMode === "MAP" ? (bn ? "ম্যাপে দেখুন" : "Focus Map") : (bn ? "ম্যাপ ভিউ" : "Map")}
           </button>
-        ` : (mapUrl ? `
-          <a href="${escapeHtml(mapUrl)}" target="_blank" rel="noopener noreferrer" class="min-h-[40px] inline-flex items-center px-3 py-2 rounded-xl bg-[#EDF4EE] text-[#14532D] text-xs font-extrabold">
-            🗺️ OSM Search ↗
-          </a>
-        ` : "")}
+        ` : `
+          <span class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-bold">
+            🗺️ ${bn ? "ম্যাপ / দিকনির্দেশ: সঠিক স্থানাঙ্ক উপলব্ধ নয়" : "Map &amp; Directions: Valid coordinates not available"}
+          </span>
+        `}
       </div>
     </article>
   `;

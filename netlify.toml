@@ -56,9 +56,10 @@
   force = true
 
 [[redirects]]
-  from = "/.netlify/functions/*"
-  to = "/.netlify/functions/:splat"
+  from = "/api/nearby-services-lookup"
+  to = "/.netlify/functions/nearby-services-lookup"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/*"

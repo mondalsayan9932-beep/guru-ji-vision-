@@ -591,12 +591,14 @@ service cloud.firestore {
     }
 
     function isValidNearbySyncMeta(data) {
-      return data.lastSyncedAt is string && data.lastSyncedAt.size() >= 8 && data.lastSyncedAt.size() <= 40 &&
+      return data.lastSyncedAt is string && data.lastSyncedAt.size() >= 4 && data.lastSyncedAt.size() <= 40 &&
+        (!('lastSuccessfulSyncAt' in data) || (data.lastSuccessfulSyncAt is string && data.lastSuccessfulSyncAt.size() <= 40)) &&
         data.lastStatus in ['SUCCESS', 'PARTIAL', 'FAILED'] &&
         (!('lastTriggerType' in data) || data.lastTriggerType in ['SCHEDULED_CRON', 'ADMIN_MANUAL']) &&
         (!('lastAreaLabel' in data) || (data.lastAreaLabel is string && data.lastAreaLabel.size() <= 240)) &&
         (!('lastDiscoveredCount' in data) || (data.lastDiscoveredCount is int && data.lastDiscoveredCount >= 0)) &&
         (!('lastNewCount' in data) || (data.lastNewCount is int && data.lastNewCount >= 0)) &&
+        (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 400)) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -2844,8 +2846,8 @@ service cloud.firestore {
         isAdmin() &&
         incoming().keys().hasAll(['lastSyncedAt', 'lastStatus', 'updatedAt']) &&
         incoming().keys().hasOnly([
-          'lastSyncedAt', 'lastStatus', 'lastTriggerType', 'lastAreaLabel',
-          'lastDiscoveredCount', 'lastNewCount', 'updatedAt'
+          'lastSyncedAt', 'lastSuccessfulSyncAt', 'lastStatus', 'lastTriggerType', 'lastAreaLabel',
+          'lastDiscoveredCount', 'lastNewCount', 'lastError', 'updatedAt'
         ]) &&
         isValidNearbySyncMeta(incoming());
       allow delete: if false;

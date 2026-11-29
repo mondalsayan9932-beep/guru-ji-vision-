@@ -208,20 +208,44 @@ export function formatDisplayField(value, bn = false) {
 }
 
 /**
+ * Parses a Firestore Timestamp, Date, ISO string, or epoch ms into a finite Date or null.
+ */
+export function parseValidSyncDate(ts) {
+  if (!ts) return null;
+  try {
+    if (ts instanceof Date) return Number.isNaN(ts.getTime()) ? null : ts;
+    if (typeof ts === "string") {
+      const clean = ts.trim();
+      if (!clean || clean === "NONE" || clean === "NOT_SYNCED_YET") return null;
+      const d = new Date(clean);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    if (typeof ts === "number") {
+      if (!Number.isFinite(ts) || ts <= 0) return null;
+      const d = new Date(ts);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    if (typeof ts?.toDate === "function") {
+      const d = ts.toDate();
+      return d && !Number.isNaN(d.getTime()) ? d : null;
+    }
+    if (typeof ts?.seconds === "number") {
+      const d = new Date(ts.seconds * 1000);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Formats a Firestore timestamp or ISO string into a readable date/time string.
  */
 export function formatSyncTimestamp(ts, bn = false) {
-  if (!ts) return bn ? "উপলব্ধ নয় (Not Available)" : "Not Available";
+  const d = parseValidSyncDate(ts);
+  if (!d) return bn ? "উপলব্ধ নয় (Not Available)" : "Not Available";
   try {
-    let d = null;
-    if (typeof ts === "string" || typeof ts === "number") {
-      d = new Date(ts);
-    } else if (typeof ts?.toDate === "function") {
-      d = ts.toDate();
-    } else if (typeof ts?.seconds === "number") {
-      d = new Date(ts.seconds * 1000);
-    }
-    if (!d || Number.isNaN(d.getTime())) return bn ? "উপলব্ধ নয় (Not Available)" : "Not Available";
     return d.toLocaleString("en-IN", {
       day: "2-digit",
       month: "short",
@@ -232,6 +256,53 @@ export function formatSyncTimestamp(ts, bn = false) {
   } catch {
     return bn ? "উপলব্ধ নয় (Not Available)" : "Not Available";
   }
+}
+
+/**
+ * Resolves the latest VALID successful synchronization timestamp from:
+ *  1. `nearbySyncMeta.lastSuccessfulSyncAt` (strictly preserved across failed runs)
+ *  2. `nearbySyncMeta.lastSyncedAt` ONLY when `lastStatus !== "FAILED"`
+ *  3. `apiResult.syncedAt` ONLY when Overpass returned OK or CACHED_FALLBACK
+ *  4. Latest `lastSyncedAt` / `sourceUpdatedAt` across synced Firestore listings
+ * Returns an ISO string or `null` if no successful synchronization has ever occurred.
+ */
+export function resolveLastSuccessfulSyncTimestamp(nearbySyncMeta = null, nearbyServiceListings = [], apiResult = null) {
+  const candidates = [];
+  const pushIfValid = (val) => {
+    const d = parseValidSyncDate(val);
+    if (d) candidates.push(d.getTime());
+  };
+
+  if (nearbySyncMeta) {
+    pushIfValid(nearbySyncMeta.lastSuccessfulSyncAt);
+    if (nearbySyncMeta.lastStatus !== "FAILED") {
+      pushIfValid(nearbySyncMeta.lastSyncedAt);
+    }
+  }
+
+  if (apiResult && (apiResult.overpassStatus === "OK" || apiResult.overpassStatus === "CACHED_FALLBACK")) {
+    pushIfValid(apiResult.syncedAt);
+  }
+
+  for (const item of nearbyServiceListings || []) {
+    if (!item || typeof item !== "object") continue;
+    pushIfValid(item.lastSyncedAt);
+    pushIfValid(item.sourceUpdatedAt);
+  }
+
+  if (!candidates.length) return null;
+  return new Date(Math.max(...candidates)).toISOString();
+}
+
+/**
+ * Formats the Last Synchronized label cleanly:
+ *  - Shows actual formatted date/time whenever a valid last-sync timestamp exists.
+ *  - Shows "Not synchronized yet" (NEVER "Not Available") if no successful sync has ever occurred.
+ */
+export function formatLastSyncLabel(ts, bn = false) {
+  const d = parseValidSyncDate(ts);
+  if (!d) return bn ? "এখনো সিঙ্ক করা হয়নি (Not synchronized yet)" : "Not synchronized yet";
+  return formatSyncTimestamp(d, bn);
 }
 
 /**

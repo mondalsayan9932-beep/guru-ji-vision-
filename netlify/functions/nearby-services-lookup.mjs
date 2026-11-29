@@ -24,8 +24,18 @@
 export const ALLOWED_LOOKUP_HOSTS = new Set([
   "api.postalpincode.in",
   "nominatim.openstreetmap.org",
-  "overpass-api.de"
+  "overpass-api.de",
+  "overpass.kumi.systems",
+  "overpass.private.coffee"
 ]);
+
+export const OVERPASS_ENDPOINTS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter"
+];
+
+const OVERPASS_USER_AGENT = "GuruJiVision-NearbyServices/2.1 (+https://guru-ji-vision.netlify.app; read-only rural directory lookup)";
 
 export const ALLOWED_RADII_KM = [5, 10, 20];
 const SERVER_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -136,14 +146,14 @@ function jsonResponse(status, payload, cacheSeconds = 300) {
   });
 }
 
-async function fetchAllowlisted(url, options = {}, timeoutMs = 10000) {
+async function fetchAllowlisted(url, options = {}, timeoutMs = 10000, fetchImpl = fetch) {
   if (!isAllowedLookupUrl(url)) {
     throw new Error("Blocked non-allowlisted lookup host.");
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await fetchImpl(url, { ...options, signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
@@ -161,7 +171,7 @@ function haversineKm(lat1, lng1, lat2, lng2) {
   return Math.round(R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h)) * 10) / 10;
 }
 
-async function resolveIndiaPostPin(pin) {
+async function resolveIndiaPostPin(pin, fetchImpl = fetch) {
   const cached = serverPostalCache.get(pin);
   if (cached && Date.now() - cached.savedAt <= SERVER_CACHE_TTL_MS * 4) {
     return cached.res;
@@ -170,7 +180,7 @@ async function resolveIndiaPostPin(pin) {
   try {
     const res = await fetchAllowlisted(`https://api.postalpincode.in/pincode/${pin}`, {
       headers: { Accept: "application/json" }
-    }, 7000);
+    }, 7000, fetchImpl);
     if (!res.ok) return { found: false, networkError: `India Post HTTP ${res.status}`, data: null };
     const data = await res.json();
     const first = Array.isArray(data) ? data[0] : null;
@@ -211,7 +221,7 @@ async function resolveIndiaPostPin(pin) {
   }
 }
 
-async function geocodeNominatim(queryParts) {
+async function geocodeNominatim(queryParts, fetchImpl = fetch) {
   const cleanQ = String(queryParts || "").trim();
   if (!cleanQ) return null;
   const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(cleanQ)}&format=json&limit=3&countrycodes=in`;
@@ -219,9 +229,9 @@ async function geocodeNominatim(queryParts) {
     const res = await fetchAllowlisted(url, {
       headers: {
         Accept: "application/json",
-        "User-Agent": "GuruJiVision-AutomaticNearbyServices/2.0 (https://guru-ji-vision.netlify.app)"
+        "User-Agent": OVERPASS_USER_AGENT
       }
-    }, 7500);
+    }, 7500, fetchImpl);
     if (!res.ok) return null;
     const arr = await res.json();
     if (!Array.isArray(arr) || !arr.length) return null;
@@ -330,7 +340,7 @@ export function mapOverpassElementsToShops(elements = [], { centerLat, centerLng
   return items.sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
 }
 
-async function fetchOverpassNearby(lat, lng, radiusKm, postalMeta, { bypassCache = false } = {}) {
+async function fetchOverpassNearby(lat, lng, radiusKm, postalMeta, { bypassCache = false, fetchImpl = fetch } = {}) {
   const safeRadius = parseValidRadiusKm(radiusKm);
   const cacheKey = `${Number(lat).toFixed(3)},${Number(lng).toFixed(3)},r${safeRadius}`;
   const now = Date.now();
@@ -342,89 +352,92 @@ async function fetchOverpassNearby(lat, lng, radiusKm, postalMeta, { bypassCache
       items: cached.items,
       fromCache: true,
       syncedAt: new Date(cached.savedAt).toISOString(),
+      overpassMirror: cached.mirror || "cache",
       error: ""
     };
   }
 
   const ql = buildOverpassQuery(lat, lng, safeRadius);
-  try {
-    const res = await fetchAllowlisted("https://overpass-api.de/api/interpreter", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-        "User-Agent": "GuruJiVision-AutomaticNearbyServices/2.0"
-      },
-      body: `data=${encodeURIComponent(ql)}`
-    }, 11500);
+  const mirrorErrors = [];
+  let sawRateLimit = false;
 
-    if (!res.ok) {
-      if (cached) {
-        return {
-          ok: true,
-          overpassStatus: "CACHED_FALLBACK",
-          items: cached.items,
-          fromCache: true,
-          syncedAt: new Date(cached.savedAt).toISOString(),
-          error: `Overpass API HTTP ${res.status} — serving cached results.`,
-          retryAfterSec: 30
-        };
+  for (const endpoint of OVERPASS_ENDPOINTS) {
+    const mirrorHost = new URL(endpoint).hostname;
+    try {
+      const res = await fetchAllowlisted(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+          "Accept": "application/json",
+          "User-Agent": OVERPASS_USER_AGENT
+        },
+        body: `data=${encodeURIComponent(ql)}`
+      }, 9000, fetchImpl);
+
+      if (!res.ok) {
+        if (res.status === 429) sawRateLimit = true;
+        mirrorErrors.push(`${mirrorHost} HTTP ${res.status}`);
+        continue;
       }
-      return {
-        ok: false,
-        overpassStatus: "UNAVAILABLE",
-        items: [],
-        fromCache: false,
-        syncedAt: null,
-        error: `Overpass API HTTP ${res.status}`,
-        retryAfterSec: res.status === 429 ? 45 : 25
-      };
-    }
 
-    const data = await res.json();
-    const syncedAtIso = new Date().toISOString();
-    const elements = Array.isArray(data?.elements) ? data.elements : [];
-    const items = mapOverpassElementsToShops(elements, {
-      centerLat: lat,
-      centerLng: lng,
-      postalMeta,
-      syncedAtIso
-    });
+      const data = await res.json();
+      const syncedAtIso = new Date().toISOString();
+      const elements = Array.isArray(data?.elements) ? data.elements : [];
+      const items = mapOverpassElementsToShops(elements, {
+        centerLat: lat,
+        centerLng: lng,
+        postalMeta,
+        syncedAtIso
+      });
 
-    serverOverpassCache.set(cacheKey, { savedAt: now, items });
-    return {
-      ok: true,
-      overpassStatus: "OK",
-      items,
-      fromCache: false,
-      syncedAt: syncedAtIso,
-      error: ""
-    };
-  } catch (err) {
-    if (cached) {
+      serverOverpassCache.set(cacheKey, { savedAt: now, items, mirror: mirrorHost });
       return {
         ok: true,
-        overpassStatus: "CACHED_FALLBACK",
-        items: cached.items,
-        fromCache: true,
-        syncedAt: new Date(cached.savedAt).toISOString(),
-        error: `${err?.message || "Overpass API timeout"} — serving cached results.`,
-        retryAfterSec: 30
+        overpassStatus: "OK",
+        items,
+        fromCache: false,
+        syncedAt: syncedAtIso,
+        overpassMirror: mirrorHost,
+        error: ""
       };
+    } catch (err) {
+      mirrorErrors.push(`${mirrorHost} ${err?.name === "AbortError" ? "timeout" : (err?.message || "network error")}`);
     }
+  }
+
+  const combinedErr = mirrorErrors.join("; ") || "All Overpass mirrors timed out.";
+  if (cached) {
     return {
-      ok: false,
-      overpassStatus: "UNAVAILABLE",
-      items: [],
-      fromCache: false,
-      syncedAt: null,
-      error: err?.message || "Overpass API request timed out.",
-      retryAfterSec: 25
+      ok: true,
+      overpassStatus: "CACHED_FALLBACK",
+      items: cached.items,
+      fromCache: true,
+      syncedAt: new Date(cached.savedAt).toISOString(),
+      overpassMirror: cached.mirror || "cache",
+      error: `${combinedErr} — serving cached results.`,
+      retryAfterSec: sawRateLimit ? 45 : 30
     };
   }
+  return {
+    ok: false,
+    overpassStatus: "UNAVAILABLE",
+    items: [],
+    fromCache: false,
+    syncedAt: null,
+    overpassMirror: "",
+    error: combinedErr,
+    retryAfterSec: sawRateLimit ? 45 : 25
+  };
 }
 
-export default async function handler(req) {
-  if (req.method === "OPTIONS") {
+export function clearServerLookupCachesForTests() {
+  serverOverpassCache.clear();
+  serverPostalCache.clear();
+}
+
+export async function handleNearbyLookupRequest(req, { fetchImpl = fetch } = {}) {
+  const method = String(req?.method || "GET").toUpperCase();
+  if (method === "OPTIONS") {
     return new Response(null, {
       status: 204,
       headers: {
@@ -432,6 +445,13 @@ export default async function handler(req) {
         "Access-Control-Allow-Methods": "GET, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type"
       }
+    });
+  }
+
+  if (method !== "GET") {
+    return jsonResponse(405, {
+      ok: false,
+      error: `Method ${method} not allowed. Use GET for read-only Nearby Services discovery.`
     });
   }
 
@@ -467,7 +487,7 @@ export default async function handler(req) {
     let postalError = "";
 
     if (pin) {
-      const postalRes = await resolveIndiaPostPin(pin);
+      const postalRes = await resolveIndiaPostPin(pin, fetchImpl);
       postal = postalRes?.data || null;
       postalFound = Boolean(postalRes?.found && postal);
       postalNotFound = Boolean(postalRes?.notFound);
@@ -493,7 +513,7 @@ export default async function handler(req) {
         const locQuery = [locality, postal?.district, postal?.state || "West Bengal", "India"]
           .filter(Boolean)
           .join(", ");
-        const locGeo = await geocodeNominatim(locQuery);
+        const locGeo = await geocodeNominatim(locQuery, fetchImpl);
         if (locGeo?.primary) {
           centerCoords = locGeo.primary;
           geocodeCandidates = locGeo.candidates;
@@ -505,7 +525,7 @@ export default async function handler(req) {
         const pinQuery = postal?.district
           ? `${pin}, ${postal.district}, ${postal.state || "West Bengal"}, India`
           : `${pin}, India`;
-        const pinGeo = await geocodeNominatim(pinQuery);
+        const pinGeo = await geocodeNominatim(pinQuery, fetchImpl);
         if (pinGeo?.primary) {
           centerCoords = pinGeo.primary;
           geocodeCandidates = pinGeo.candidates;
@@ -523,11 +543,12 @@ export default async function handler(req) {
       items: [],
       fromCache: false,
       syncedAt: null,
+      overpassMirror: "",
       error: "",
       retryAfterSec: 0
     };
     if (centerCoords) {
-      directoryRes = await fetchOverpassNearby(centerCoords.lat, centerCoords.lng, radiusKm, postal, { bypassCache });
+      directoryRes = await fetchOverpassNearby(centerCoords.lat, centerCoords.lng, radiusKm, postal, { bypassCache, fetchImpl });
     }
 
     const pinNum = pin ? parseInt(pin, 10) : 0;
@@ -553,6 +574,7 @@ export default async function handler(req) {
       liveListings: directoryRes.items || [],
       liveSourceOk: Boolean(directoryRes.ok),
       overpassStatus: directoryRes.overpassStatus,
+      overpassMirror: directoryRes.overpassMirror || "",
       fromCache: Boolean(directoryRes.fromCache),
       syncedAt: directoryRes.syncedAt,
       retryAfterSec: directoryRes.retryAfterSec || 0,
@@ -568,4 +590,8 @@ export default async function handler(req) {
       error: err?.message || "Nearby services lookup is temporarily unavailable."
     });
   }
+}
+
+export default async function handler(req) {
+  return handleNearbyLookupRequest(req);
 }

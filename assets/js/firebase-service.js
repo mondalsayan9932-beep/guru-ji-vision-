@@ -868,6 +868,14 @@ class FirebaseService {
     }, () => {}));
 
     // Phase 5 & Automatic Nearby Services Directory (/nearbyServiceListings)
+    const mapNearbySnap = (snap) =>
+      snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        createdAtMs: getTimestampMs(d.data().createdAt),
+        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
+      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+
     const nearbyQ = isAdmin
       ? query(collection(this.db, "nearbyServiceListings"), limit(400))
       : query(
@@ -876,14 +884,22 @@ class FirebaseService {
           limit(250)
         );
     this.setSub("nearbyServiceListings", onSnapshot(nearbyQ, (snap) => {
-      const list = snap.docs.map((d) => ({
-        id: d.id,
-        ...d.data(),
-        createdAtMs: getTimestampMs(d.data().createdAt),
-        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
-      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-      onUpdate("nearbyServiceListings", list, true);
-    }, () => {}));
+      onUpdate("nearbyServiceListings", mapNearbySnap(snap), true);
+    }, (err) => {
+      // Resilient fallback if live Firestore project still runs earlier rules requiring
+      // verificationStatus == 'ADMIN_VERIFIED' && published == true
+      if (!isAdmin && err?.code === "permission-denied") {
+        const legacyPublicQ = query(
+          collection(this.db, "nearbyServiceListings"),
+          where("verificationStatus", "==", "ADMIN_VERIFIED"),
+          where("published", "==", true),
+          limit(250)
+        );
+        this.setSub("nearbyServiceListings", onSnapshot(legacyPublicQ, (snap) => {
+          onUpdate("nearbyServiceListings", mapNearbySnap(snap), true);
+        }, () => {}));
+      }
+    }));
 
     // Public Last Sync Metadata (/nearbySyncMeta/latest) for fallback timestamp display
     this.setSub("nearbySyncMeta", onSnapshot(doc(this.db, "nearbySyncMeta", "latest"), (snap) => {
@@ -3366,11 +3382,13 @@ class FirebaseService {
     const runRef = await addDoc(collection(this.db, "nearbySyncRuns"), runDoc);
     await setDoc(doc(this.db, "nearbySyncMeta", "latest"), {
       lastSyncedAt: syncedAtIso,
+      lastSuccessfulSyncAt: syncedAtIso,
       lastStatus: "SUCCESS",
       lastTriggerType: "ADMIN_MANUAL",
       lastAreaLabel: runDoc.areaLabel,
       lastDiscoveredCount: summary.discoveredCount,
       lastNewCount: summary.newCount,
+      lastError: "",
       updatedAt: serverTimestamp()
     });
 
@@ -3384,6 +3402,63 @@ class FirebaseService {
     });
 
     return { ...summary, syncedAtIso, runId: runRef.id };
+  }
+
+  /**
+   * Logs a FAILED Admin synchronization attempt to `/nearbySyncRuns` and updates
+   * `/nearbySyncMeta/latest` status/error WITHOUT ever overwriting `lastSuccessfulSyncAt`
+   * or deleting/modifying existing shop records.
+   */
+  async recordFailedNearbySyncRun(adminUid, actorName, {
+    areaLabel = "West Bengal",
+    radiusKm = 5,
+    errorMessage = "Synchronization failed",
+    previousMeta = null
+  } = {}) {
+    if (!this.ready || !adminUid) return null;
+    const { collection, doc, addDoc, setDoc, serverTimestamp } = this.mods.fsMod;
+    const safeRadius = [5, 10, 20].includes(Number(radiusKm)) ? Number(radiusKm) : 5;
+    const cleanErr = String(errorMessage || "Synchronization failed").trim().slice(0, 400);
+    const cleanArea = String(areaLabel || "West Bengal").trim().slice(0, 240);
+
+    const runRef = await addDoc(collection(this.db, "nearbySyncRuns"), {
+      triggerType: "ADMIN_MANUAL",
+      triggeredByUid: adminUid,
+      triggeredByName: String(actorName || "Admin").trim().slice(0, 80),
+      areaLabel: cleanArea,
+      radiusKm: safeRadius,
+      status: "FAILED",
+      discoveredCount: 0,
+      newCount: 0,
+      updatedCount: 0,
+      unchangedCount: 0,
+      duplicateCount: 0,
+      flaggedMissingCount: 0,
+      errorMessage: cleanErr,
+      startedAt: serverTimestamp(),
+      completedAt: serverTimestamp(),
+      createdAt: serverTimestamp()
+    });
+
+    const prevSuccessAt =
+      String(previousMeta?.lastSuccessfulSyncAt || "").trim() ||
+      (previousMeta?.lastStatus !== "FAILED" && previousMeta?.lastSyncedAt && previousMeta.lastSyncedAt !== "NOT_SYNCED_YET"
+        ? String(previousMeta.lastSyncedAt)
+        : "");
+
+    await setDoc(doc(this.db, "nearbySyncMeta", "latest"), {
+      lastSyncedAt: prevSuccessAt || "NOT_SYNCED_YET",
+      lastSuccessfulSyncAt: prevSuccessAt,
+      lastStatus: "FAILED",
+      lastTriggerType: "ADMIN_MANUAL",
+      lastAreaLabel: cleanArea,
+      lastDiscoveredCount: Number(previousMeta?.lastDiscoveredCount || 0),
+      lastNewCount: Number(previousMeta?.lastNewCount || 0),
+      lastError: cleanErr,
+      updatedAt: serverTimestamp()
+    });
+
+    return runRef.id;
   }
 
   async deleteNearbyServiceListing(id, { adminUid = "", actorName = "Admin", entityName = "", pinCode = "" } = {}) {
