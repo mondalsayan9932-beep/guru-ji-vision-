@@ -3303,9 +3303,17 @@ function bindGlobalEvents() {
             whatsappGroupInviteUrl: document.getElementById("setWaGroup").value,
             heroHeadline: document.getElementById("setHeadline").value,
             aboutText: document.getElementById("setAbout").value,
-            maintenanceBanner: document.getElementById("setMaint").value
+            maintenanceBanner: document.getElementById("setMaint").value,
+            iywfBannerEnabled: document.getElementById("setIywfEnabled")?.checked !== false,
+            iywfBannerHeadline: document.getElementById("setIywfHeadline")?.value || "",
+            iywfBannerSubtext: document.getElementById("setIywfSubtext")?.value || "",
+            iywfBannerCtaText: document.getElementById("setIywfCtaText")?.value || "",
+            iywfBannerCtaRoute: document.getElementById("setIywfCtaRoute")?.value || "women-farmer",
+            iywfScene1Image: document.getElementById("setIywfImg1")?.value || "",
+            iywfScene2Image: document.getElementById("setIywfImg2")?.value || "",
+            iywfScene3Image: document.getElementById("setIywfImg3")?.value || ""
           });
-          showToast("Global App Settings & WhatsApp config updated live!");
+          showToast("Global App Settings & Campaign Banner updated live!");
         });
         return;
       }

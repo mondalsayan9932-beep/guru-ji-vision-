@@ -2350,6 +2350,16 @@ class FirebaseService {
       aiDailyLimitPerUser: Math.min(200, Math.max(1, parseInt(settings.aiDailyLimitPerUser, 10) || 25)),
       aiPaidServicesApproved: Boolean(settings.aiPaidServicesApproved),
       maintenanceBanner: String(settings.maintenanceBanner || "").trim().slice(0, 300),
+      iywfBannerEnabled: settings.iywfBannerEnabled !== false,
+      iywfBannerHeadline: String(settings.iywfBannerHeadline || DEFAULT_APP_SETTINGS.iywfBannerHeadline).trim().slice(0, 160),
+      iywfBannerSubtext: String(settings.iywfBannerSubtext || DEFAULT_APP_SETTINGS.iywfBannerSubtext).trim().slice(0, 240),
+      iywfBannerCtaText: String(settings.iywfBannerCtaText || DEFAULT_APP_SETTINGS.iywfBannerCtaText).trim().slice(0, 60),
+      iywfBannerCtaRoute: ["women-farmer", "farmer-zone", "skill-zone", "student-zone", "community"].includes(String(settings.iywfBannerCtaRoute || "").trim())
+        ? String(settings.iywfBannerCtaRoute).trim()
+        : "women-farmer",
+      iywfScene1Image: String(settings.iywfScene1Image || "").trim().slice(0, 400),
+      iywfScene2Image: String(settings.iywfScene2Image || "").trim().slice(0, 400),
+      iywfScene3Image: String(settings.iywfScene3Image || "").trim().slice(0, 400),
       updatedAt: serverTimestamp()
     });
   }

@@ -35,7 +35,15 @@ export const DEFAULT_APP_SETTINGS = {
   aiFreeSearchEnabled: true,
   aiDailyLimitPerUser: 25,
   aiPaidServicesApproved: false,
-  maintenanceBanner: ""
+  maintenanceBanner: "",
+  iywfBannerEnabled: true,
+  iywfBannerHeadline: "HER HANDS GROW FOOD. HER KNOWLEDGE GROWS THE FUTURE.",
+  iywfBannerSubtext: "Recognizing the strength, contribution and leadership of women in agriculture.",
+  iywfBannerCtaText: "Explore Women Farmer Zone →",
+  iywfBannerCtaRoute: "women-farmer",
+  iywfScene1Image: "./assets/images/iywf-scene-1.jpg",
+  iywfScene2Image: "./assets/images/iywf-scene-2.jpg",
+  iywfScene3Image: "./assets/images/iywf-scene-3.jpg"
 };
 
 // Authoritative 9-member Guru Ji Vision Faculty & Advisor Directory

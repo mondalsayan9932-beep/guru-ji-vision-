@@ -809,6 +809,14 @@ service cloud.firestore {
         (!('aiDailyLimitPerUser' in data) || (data.aiDailyLimitPerUser is int && data.aiDailyLimitPerUser >= 1 && data.aiDailyLimitPerUser <= 200)) &&
         (!('aiPaidServicesApproved' in data) || data.aiPaidServicesApproved is bool) &&
         (!('maintenanceBanner' in data) || (data.maintenanceBanner is string && data.maintenanceBanner.size() <= 300)) &&
+        (!('iywfBannerEnabled' in data) || data.iywfBannerEnabled is bool) &&
+        (!('iywfBannerHeadline' in data) || (data.iywfBannerHeadline is string && data.iywfBannerHeadline.size() <= 160)) &&
+        (!('iywfBannerSubtext' in data) || (data.iywfBannerSubtext is string && data.iywfBannerSubtext.size() <= 240)) &&
+        (!('iywfBannerCtaText' in data) || (data.iywfBannerCtaText is string && data.iywfBannerCtaText.size() <= 60)) &&
+        (!('iywfBannerCtaRoute' in data) || data.iywfBannerCtaRoute in ['women-farmer', 'farmer-zone', 'skill-zone', 'student-zone', 'community']) &&
+        (!('iywfScene1Image' in data) || (data.iywfScene1Image is string && data.iywfScene1Image.size() <= 400)) &&
+        (!('iywfScene2Image' in data) || (data.iywfScene2Image is string && data.iywfScene2Image.size() <= 400)) &&
+        (!('iywfScene3Image' in data) || (data.iywfScene3Image is string && data.iywfScene3Image.size() <= 400)) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -1505,7 +1513,11 @@ service cloud.firestore {
           'toolsModuleEnabled', 'aiAssistantEnabled', 'careerModuleEnabled',
           'communityModuleEnabled', 'meetingZoneEnabled', 'doubtZoneEnabled',
           'aiModelName', 'aiFreeSearchEnabled', 'aiDailyLimitPerUser', 'aiPaidServicesApproved',
-          'maintenanceBanner', 'updatedAt'
+          'maintenanceBanner',
+          'iywfBannerEnabled', 'iywfBannerHeadline', 'iywfBannerSubtext',
+          'iywfBannerCtaText', 'iywfBannerCtaRoute',
+          'iywfScene1Image', 'iywfScene2Image', 'iywfScene3Image',
+          'updatedAt'
         ]) &&
         isSuperAdmin();
 
