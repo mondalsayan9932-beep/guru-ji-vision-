@@ -271,6 +271,25 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
           </div>
         </div>
 
+        ${isWomenDash && (state.authInitializing || state.nearbyDirectoryLoading) ? `
+          <div data-wf-directory-loading="1" class="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-bold text-[#14532D]">
+            ⏳ ${bn
+              ? "সাইন-ইন অবস্থা যাচাই এবং Firestore থেকে স্থানীয় দোকানের ডিরেক্টরি লোড হচ্ছে..."
+              : "Checking sign-in status and loading the shared Nearby Services directory from Firestore..."}
+          </div>
+        ` : ""}
+
+        ${isWomenDash && !state.authInitializing && state.nearbyDirectoryError ? `
+          <div role="alert" data-wf-directory-error="1" class="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-900">
+            <div class="font-bold">
+              ⚠️ ${escapeHtml(state.nearbyDirectoryError)}
+            </div>
+            <button type="button" data-wf-retry-directory="1" class="min-h-[36px] px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-extrabold">
+              🔄 ${bn ? "পুনরায় লোড করুন" : "Retry Directory Load"}
+            </button>
+          </div>
+        ` : ""}
+
         ${nb.loading ? `
           <div data-wf-pin-loading="1" class="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-bold text-[#14532D]">
             ⏳ ${bn
@@ -594,8 +613,20 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
         </section>
       ` : ""}
 
-      <!-- RESULTS LIST (OR EXACT HONEST EMPTY STATE) -->
-      ${filtered.allResults.length === 0 ? `
+      <!-- RESULTS LIST (OR AUTH/DIRECTORY LOADING OR EXACT HONEST EMPTY STATE) -->
+      ${isWomenDash && (state.authInitializing || state.nearbyDirectoryLoading) && filtered.allResults.length === 0 ? `
+        <div data-wf-nearby-loading-card="1" class="gv-card p-6 sm:p-8 text-center space-y-2">
+          <div class="text-2xl" aria-hidden="true">⏳</div>
+          <h4 class="text-sm sm:text-base font-extrabold text-[#14532D]">
+            ${bn ? "নিকটবর্তী দোকানের ডিরেক্টরি লোড হচ্ছে..." : "Loading Nearby Services directory..."}
+          </h4>
+          <p class="text-xs text-[#475569] max-w-xl mx-auto">
+            ${bn
+              ? "অনুগ্রহ করে এক মুহূর্ত অপেক্ষা করুন — আপনার সাইন-ইন ও Firestore ডিরেক্টরি সংযুক্ত হচ্ছে।"
+              : "Please wait a moment while authentication initializes and saved Firestore shops load."}
+          </p>
+        </div>
+      ` : filtered.allResults.length === 0 ? `
         <div data-wf-nearby-empty="1" class="gv-card p-6 sm:p-8 text-center space-y-3">
           <div class="text-2xl" aria-hidden="true">📍</div>
           <h4 class="text-sm sm:text-base font-extrabold text-[#14532D]">
@@ -879,7 +910,11 @@ function renderNearbyContributorForm(state, lang, activePin, isWomenDash = true)
         <button type="button" data-wf-toggle-nearby-submit="1" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold">✕</button>
       </div>
 
-      ${!state.user ? `
+      ${state.authInitializing ? `
+        <div data-wf-form-auth-loading="1" class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-[#14532D]">
+          ⏳ ${bn ? "আপনার সাইন-ইন অবস্থা যাচাই করা হচ্ছে..." : "Checking your sign-in session..."}
+        </div>
+      ` : !state.user ? `
         <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span class="font-bold text-amber-950">${bn ? "দোকান যোগ বা আপডেট করতে অনুগ্রহ করে সাইন ইন করুন।" : "Please sign in with your account to submit or update a local shop."}</span>
           <button type="button" data-action="open-auth" class="px-3.5 py-2 rounded-xl bg-[#14532D] text-white font-extrabold">${bn ? "সাইন ইন করুন" : "Sign In"}</button>

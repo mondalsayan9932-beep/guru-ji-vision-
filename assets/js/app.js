@@ -224,6 +224,8 @@ const state = {
   womenLearningResources: [],
   womenSchemeDiscoveryQueue: [],
   nearbyServiceListings: [],
+  nearbyDirectoryLoading: true,
+  nearbyDirectoryError: "",
   nearbySyncMeta: null,
   nearbySyncRuns: [],
   shgDirectoryListings: [],
@@ -553,7 +555,8 @@ const ROUTE_DATA_DEPS = {
   "women-farmer": new Set([
     "agricultureSchemes", "communityPosts", "meetings",
     "womenVideos", "womenLearningResources",
-    "nearbyServiceListings", "nearbySyncMeta", "shgDirectoryListings",
+    "nearbyServiceListings", "nearbyDirectoryLoading", "nearbyDirectoryError",
+    "nearbySyncMeta", "shgDirectoryListings",
     "myPendingNearbyListings", "myPendingShgListings"
   ]),
   "skill-zone": new Set([
@@ -1209,8 +1212,9 @@ async function handleAuthStateChange(user) {
       onUpdate: handleCollectionUpdate
     });
 
-    // If initial guest boot (never signed in), Home Dashboard is already cleanly rendered; only update chrome
-    if (wasSignedIn) {
+    // If initial guest boot (never signed in), Home Dashboard is already cleanly rendered;
+    // update Women Farmer Nearby Services so its auth-initializing state resolves cleanly.
+    if (wasSignedIn || state.route === "women-farmer") {
       renderActiveView();
     } else {
       renderShellChrome();

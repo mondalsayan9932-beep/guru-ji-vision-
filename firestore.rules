@@ -2828,7 +2828,7 @@ service cloud.firestore {
           (
             existing().published == true &&
             (!('isArchived' in existing()) || existing().isArchived == false) &&
-            !('adminOverrides' in existing()) &&
+            (!('adminOverrides' in existing()) || existing().adminOverrides.size() == 0) &&
             incoming().updatedBy == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'nameBn', 'ownerName', 'category', 'categories', 'address', 'area', 'locality',

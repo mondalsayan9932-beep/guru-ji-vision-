@@ -47,7 +47,10 @@ class FirebaseService {
     this.activeUnsubs = new Map();
     this.initPromise = null;
     this.authUnsub = null;
+    this.authInitialized = false;
     this.publicSubScopeKey = null;
+    this.nearbySubScopeKey = null;
+    this.lastPublicOnUpdate = null;
     this.privateSubKey = null;
     this.financialProfileSubKey = null;
     this.migratedFinancialScopeKeys = new Set();
@@ -180,12 +183,14 @@ class FirebaseService {
           try { this.authUnsub(); } catch (_) {}
         }
         this.authUnsub = authMod.onAuthStateChanged(this.auth, async (user) => {
+          this.authInitialized = true;
           if (onAuthCallback) await onAuthCallback(user);
         });
         return true;
       } catch (err) {
         console.warn("Firebase CDN unavailable; running in offline/fallback mode.", err);
         this.ready = false;
+        this.authInitialized = true;
         if (onAuthCallback) await onAuthCallback(null);
         return false;
       }
@@ -445,7 +450,8 @@ class FirebaseService {
     const publicKeys = new Set([
       "studyMaterials", "quizzes", "careerOpportunities", "communityPosts",
       "announcements", "meetings", "professors", "appSettings", "firestoreMarketPrices",
-      "agricultureSchemes", "universitySyllabi", "discoveredStudyResources", "mockTests"
+      "agricultureSchemes", "universitySyllabi", "discoveredStudyResources", "mockTests",
+      "nearbyServiceListings", "nearbySyncMeta"
     ]);
     for (const [key, unsub] of this.activeUnsubs.entries()) {
       if (!publicKeys.has(key)) {
@@ -467,6 +473,7 @@ class FirebaseService {
     }
     this.activeUnsubs.clear();
     this.publicSubScopeKey = null;
+    this.nearbySubScopeKey = null;
     this.privateSubKey = null;
     this.financialProfileSubKey = null;
     this.migratedFinancialScopeKeys.clear();
@@ -634,13 +641,19 @@ class FirebaseService {
   // --------------------------------------------------------------------------
   subscribePublicCollections({ isAdmin = false, isSuperAdmin = false, isAuthorizedMeetingHost = false, onUpdate }) {
     if (!this.ready || !onUpdate) return;
+    this.lastPublicOnUpdate = onUpdate;
+
+    // Always synchronize Nearby Services after auth initialization so auth transitions
+    // (INIT -> GUEST -> AUTHENTICATED USER -> ADMIN) never stay stuck on a dead pre-auth listener.
+    this.subscribeNearbyServicesCollections({ isAdmin, onUpdate });
+
     const scopeKey = `${Boolean(isAdmin)}|${Boolean(isSuperAdmin)}|${Boolean(isAuthorizedMeetingHost)}`;
     const requiredPublicKeys = [
       "studyMaterials", "quizzes", "careerOpportunities", "communityPosts",
       "announcements", "meetings", "professors", "firestoreMarketPrices", "agricultureSchemes",
       "universitySyllabi", "discoveredStudyResources", "mockTests",
       "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
-      "nearbyServiceListings", "nearbySyncMeta", "shgDirectoryListings", "appSettings"
+      "shgDirectoryListings", "appSettings"
     ];
     // Prevent duplicate tear-down and re-subscription when the public query scope has not changed
     if (this.publicSubScopeKey === scopeKey && requiredPublicKeys.every((k) => this.activeUnsubs.has(k))) {
@@ -867,44 +880,8 @@ class FirebaseService {
       onUpdate("womenSchemeDiscoveryQueue", list, true);
     }, () => {}));
 
-    // Phase 5 & Automatic Nearby Services Directory (/nearbyServiceListings)
-    const mapNearbySnap = (snap) =>
-      snap.docs.map((d) => ({
-        id: d.id,
-        ...d.data(),
-        createdAtMs: getTimestampMs(d.data().createdAt),
-        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
-      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-
-    const nearbyQ = isAdmin
-      ? query(collection(this.db, "nearbyServiceListings"), limit(500))
-      : query(
-          collection(this.db, "nearbyServiceListings"),
-          where("published", "==", true),
-          limit(500)
-        );
-    this.setSub("nearbyServiceListings", onSnapshot(nearbyQ, (snap) => {
-      onUpdate("nearbyServiceListings", mapNearbySnap(snap), true);
-    }, (err) => {
-      // Resilient fallback if live Firestore project still runs earlier rules requiring
-      // verificationStatus == 'ADMIN_VERIFIED' && published == true
-      if (!isAdmin && err?.code === "permission-denied") {
-        const legacyPublicQ = query(
-          collection(this.db, "nearbyServiceListings"),
-          where("verificationStatus", "==", "ADMIN_VERIFIED"),
-          where("published", "==", true),
-          limit(250)
-        );
-        this.setSub("nearbyServiceListings", onSnapshot(legacyPublicQ, (snap) => {
-          onUpdate("nearbyServiceListings", mapNearbySnap(snap), true);
-        }, () => {}));
-      }
-    }));
-
-    // Public Last Sync Metadata (/nearbySyncMeta/latest) for fallback timestamp display
-    this.setSub("nearbySyncMeta", onSnapshot(doc(this.db, "nearbySyncMeta", "latest"), (snap) => {
-      onUpdate("nearbySyncMeta", snap.exists() ? { id: snap.id, ...snap.data() } : null, true);
-    }, () => {}));
+    // Nearby Services (/nearbyServiceListings & /nearbySyncMeta/latest) are managed
+    // by subscribeNearbyServicesCollections() once Firebase Auth state is initialized.
 
     // Phase 5: Women Farmer SHG Directory (/shgDirectoryListings)
     const shgQ = isAdmin
@@ -961,6 +938,95 @@ class FirebaseService {
         onUpdate("appSettings", { ...DEFAULT_APP_SETTINGS, ...snap.data() }, true);
       }
     }, () => {}));
+  }
+
+  // --------------------------------------------------------------------------
+  // 2A-NEARBY. AUTH-AWARE NEARBY SERVICES DIRECTORY SUBSCRIPTION
+  // Waits for Firebase Auth state initialization before querying Firestore so
+  // loading state is never mistaken for a permanent permission denial.
+  // --------------------------------------------------------------------------
+  subscribeNearbyServicesCollections({ isAdmin = false, onUpdate, force = false } = {}) {
+    if (!this.ready) return;
+    const cb = onUpdate || this.lastPublicOnUpdate;
+    if (!cb) return;
+    if (this.auth && !this.authInitialized) {
+      cb("nearbyDirectoryLoading", true);
+      cb("nearbyDirectoryError", "");
+      return;
+    }
+
+    const authUid = this.auth?.currentUser?.uid || "GUEST";
+    const nextScope = `${authUid}|${Boolean(isAdmin)}`;
+    if (
+      !force &&
+      this.nearbySubScopeKey === nextScope &&
+      this.activeUnsubs.has("nearbyServiceListings") &&
+      this.activeUnsubs.has("nearbySyncMeta")
+    ) {
+      return;
+    }
+    this.nearbySubScopeKey = nextScope;
+    cb("nearbyDirectoryLoading", true);
+    cb("nearbyDirectoryError", "");
+
+    const { collection, doc, query, where, limit, onSnapshot } = this.mods.fsMod;
+    const mapNearbySnap = (snap) =>
+      snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        createdAtMs: getTimestampMs(d.data().createdAt),
+        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
+      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+
+    const nearbyQ = isAdmin
+      ? query(collection(this.db, "nearbyServiceListings"), limit(500))
+      : query(
+          collection(this.db, "nearbyServiceListings"),
+          where("published", "==", true),
+          limit(500)
+        );
+
+    this.setSub("nearbyServiceListings", onSnapshot(nearbyQ, (snap) => {
+      cb("nearbyDirectoryError", "");
+      cb("nearbyDirectoryLoading", false);
+      cb("nearbyServiceListings", mapNearbySnap(snap), true);
+    }, (err) => {
+      // Remove terminated listener so auth transitions or retries re-subscribe cleanly
+      this.activeUnsubs.delete("nearbyServiceListings");
+      this.nearbySubScopeKey = null;
+
+      if (!isAdmin && err?.code === "permission-denied") {
+        const legacyPublicQ = query(
+          collection(this.db, "nearbyServiceListings"),
+          where("verificationStatus", "==", "ADMIN_VERIFIED"),
+          where("published", "==", true),
+          limit(250)
+        );
+        this.setSub("nearbyServiceListings", onSnapshot(legacyPublicQ, (snap) => {
+          cb("nearbyDirectoryError", "");
+          cb("nearbyDirectoryLoading", false);
+          cb("nearbyServiceListings", mapNearbySnap(snap), true);
+        }, (legacyErr) => {
+          this.activeUnsubs.delete("nearbyServiceListings");
+          this.nearbySubScopeKey = null;
+          cb("nearbyDirectoryLoading", false);
+          cb("nearbyDirectoryError", legacyErr?.message || err?.message || "Missing or insufficient permissions.");
+        }));
+      } else {
+        cb("nearbyDirectoryLoading", false);
+        cb("nearbyDirectoryError", err?.message || "Unable to load Nearby Services directory from Firestore.");
+      }
+    }));
+
+    this.setSub("nearbySyncMeta", onSnapshot(doc(this.db, "nearbySyncMeta", "latest"), (snap) => {
+      cb("nearbySyncMeta", snap.exists() ? { id: snap.id, ...snap.data() } : null, true);
+    }, () => {
+      this.activeUnsubs.delete("nearbySyncMeta");
+    }));
+  }
+
+  refreshNearbyServiceListings({ isAdmin = false, onUpdate } = {}) {
+    this.subscribeNearbyServicesCollections({ isAdmin, onUpdate, force: true });
   }
 
   // --------------------------------------------------------------------------
@@ -3074,7 +3140,13 @@ class FirebaseService {
   }
 
   async saveNearbyServiceListing(uid, submitterName, data, { isAdmin = false, editId = "", existingDoc = null } = {}) {
-    if (!this.ready || !uid) throw new Error("Sign-in required to submit or update a shop.");
+    if (!this.ready) throw new Error("Firestore is still connecting. Please wait a moment and try again.");
+    if (this.auth && !this.authInitialized) {
+      throw new Error("Authentication is still initializing. Please wait a moment and try again.");
+    }
+    const effectiveUid = this.auth ? (this.auth.currentUser?.uid || "") : String(uid || "").trim();
+    if (!effectiveUid) throw new Error("Sign-in required to submit or update a shop.");
+    uid = effectiveUid;
     const { collection, doc, addDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
     const validCats = [
       "MEDICAL_PHARMACY", "FERTILIZER_SHOP", "SEED_SHOP",

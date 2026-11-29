@@ -239,7 +239,7 @@ export function bindWomenNearbyEvents({
       "[data-wf-nearby-cat], [data-wf-nearby-radius], [data-wf-select-locality], " +
       "[data-wf-pick-map-location], [data-wf-clear-selected-point], [data-wf-nearby-retry], [data-wf-nearby-refresh], " +
       "[data-wf-focus-map], [data-wf-toggle-nearby-submit], [data-wf-edit-shop], [data-wf-cancel-shop-edit], " +
-      "#wfNbUseGpsForShopBtn, #wfNbPickMapForShopBtn, " +
+      "[data-wf-retry-directory], #wfNbUseGpsForShopBtn, #wfNbPickMapForShopBtn, " +
       "#wfNearbyUseGpsBtn, [data-wf-shg-quick-pin], [data-wf-toggle-shg-submit], " +
       "[data-wf-shg-view], [data-wf-focus-shg-map], " +
       "[data-open-wcms-section], #adminRunOsmSyncBtn, [data-wcms-verify-nearby], " +
@@ -458,7 +458,16 @@ export function bindWomenNearbyEvents({
       }
       return;
     }
+    if (target.dataset.wfRetryDirectory) {
+      firebaseService.refreshNearbyServiceListings({ isAdmin: Boolean(state.isAdmin) });
+      showToast("Refreshing Nearby Services directory from Firestore...");
+      return;
+    }
     if (target.dataset.wfEditShop) {
+      if (state.authInitializing) {
+        showToast("Checking your sign-in session. Please wait a moment...", false);
+        return;
+      }
       if (!state.user) {
         openAuthModal();
         return;
@@ -925,6 +934,10 @@ export function bindWomenNearbyEvents({
     // Authenticated Community Nearby Shop Create / Update (Direct Firestore Publish — No Mandatory Admin Approval)
     if (form.id === "wfNearbySubmitForm") {
       e.preventDefault();
+      if (state.authInitializing) {
+        showToast("Checking your sign-in session. Please wait a moment and try again.", false);
+        return;
+      }
       if (!state.user) { openAuthModal(); return; }
       const rawLat = String(document.getElementById("wfNbLat")?.value ?? "").trim();
       const rawLng = String(document.getElementById("wfNbLng")?.value ?? "").trim();
