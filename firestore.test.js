@@ -2885,6 +2885,262 @@ test("Phase 6 Skill Zone: Admin CRUD & publish/unpublish on skillPrograms & skil
   await assertSucceeds(careerRef.delete());
 });
 
+test("Automatic Nearby Services System: OSM AUTO_DISCOVERED, multi-category, sourceData/adminOverrides protection, archive invariant, /nearbySyncRuns & /nearbySyncMeta rules", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const farmerDb = testEnv.authenticatedContext(FARMER_UID, {
+    email: "rahul@farm.in",
+    email_verified: true,
+  }).firestore();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID, {
+    email: "alice@agri.edu.in",
+    email_verified: true,
+  }).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastTime(4000);
+
+  const osmDocRef = adminDb.collection("nearbyServiceListings").doc("osm_node_998877");
+
+  // 1. Admin creates AUTO_DISCOVERED multi-category OSM listing with empty pinCode (allowed ONLY when osmElementId is set) & published=false
+  await assertSucceeds(
+    osmDocRef.set({
+      osmElementId: "node/998877",
+      name: "Kalyani Krishi Bhandar",
+      nameBn: "",
+      category: "FERTILIZER_SHOP",
+      categories: ["FERTILIZER_SHOP", "SEED_SHOP", "PESTICIDE_SHOP"],
+      address: "Station Road, Kalyani",
+      area: "Kalyani",
+      district: "Nadia",
+      state: "West Bengal",
+      pinCode: "",
+      phone: "",
+      website: "https://example.org/krishi",
+      openingHours: "Mo-Sa 08:00-20:00",
+      notes: "",
+      lat: 22.9751,
+      lng: 88.4345,
+      dataSource: "OpenStreetMap (Overpass API)",
+      sourceData: {
+        osmElementId: "node/998877",
+        name: "Kalyani Krishi Bhandar",
+        categories: ["FERTILIZER_SHOP", "SEED_SHOP", "PESTICIDE_SHOP"]
+      },
+      adminOverrides: {},
+      sourceUpdatedAt: "2026-11-28T10:00:00.000Z",
+      lastSyncedAt: "2026-11-28T10:00:00.000Z",
+      sourceChanged: false,
+      sourceMissing: false,
+      verificationStatus: "AUTO_DISCOVERED",
+      approvalStatus: "PENDING",
+      publicationStatus: "UNPUBLISHED",
+      published: false,
+      isArchived: false,
+      submittedBy: ADMIN_UID,
+      submittedByName: "Admin Sync",
+      verifiedBy: "",
+      lastVerifiedDate: "",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Unpublished AUTO_DISCOVERED listing is hidden from Guest & Farmer
+  await assertFails(guestDb.collection("nearbyServiceListings").doc("osm_node_998877").get());
+  await assertFails(farmerDb.collection("nearbyServiceListings").doc("osm_node_998877").get());
+
+  // 2. Non-Admin contributor CANNOT spoof AUTO_DISCOVERED, osmElementId, adminOverrides, isArchived, or published=true
+  await assertFails(
+    farmerDb.collection("nearbyServiceListings").doc("spoof_osm_1").set({
+      osmElementId: "node/111111",
+      name: "Fake Spoofed Shop",
+      category: "MEDICAL_PHARMACY",
+      categories: ["MEDICAL_PHARMACY"],
+      address: "Main Road",
+      district: "Nadia",
+      state: "West Bengal",
+      pinCode: "741235",
+      verificationStatus: "AUTO_DISCOVERED",
+      approvalStatus: "PENDING",
+      published: false,
+      submittedBy: FARMER_UID,
+      submittedByName: "Farmer",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    farmerDb.collection("nearbyServiceListings").doc("spoof_pub_1").set({
+      name: "Unapproved Public Shop",
+      category: "MEDICAL_PHARMACY",
+      categories: ["MEDICAL_PHARMACY"],
+      address: "Main Road",
+      district: "Nadia",
+      state: "West Bengal",
+      pinCode: "741235",
+      verificationStatus: "PENDING_REVIEW",
+      approvalStatus: "PENDING",
+      published: true,
+      submittedBy: FARMER_UID,
+      submittedByName: "Farmer",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    farmerDb.collection("nearbyServiceListings").doc("spoof_overrides_1").set({
+      name: "Override Attempt",
+      category: "GROCERY_GENERAL",
+      categories: ["GROCERY_GENERAL"],
+      address: "Main Road",
+      district: "Nadia",
+      state: "West Bengal",
+      pinCode: "741235",
+      adminOverrides: { name: "Injected" },
+      verificationStatus: "PENDING_REVIEW",
+      approvalStatus: "PENDING",
+      published: false,
+      submittedBy: FARMER_UID,
+      submittedByName: "Farmer",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Non-OSM listing with empty pinCode or invalid 5-digit PIN MUST fail
+  await assertFails(
+    adminDb.collection("nearbyServiceListings").doc("manual_bad_pin").set({
+      name: "Manual No PIN",
+      category: "MEDICAL_PHARMACY",
+      categories: ["MEDICAL_PHARMACY"],
+      address: "Main Road",
+      district: "Nadia",
+      state: "West Bengal",
+      pinCode: "",
+      verificationStatus: "ADMIN_VERIFIED",
+      approvalStatus: "APPROVED",
+      publicationStatus: "PUBLISHED",
+      published: true,
+      isArchived: false,
+      submittedBy: ADMIN_UID,
+      submittedByName: "Admin",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 3. Admin adds protected adminOverrides & publishes -> Guest & Student CAN read via get() AND public query!
+  await assertSucceeds(
+    osmDocRef.update({
+      phone: "+91-9830011223",
+      pinCode: "741235",
+      adminOverrides: {
+        phone: "+91-9830011223",
+        pinCode: "741235"
+      },
+      verificationStatus: "ADMIN_VERIFIED",
+      approvalStatus: "APPROVED",
+      publicationStatus: "PUBLISHED",
+      published: true,
+      verifiedBy: ADMIN_UID,
+      lastVerifiedDate: "2026-11-28",
+      updatedAt: pastTime(2000),
+    })
+  );
+  await assertSucceeds(guestDb.collection("nearbyServiceListings").doc("osm_node_998877").get());
+  await assertSucceeds(studentDb.collection("nearbyServiceListings").where("published", "==", true).get());
+
+  // 4. Archive invariant: setting isArchived=true with published=true MUST FAIL!
+  await assertFails(
+    osmDocRef.update({
+      isArchived: true,
+      publicationStatus: "ARCHIVED",
+      published: true,
+      updatedAt: pastTime(1500),
+    })
+  );
+
+  // Valid archive (isArchived=true, publicationStatus='ARCHIVED', published=false) succeeds & hides from Guest immediately
+  await assertSucceeds(
+    osmDocRef.update({
+      isArchived: true,
+      publicationStatus: "ARCHIVED",
+      published: false,
+      updatedAt: pastTime(1200),
+    })
+  );
+  await assertFails(guestDb.collection("nearbyServiceListings").doc("osm_node_998877").get());
+
+  // 5. /nearbySyncRuns — Admin create & read; immutable (no update/delete); non-Admin blocked
+  const syncRunRef = adminDb.collection("nearbySyncRuns").doc("run_20261128_1");
+  await assertSucceeds(
+    syncRunRef.set({
+      triggerType: "ADMIN_MANUAL",
+      triggeredByUid: ADMIN_UID,
+      triggeredByName: "Admin",
+      areaLabel: "PIN 741235 — Nadia, West Bengal",
+      radiusKm: 10,
+      status: "SUCCESS",
+      discoveredCount: 8,
+      newCount: 3,
+      updatedCount: 2,
+      unchangedCount: 3,
+      duplicateCount: 0,
+      flaggedMissingCount: 0,
+      errorMessage: "",
+      startedAt: ts,
+      completedAt: ts,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(syncRunRef.get());
+  await assertFails(syncRunRef.update({ status: "FAILED" }));
+  await assertFails(syncRunRef.delete());
+  await assertFails(farmerDb.collection("nearbySyncRuns").doc("run_20261128_1").get());
+  await assertFails(guestDb.collection("nearbySyncRuns").doc("run_20261128_1").get());
+  await assertFails(
+    farmerDb.collection("nearbySyncRuns").doc("run_spoof").set({
+      triggerType: "ADMIN_MANUAL",
+      triggeredByUid: FARMER_UID,
+      triggeredByName: "Farmer",
+      areaLabel: "Spoof",
+      radiusKm: 5,
+      status: "SUCCESS",
+      discoveredCount: 1,
+      newCount: 1,
+      updatedCount: 0,
+      unchangedCount: 0,
+      duplicateCount: 0,
+      flaggedMissingCount: 0,
+      errorMessage: "",
+      createdAt: ts,
+    })
+  );
+
+  // 6. /nearbySyncMeta/latest — Guest can read 'latest', Admin writes, non-Admin blocked, no delete
+  const metaRef = adminDb.collection("nearbySyncMeta").doc("latest");
+  await assertSucceeds(
+    metaRef.set({
+      lastSyncedAt: "2026-11-28T10:00:00.000Z",
+      lastStatus: "SUCCESS",
+      lastTriggerType: "ADMIN_MANUAL",
+      lastAreaLabel: "PIN 741235 — Nadia, West Bengal",
+      lastDiscoveredCount: 8,
+      lastNewCount: 3,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(guestDb.collection("nearbySyncMeta").doc("latest").get());
+  await assertFails(farmerDb.collection("nearbySyncMeta").doc("latest").update({ lastStatus: "FAILED" }));
+  await assertFails(metaRef.delete());
+
+  // Cleanup
+  await assertSucceeds(osmDocRef.delete());
+});
+
+
 
 
 

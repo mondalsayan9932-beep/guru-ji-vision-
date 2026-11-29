@@ -523,7 +523,7 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
-    // --- PHASE 5: WOMEN FARMER NEARBY SERVICES, SHG DIRECTORY & AUDIT TRAIL VALIDATORS ---
+    // --- PHASE 5 & AUTOMATIC NEARBY SERVICES: VALIDATORS ---
     function isValidNearbyServiceListing(data) {
       return data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
         (!('nameBn' in data) || (data.nameBn is string && data.nameBn.size() <= 180)) &&
@@ -532,24 +532,71 @@ service cloud.firestore {
           'AGRI_INPUT_SHOP', 'GROCERY_GENERAL', 'AGRI_EQUIPMENT_SHOP',
           'SHG_GROUP', 'FARMER_SUPPORT_CENTRE'
         ] &&
+        (!('categories' in data) || (data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 6)) &&
         data.address is string && data.address.size() >= 3 && data.address.size() <= 280 &&
         (!('area' in data) || (data.area is string && data.area.size() <= 120)) &&
         data.district is string && data.district.size() >= 2 && data.district.size() <= 80 &&
         data.state is string && data.state.size() >= 2 && data.state.size() <= 60 &&
-        data.pinCode is string && data.pinCode.matches('^[1-9][0-9]{5}$') &&
+        data.pinCode is string && (
+          data.pinCode.matches('^[1-9][0-9]{5}$') ||
+          (data.pinCode == '' && 'osmElementId' in data && data.osmElementId is string && data.osmElementId.size() >= 3)
+        ) &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('website' in data) || (data.website is string && data.website.size() <= 260)) &&
+        (!('openingHours' in data) || (data.openingHours is string && data.openingHours.size() <= 140)) &&
         (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('dataSource' in data) || (data.dataSource is string && data.dataSource.size() <= 120)) &&
+        (!('osmElementId' in data) || (data.osmElementId is string && data.osmElementId.size() <= 80)) &&
+        (!('sourceData' in data) || (data.sourceData is map && data.sourceData.size() <= 20)) &&
+        (!('adminOverrides' in data) || (data.adminOverrides is map && data.adminOverrides.size() <= 20)) &&
+        (!('sourceUpdatedAt' in data) || (data.sourceUpdatedAt is string && data.sourceUpdatedAt.size() <= 40) || isValidTimestamp(data.sourceUpdatedAt)) &&
+        (!('lastSyncedAt' in data) || (data.lastSyncedAt is string && data.lastSyncedAt.size() <= 40) || isValidTimestamp(data.lastSyncedAt)) &&
+        (!('sourceChanged' in data) || data.sourceChanged is bool) &&
+        (!('sourceMissing' in data) || data.sourceMissing is bool) &&
         (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= 6 && data.lat <= 38)) &&
         (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= 67 && data.lng <= 98)) &&
-        data.verificationStatus in ['ADMIN_VERIFIED', 'PENDING_REVIEW', 'REJECTED'] &&
+        data.verificationStatus in ['ADMIN_VERIFIED', 'AUTO_DISCOVERED', 'PENDING_REVIEW', 'REJECTED'] &&
         (!('approvalStatus' in data) || data.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED']) &&
+        (!('publicationStatus' in data) || data.publicationStatus in ['PUBLISHED', 'UNPUBLISHED', 'ARCHIVED']) &&
+        (!('isArchived' in data) || data.isArchived is bool) &&
+        (!('mergedIntoId' in data) || (data.mergedIntoId is string && data.mergedIntoId.size() <= 128)) &&
+        (!('mergedFromIds' in data) || (data.mergedFromIds is list && data.mergedFromIds.size() <= 25)) &&
         data.published is bool &&
-        (data.published == false || data.verificationStatus == 'ADMIN_VERIFIED') &&
+        (!('isArchived' in data) || data.isArchived == false || data.published == false) &&
+        (!('publicationStatus' in data) || (data.published == (data.publicationStatus == 'PUBLISHED'))) &&
+        (data.published == false || data.verificationStatus in ['ADMIN_VERIFIED', 'AUTO_DISCOVERED']) &&
         data.submittedBy is string && data.submittedBy.size() >= 1 && data.submittedBy.size() <= 128 &&
         (!('submittedByName' in data) || (data.submittedByName is string && data.submittedByName.size() <= 80)) &&
         (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 128)) &&
         (!('lastVerifiedDate' in data) || (data.lastVerifiedDate is string && data.lastVerifiedDate.size() <= 20)) &&
         isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNearbySyncRun(data) {
+      return data.triggerType in ['SCHEDULED_CRON', 'ADMIN_MANUAL'] &&
+        data.triggeredByUid is string && data.triggeredByUid.size() >= 1 && data.triggeredByUid.size() <= 128 &&
+        (!('triggeredByName' in data) || (data.triggeredByName is string && data.triggeredByName.size() <= 80)) &&
+        data.areaLabel is string && data.areaLabel.size() >= 1 && data.areaLabel.size() <= 240 &&
+        data.radiusKm in [5, 10, 20] &&
+        data.status in ['SUCCESS', 'PARTIAL', 'FAILED'] &&
+        data.discoveredCount is int && data.discoveredCount >= 0 && data.discoveredCount <= 5000 &&
+        data.newCount is int && data.newCount >= 0 && data.newCount <= 5000 &&
+        data.updatedCount is int && data.updatedCount >= 0 && data.updatedCount <= 5000 &&
+        (!('unchangedCount' in data) || (data.unchangedCount is int && data.unchangedCount >= 0)) &&
+        (!('duplicateCount' in data) || (data.duplicateCount is int && data.duplicateCount >= 0)) &&
+        (!('flaggedMissingCount' in data) || (data.flaggedMissingCount is int && data.flaggedMissingCount >= 0)) &&
+        (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 400)) &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidNearbySyncMeta(data) {
+      return data.lastSyncedAt is string && data.lastSyncedAt.size() >= 8 && data.lastSyncedAt.size() <= 40 &&
+        data.lastStatus in ['SUCCESS', 'PARTIAL', 'FAILED'] &&
+        (!('lastTriggerType' in data) || data.lastTriggerType in ['SCHEDULED_CRON', 'ADMIN_MANUAL']) &&
+        (!('lastAreaLabel' in data) || (data.lastAreaLabel is string && data.lastAreaLabel.size() <= 240)) &&
+        (!('lastDiscoveredCount' in data) || (data.lastDiscoveredCount is int && data.lastDiscoveredCount >= 0)) &&
+        (!('lastNewCount' in data) || (data.lastNewCount is int && data.lastNewCount >= 0)) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -591,8 +638,9 @@ service cloud.firestore {
         data.entityName is string && data.entityName.size() >= 1 && data.entityName.size() <= 160 &&
         data.action in [
           'SHOP_SUBMITTED', 'SHG_SUBMITTED',
-          'ADMIN_CREATED', 'ADMIN_UPDATED', 'ADMIN_APPROVED',
-          'ADMIN_PUBLISHED', 'ADMIN_UNPUBLISHED', 'ADMIN_REJECTED', 'ADMIN_DELETED'
+          'ADMIN_CREATED', 'ADMIN_UPDATED', 'ADMIN_APPROVED', 'ADMIN_UNVERIFIED',
+          'ADMIN_PUBLISHED', 'ADMIN_UNPUBLISHED', 'ADMIN_REJECTED',
+          'ADMIN_ARCHIVED', 'ADMIN_RESTORED', 'ADMIN_MERGED', 'ADMIN_SYNC_RUN', 'ADMIN_DELETED'
         ] &&
         data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
         (!('actorName' in data) || (data.actorName is string && data.actorName.size() <= 80)) &&
@@ -2706,14 +2754,14 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(itemId) && isAdmin();
     }
 
-    // --- PHASE 5: WOMEN FARMER NEARBY SERVICES DIRECTORY (Public Verified Only, Contributor Pending Queue, Admin Verify) ---
+    // --- PHASE 5 & AUTOMATIC NEARBY SERVICES DIRECTORY (Public Approved Only, Admin Edit Protection) ---
     match /nearbyServiceListings/{listingId} {
       allow get: if isValidId(listingId) && (
-        (existing().verificationStatus == 'ADMIN_VERIFIED' && existing().published == true) ||
+        existing().published == true ||
         isAdmin() ||
         (isSignedIn() && existing().submittedBy == request.auth.uid)
       );
-      allow list: if (existing().verificationStatus == 'ADMIN_VERIFIED' && existing().published == true) ||
+      allow list: if existing().published == true ||
         isAdmin() ||
         (isSignedIn() && existing().submittedBy == request.auth.uid);
 
@@ -2725,16 +2773,27 @@ service cloud.firestore {
           'verificationStatus', 'published', 'submittedBy', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'name', 'nameBn', 'category', 'address', 'area', 'district', 'state', 'pinCode',
-          'phone', 'notes', 'lat', 'lng', 'verificationStatus', 'approvalStatus', 'published',
+          'name', 'nameBn', 'category', 'categories', 'address', 'area', 'district', 'state', 'pinCode',
+          'phone', 'website', 'openingHours', 'notes', 'lat', 'lng',
+          'dataSource', 'osmElementId', 'sourceData', 'adminOverrides',
+          'sourceUpdatedAt', 'lastSyncedAt', 'sourceChanged', 'sourceMissing',
+          'verificationStatus', 'approvalStatus', 'publicationStatus', 'published', 'isArchived',
+          'mergedIntoId', 'mergedFromIds',
           'submittedBy', 'submittedByName', 'verifiedBy', 'lastVerifiedDate',
           'createdAt', 'updatedAt'
         ]) &&
         isValidNearbyServiceListing(incoming()) &&
         (
           isAdmin() ||
-          (incoming().verificationStatus == 'PENDING_REVIEW' && incoming().published == false &&
-           (!('approvalStatus' in incoming()) || incoming().approvalStatus == 'PENDING'))
+          (
+            incoming().verificationStatus == 'PENDING_REVIEW' &&
+            incoming().published == false &&
+            (!('approvalStatus' in incoming()) || incoming().approvalStatus == 'PENDING') &&
+            !('osmElementId' in incoming()) &&
+            !('adminOverrides' in incoming()) &&
+            !('isArchived' in incoming()) &&
+            !('publicationStatus' in incoming())
+          )
         );
 
       allow update: if isSignedIn() &&
@@ -2744,12 +2803,52 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         isValidNearbyServiceListing(incoming()) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'nameBn', 'category', 'address', 'area', 'district', 'state', 'pinCode',
-          'phone', 'notes', 'lat', 'lng', 'verificationStatus', 'approvalStatus', 'published',
+          'name', 'nameBn', 'category', 'categories', 'address', 'area', 'district', 'state', 'pinCode',
+          'phone', 'website', 'openingHours', 'notes', 'lat', 'lng',
+          'dataSource', 'osmElementId', 'sourceData', 'adminOverrides',
+          'sourceUpdatedAt', 'lastSyncedAt', 'sourceChanged', 'sourceMissing',
+          'verificationStatus', 'approvalStatus', 'publicationStatus', 'published', 'isArchived',
+          'mergedIntoId', 'mergedFromIds',
           'verifiedBy', 'lastVerifiedDate', 'updatedAt'
         ]);
 
       allow delete: if isSignedIn() && isValidId(listingId) && isAdmin();
+    }
+
+    // --- AUTOMATIC NEARBY SERVICES SYNC HISTORY (/nearbySyncRuns — Admin Only, Immutable) ---
+    match /nearbySyncRuns/{runId} {
+      allow get, list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(runId) &&
+        isAdmin() &&
+        incoming().triggeredByUid == request.auth.uid &&
+        incoming().keys().hasAll([
+          'triggerType', 'triggeredByUid', 'areaLabel', 'radiusKm', 'status',
+          'discoveredCount', 'newCount', 'updatedCount', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'triggerType', 'triggeredByUid', 'triggeredByName', 'areaLabel', 'radiusKm', 'status',
+          'discoveredCount', 'newCount', 'updatedCount', 'unchangedCount', 'duplicateCount',
+          'flaggedMissingCount', 'errorMessage', 'startedAt', 'completedAt', 'createdAt'
+        ]) &&
+        isValidNearbySyncRun(incoming());
+      allow update, delete: if false;
+    }
+
+    // --- PUBLIC SYNC TIMESTAMP METADATA (/nearbySyncMeta/latest — Public Read, Admin Write) ---
+    match /nearbySyncMeta/{docId} {
+      allow get: if docId == 'latest';
+      allow list: if false;
+      allow create, update: if isSignedIn() &&
+        docId == 'latest' &&
+        isAdmin() &&
+        incoming().keys().hasAll(['lastSyncedAt', 'lastStatus', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'lastSyncedAt', 'lastStatus', 'lastTriggerType', 'lastAreaLabel',
+          'lastDiscoveredCount', 'lastNewCount', 'updatedAt'
+        ]) &&
+        isValidNearbySyncMeta(incoming());
+      allow delete: if false;
     }
 
     // --- PHASE 5: WOMEN FARMER SHG DIRECTORY (Public Verified Only, Contributor Pending Queue, Admin Verify) ---

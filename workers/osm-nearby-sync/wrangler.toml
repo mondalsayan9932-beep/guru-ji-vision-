@@ -1,0 +1,20 @@
+name = "guruji-vision-osm-nearby-sync"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Free-tier Cron Trigger: Runs once daily at 21:00 UTC (02:30 IST)
+# Respects OpenStreetMap Overpass API fair-use policy & Cloudflare Workers Free Tier limits.
+[triggers]
+crons = ["0 21 * * *"]
+
+[vars]
+# Default West Bengal priority agricultural hubs synced daily (can be overridden in wrangler.toml or Cloudflare Dashboard)
+DEFAULT_RADIUS_KM = "10"
+OVERPASS_DELAY_MS = "1500"
+ALLOWED_ORIGIN = "https://guru-ji-vision.netlify.app"
+
+# REQUIRED SECRETS (configure via `wrangler secret put <NAME>` — NEVER commit secrets to source control!):
+# - FIREBASE_PROJECT_ID     : Your Firebase Project ID (e.g. guru-ji-vision-xxx)
+# - FIREBASE_CLIENT_EMAIL   : Service Account client_email with Firestore access
+# - FIREBASE_PRIVATE_KEY    : Service Account PEM private_key (RS256)
+# - SYNC_ADMIN_TOKEN        : High-entropy shared secret protecting manual POST /sync triggers

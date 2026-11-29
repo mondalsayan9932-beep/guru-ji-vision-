@@ -223,6 +223,8 @@ const state = {
   womenLearningResources: [],
   womenSchemeDiscoveryQueue: [],
   nearbyServiceListings: [],
+  nearbySyncMeta: null,
+  nearbySyncRuns: [],
   shgDirectoryListings: [],
   myPendingNearbyListings: [],
   myPendingShgListings: [],
@@ -429,6 +431,7 @@ function clearPrivateStateOnLogout() {
   state.myPendingNearbyListings = [];
   state.myPendingShgListings = [];
   state.directoryAuditLogs = [];
+  state.nearbySyncRuns = [];
   state.userSkillProgress = [];
   state.skillZone.viewingCertificateId = "";
   clearFarmerFinancePrivateState(state);
@@ -453,6 +456,7 @@ function clearPrivateStateOnLogout() {
         sigKey === "myPendingNearbyListings" ||
         sigKey === "myPendingShgListings" ||
         sigKey === "directoryAuditLogs" ||
+        sigKey === "nearbySyncRuns" ||
         sigKey === "userSkillProgress" ||
         sigKey === "studentDoubtThreads" ||
         sigKey === "professorDoubtThreads" ||
@@ -548,7 +552,7 @@ const ROUTE_DATA_DEPS = {
   "women-farmer": new Set([
     "agricultureSchemes", "communityPosts", "meetings",
     "womenVideos", "womenLearningResources",
-    "nearbyServiceListings", "shgDirectoryListings",
+    "nearbyServiceListings", "nearbySyncMeta", "shgDirectoryListings",
     "myPendingNearbyListings", "myPendingShgListings"
   ]),
   "skill-zone": new Set([
@@ -582,7 +586,7 @@ const ROUTE_DATA_DEPS = {
     "announcements", "careerOpportunities", "farmerQueries", "professors", "firestoreMarketPrices",
     "agricultureSchemes", "agricultureSchemeHistory", "communityPosts",
     "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
-    "nearbyServiceListings", "shgDirectoryListings", "directoryAuditLogs",
+    "nearbyServiceListings", "nearbySyncMeta", "nearbySyncRuns", "shgDirectoryListings", "directoryAuditLogs",
     "skillPrograms", "skillCareerResources"
   ]),
   owner: new Set([

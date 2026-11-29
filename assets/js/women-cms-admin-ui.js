@@ -28,8 +28,17 @@ import {
   NEARBY_SERVICE_CATEGORIES,
   NEARBY_SERVICE_CATEGORY_MAP,
   SHG_GOVT_SUPPORT_OPTIONS,
+  WEST_BENGAL_PIN_HUBS,
+  getPublicationBadgeMeta,
   getVerificationBadgeMeta
 } from "./women-nearby-data.js";
+import {
+  ALLOWED_SEARCH_RADII_KM,
+  detectDuplicatePairs,
+  formatDisplayField,
+  formatSyncTimestamp,
+  resolveEffectiveShop
+} from "./women-nearby-sync.js";
 
 const DEFAULT_SOURCE_CAPABILITIES = [
   { name: "PIB — Ministry of Agriculture & Farmers Welfare (Official RSS)", mode: "AUTOMATIC", notes: "Discovers new Central agri & women-farmer announcements for Admin Review." },
@@ -460,105 +469,327 @@ function renderAdminWomenSchemesQuickSection(state, womenSchemes) {
 }
 
 // ----------------------------------------------------------------------------
-// E. ADMIN NEARBY SERVICES VERIFICATION & DIRECTORY MANAGER (PHASE 5)
+// E. ADMIN AUTOMATIC NEARBY SERVICES MANAGER, MANUAL SYNC, DEDUPE & HISTORY
 // ----------------------------------------------------------------------------
 function renderAdminNearbyServicesSection(state, allNearby) {
-  const sorted = [...allNearby].sort((a, b) => {
-    const rank = (x) => (x.verificationStatus === "PENDING_REVIEW" ? 0 : x.verificationStatus === "ADMIN_VERIFIED" ? 1 : 2);
-    return rank(a) - rank(b);
-  });
-  const pendingCount = sorted.filter((x) => x.verificationStatus === "PENDING_REVIEW").length;
-  const verifiedCount = sorted.filter((x) => x.verificationStatus === "ADMIN_VERIFIED" && x.published).length;
+  const nb = state.womenNearby || {};
+  const adminF = nb.adminFilters || {};
+  const fCat = adminF.category || "ALL";
+  const fDist = String(adminF.district || "").trim();
+  const fPin = String(adminF.pinCode || "").trim();
+  const fStatus = adminF.status || "ALL";
+  const syncPin = nb.adminSyncPin || "741235";
+  const syncRadius = Number(nb.adminSyncRadiusKm || 10);
+  const syncBusy = Boolean(nb.adminSyncLoading);
+  const syncMsg = nb.adminSyncMessage || "";
+  const syncRuns = Array.isArray(state.nearbySyncRuns) ? state.nearbySyncRuns : [];
+  const lastSyncLabel = formatSyncTimestamp(state.nearbySyncMeta?.lastSyncedAt || syncRuns[0]?.createdAt, false);
+
+  const resolvedAll = (allNearby || []).map((x) => resolveEffectiveShop(x)).filter(Boolean);
+  const duplicates = detectDuplicatePairs(resolvedAll);
+
+  const counts = {
+    total: resolvedAll.length,
+    newDiscoveries: resolvedAll.filter((x) => x.verificationStatus === "AUTO_DISCOVERED" && !x.published && !x.isArchived).length,
+    pendingReview: resolvedAll.filter((x) => x.verificationStatus === "PENDING_REVIEW" && !x.isArchived).length,
+    verifiedLive: resolvedAll.filter((x) => x.verificationStatus === "ADMIN_VERIFIED" && x.published && !x.isArchived).length,
+    sourceReview: resolvedAll.filter((x) => (x.sourceChanged || x.sourceMissing) && !x.isArchived).length,
+    archived: resolvedAll.filter((x) => x.isArchived).length
+  };
+
+  const filteredList = resolvedAll
+    .filter((item) => {
+      if (fCat !== "ALL" && !(item.categories || [item.category]).includes(fCat)) return false;
+      if (fDist && !String(item.district || "").toLowerCase().includes(fDist.toLowerCase())) return false;
+      if (fPin && !String(item.pinCode || "").includes(fPin)) return false;
+      if (fStatus === "NEW_DISCOVERIES") return item.verificationStatus === "AUTO_DISCOVERED" && !item.published && !item.isArchived;
+      if (fStatus === "PENDING_REVIEW") return item.verificationStatus === "PENDING_REVIEW" && !item.isArchived;
+      if (fStatus === "ADMIN_VERIFIED") return item.verificationStatus === "ADMIN_VERIFIED" && !item.isArchived;
+      if (fStatus === "PUBLISHED") return item.published === true && !item.isArchived;
+      if (fStatus === "UNPUBLISHED") return item.published !== true && !item.isArchived;
+      if (fStatus === "ARCHIVED") return item.isArchived === true;
+      if (fStatus === "SOURCE_REVIEW") return Boolean(item.sourceChanged || item.sourceMissing) && !item.isArchived;
+      return true;
+    })
+    .sort((a, b) => {
+      const rank = (x) =>
+        x.isArchived ? 5
+          : x.sourceMissing || x.sourceChanged ? 0
+          : x.verificationStatus === "PENDING_REVIEW" ? 1
+          : x.verificationStatus === "AUTO_DISCOVERED" && !x.published ? 2
+          : x.verificationStatus === "ADMIN_VERIFIED" ? 3 : 4;
+      return rank(a) - rank(b);
+    });
 
   return `
-    <div data-admin-nearby-section="1" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      <form id="adminNearbyForm" class="lg:col-span-5 gv-card p-5 space-y-2.5 h-fit">
-        <div class="flex items-center justify-between gap-2">
-          <h4 class="text-base font-extrabold text-[#14532D]">Add / Verify Local Business (WB)</h4>
-          <button id="awnCancelEdit" type="button" class="hidden text-xs font-bold text-rose-600">Cancel Edit</button>
-        </div>
-        <p class="text-[11px] text-[#496052]">
-          Enter only verified local shops across the 6 Nearby Services categories (Medical Store, Fertilizer Shop, Seed Shop, Pesticide Shop, Grocery Shop, Agricultural Equipment Shop). Never add unverified or placeholder addresses.
-        </p>
-        <input id="awnEditId" type="hidden" value="" />
-        <input id="awnName" type="text" required minlength="2" maxlength="140" placeholder="Shop / Organization Name (English) *" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
-        <input id="awnNameBn" type="text" maxlength="180" placeholder="Bengali Name (বাংলা নাম — optional)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-        <div class="grid grid-cols-2 gap-2">
-          <select id="awnCategory" class="px-3 py-2 rounded-xl border border-[#CDE0D3] bg-white text-xs font-bold">
-            ${NEARBY_SERVICE_CATEGORIES.map((c) => `<option value="${escapeHtml(c.key)}">${escapeHtml(c.en)}</option>`).join("")}
-          </select>
-          <input id="awnPin" type="text" inputmode="numeric" required maxlength="6" pattern="[1-9][0-9]{5}" placeholder="6-Digit PIN *" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs font-bold" />
-        </div>
-        <input id="awnAddress" type="text" required minlength="3" maxlength="280" placeholder="Full Street / Village / Bazar Address *" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-        <div class="grid grid-cols-2 gap-2">
-          <input id="awnArea" type="text" maxlength="100" placeholder="Area / Block / Town" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-          <input id="awnDistrict" type="text" maxlength="80" value="Nadia" placeholder="District (e.g., Nadia)" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-        </div>
-        <input id="awnPhone" type="tel" maxlength="32" placeholder="Verified Phone Number (optional)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-        <div class="grid grid-cols-2 gap-2">
-          <input id="awnLat" type="number" step="any" placeholder="Latitude (optional, e.g. 22.975)" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-          <input id="awnLng" type="number" step="any" placeholder="Longitude (optional, e.g. 88.434)" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-        </div>
-        <textarea id="awnNotes" rows="2" maxlength="500" placeholder="Verified services / opening notes (optional)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs"></textarea>
-        <label class="flex items-center gap-2 text-xs font-bold text-[#14532D] pt-1">
-          <input id="awnPublished" type="checkbox" checked class="w-4 h-4 accent-[#14532D]" />
-          Mark Admin Verified &amp; Publish immediately
-        </label>
-        <button type="submit" class="w-full min-h-[44px] py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold">
-          Save Verified Business
-        </button>
-      </form>
+    <div data-admin-nearby-section="1" class="space-y-5">
+      <!-- 1. Manual OpenStreetMap Synchronization & Status Panel -->
+      <div class="gv-card p-5 space-y-3 border-emerald-200 bg-gradient-to-r from-[#ECFDF5] via-white to-[#F0FDF4]">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div class="space-y-1">
+            <h4 class="text-base font-extrabold text-[#14532D]">Automatic &amp; Manual OpenStreetMap Synchronization</h4>
+            <p class="text-xs text-[#496052] leading-relaxed">
+              Discovers real OpenStreetMap shops strictly by verified OSM tags (6 categories). Sync updates <code>sourceData</code> only — <strong>Admin edits in <code>adminOverrides</code> are NEVER overwritten</strong>, stored listings are NEVER auto-deleted, and OSM items are NEVER auto-verified as Admin Verified.
+            </p>
+            <div class="text-[11px] font-bold text-[#14532D]">
+              Last Sync: <span>${escapeHtml(lastSyncLabel)}</span> •
+              New Discoveries: <span>${counts.newDiscoveries}</span> •
+              Pending Review: <span>${counts.pendingReview}</span> •
+              Source Review: <span>${counts.sourceReview}</span> •
+              Archived: <span>${counts.archived}</span>
+            </div>
+          </div>
 
-      <div class="lg:col-span-7 gv-card p-5 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h4 class="text-base font-extrabold text-[#14532D]">Nearby Services Verification Queue &amp; Directory (${sorted.length})</h4>
-          <span class="text-[11px] font-bold text-[#496052]">${pendingCount} Pending • ${verifiedCount} Verified Live</span>
+          <div class="flex flex-wrap items-end gap-2 shrink-0">
+            <div>
+              <label for="adminSyncPinInput" class="block text-[10px] font-extrabold text-[#14532D] mb-0.5">6-Digit PIN / WB Hub</label>
+              <input id="adminSyncPinInput" list="wbAdminSyncHubs" type="text" inputmode="numeric" maxlength="6" value="${escapeHtml(syncPin)}" class="w-32 px-3 py-2 min-h-[40px] rounded-xl border border-[#CDE0D3] text-xs font-bold bg-white" />
+              <datalist id="wbAdminSyncHubs">
+                ${WEST_BENGAL_PIN_HUBS.map((h) => `<option value="${escapeHtml(h.pin)}">${escapeHtml(h.areaEn)}</option>`).join("")}
+              </datalist>
+            </div>
+            <div>
+              <label for="adminSyncRadiusSelect" class="block text-[10px] font-extrabold text-[#14532D] mb-0.5">Radius</label>
+              <select id="adminSyncRadiusSelect" class="px-3 py-2 min-h-[40px] rounded-xl border border-[#CDE0D3] bg-white text-xs font-bold">
+                ${ALLOWED_SEARCH_RADII_KM.map((r) => `<option value="${r}" ${syncRadius === r ? "selected" : ""}>${r} km</option>`).join("")}
+              </select>
+            </div>
+            <button type="button" id="adminRunOsmSyncBtn" ${syncBusy ? "disabled" : ""} class="min-h-[40px] px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] disabled:opacity-60 text-white text-xs font-extrabold">
+              ${syncBusy ? "Syncing Overpass..." : "🔄 Start Manual Synchronization"}
+            </button>
+          </div>
         </div>
+        ${syncMsg ? `
+          <div data-admin-sync-status="1" class="rounded-xl bg-white border border-emerald-200 px-3.5 py-2 text-xs font-bold text-[#14532D]">
+            ${escapeHtml(syncMsg)}
+          </div>
+        ` : ""}
+      </div>
 
-        ${sorted.length === 0 ? `
-          <p class="text-xs text-[#64748B]">No rural businesses submitted or verified yet. Add a verified local shop using the form on the left, or review contributor submissions here.</p>
-        ` : `
-          <div class="space-y-2.5 max-h-[580px] overflow-y-auto pr-1">
-            ${sorted.map((item) => {
-              const cat = NEARBY_SERVICE_CATEGORY_MAP[item.category] || { en: item.category };
-              const badge = getVerificationBadgeMeta(item.verificationStatus);
-              return `
-                <div class="p-3.5 rounded-2xl border ${item.verificationStatus === "PENDING_REVIEW" ? "bg-amber-50/70 border-amber-300" : "bg-[#F8FBF8] border-[#E2ECE5]"} flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div class="min-w-0 space-y-1">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${escapeHtml(badge.cls)}">${escapeHtml(badge.en)}</span>
-                      <span class="px-2 py-0.5 rounded-full bg-white border border-[#CDE0D3] text-[10px] font-bold text-[#14532D]">${escapeHtml(cat.en)}</span>
-                      <span class="px-2 py-0.5 rounded-full bg-[#EDF4EE] text-[10px] font-extrabold text-[#14532D]">PIN ${escapeHtml(item.pinCode || "")}</span>
-                      ${item.approvalStatus ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold">${escapeHtml(item.approvalStatus)}</span>` : ""}
-                      ${item.published ? `<span class="px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#14532D] text-[10px] font-extrabold">Public Live</span>` : `<span class="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold">Hidden</span>`}
-                      ${Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng)) ? `<span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold">OSM Map Pin</span>` : ""}
-                    </div>
-                    <div class="text-sm font-extrabold text-[#132219]">${escapeHtml(item.name || "")}</div>
-                    <div class="text-[11px] text-[#475569]">${escapeHtml(item.address || "")}${item.district ? ` • ${escapeHtml(item.district)}` : ""}</div>
-                    ${item.phone ? `<div class="text-[11px] font-bold text-[#14532D]">📞 ${escapeHtml(item.phone)}</div>` : ""}
-                    ${item.submittedByName ? `<div class="text-[10px] text-[#64748B]">Submitted by: ${escapeHtml(item.submittedByName)}</div>` : ""}
+      <!-- 2. Duplicate Detection & Merge Panel (shown when duplicates exist) -->
+      ${duplicates.length ? `
+        <div data-admin-duplicates-panel="1" class="gv-card p-5 space-y-3 border-amber-300 bg-amber-50/50">
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-sm font-extrabold text-amber-950">Detected Potential Duplicates (${duplicates.length})</h4>
+            <span class="text-[11px] font-bold text-amber-900">Merging preserves primary overrides &amp; archives the duplicate safely</span>
+          </div>
+          <div class="space-y-2 max-h-[240px] overflow-y-auto pr-1">
+            ${duplicates.map((pair) => `
+              <div class="p-3 rounded-xl bg-white border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                <div class="space-y-0.5">
+                  <div class="font-extrabold text-[#132219]">
+                    Primary: ${escapeHtml(pair.primary.name)} <span class="text-[10px] text-emerald-800">(${escapeHtml(pair.primary.verificationStatus)})</span>
                   </div>
-                  <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-                    ${!(item.verificationStatus === "ADMIN_VERIFIED" && item.published) ? `
-                      <button type="button" data-wcms-verify-nearby="${escapeHtml(item.id)}" data-status="ADMIN_VERIFIED" data-pub="1" class="px-2.5 py-1.5 rounded-lg bg-[#14532D] text-white text-[11px] font-extrabold">
-                        ✓ Verify &amp; Publish
-                      </button>
-                    ` : `
-                      <button type="button" data-wcms-verify-nearby="${escapeHtml(item.id)}" data-status="ADMIN_VERIFIED" data-pub="0" class="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 text-[11px] font-extrabold">
-                        Unpublish
-                      </button>
-                    `}
-                    ${item.verificationStatus !== "REJECTED" ? `
-                      <button type="button" data-wcms-verify-nearby="${escapeHtml(item.id)}" data-status="REJECTED" data-pub="0" class="px-2.5 py-1.5 rounded-lg bg-rose-100 text-rose-800 text-[11px] font-extrabold">
-                        Reject
-                      </button>
-                    ` : ""}
-                    <button type="button" data-wcms-edit-nearby="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-[#EDF4EE] text-[#14532D] text-[11px] font-extrabold">Edit</button>
-                    <button type="button" data-wcms-del-nearby="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-extrabold">Delete</button>
+                  <div class="text-[#475569]">
+                    Duplicate: ${escapeHtml(pair.duplicate.name)} • ${escapeHtml(pair.duplicate.pinCode || "No PIN")} • <strong class="text-amber-900">${escapeHtml(pair.reason)}</strong>
                   </div>
                 </div>
-              `;
-            }).join("")}
+                <button
+                  type="button"
+                  data-wcms-merge-primary="${escapeHtml(pair.primary.id)}"
+                  data-wcms-merge-dup="${escapeHtml(pair.duplicate.id)}"
+                  class="min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-[11px] font-extrabold shrink-0"
+                >Merge &amp; Archive Duplicate</button>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      <!-- 3. Add / Protected Edit Form + Filtered Directory Queue -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <form id="adminNearbyForm" class="lg:col-span-5 gv-card p-5 space-y-2.5 h-fit">
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-base font-extrabold text-[#14532D]">Add / Edit Shop (Admin Protected)</h4>
+            <button id="awnCancelEdit" type="button" class="hidden text-xs font-bold text-rose-600">Cancel Edit</button>
+          </div>
+          <p class="text-[11px] text-[#496052]">
+            Edits are saved inside protected <code>adminOverrides</code> so future daily OSM syncs never overwrite Admin corrections. Select one or more of the exact 6 shop categories.
+          </p>
+          <input id="awnEditId" type="hidden" value="" />
+          <input id="awnName" type="text" required minlength="2" maxlength="140" placeholder="Shop Name (English) *" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
+          <input id="awnNameBn" type="text" maxlength="180" placeholder="Bengali Name (বাংলা নাম — optional)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+
+          <fieldset class="rounded-xl border border-[#CDE0D3] p-2.5 space-y-1.5 bg-[#F8FBF8]">
+            <legend class="text-[10px] font-extrabold text-[#14532D] px-1">Shop Categories (Select 1 or more of the 6 categories) *</legend>
+            <div class="grid grid-cols-2 gap-1.5">
+              ${NEARBY_SERVICE_CATEGORIES.map((c, idx) => `
+                <label class="flex items-center gap-1.5 text-[11px] font-bold text-[#132219] cursor-pointer">
+                  <input type="checkbox" name="awnCategories" value="${escapeHtml(c.key)}" ${idx === 0 ? "checked" : ""} class="w-3.5 h-3.5 accent-[#14532D]" />
+                  <span>${c.icon} ${escapeHtml(c.en)}</span>
+                </label>
+              `).join("")}
+            </div>
+          </fieldset>
+
+          <div class="grid grid-cols-2 gap-2">
+            <input id="awnPin" type="text" inputmode="numeric" maxlength="6" placeholder="6-Digit PIN (verified)" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs font-bold" />
+            <input id="awnDistrict" type="text" required minlength="2" maxlength="80" value="Nadia" placeholder="District *" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          </div>
+          <input id="awnAddress" type="text" required minlength="3" maxlength="280" placeholder="Full Street / Village / Bazar Address *" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          <div class="grid grid-cols-2 gap-2">
+            <input id="awnArea" type="text" maxlength="100" placeholder="Village / Locality / Block" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+            <input id="awnPhone" type="tel" maxlength="32" placeholder="Contact Number (optional)" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <input id="awnWebsite" type="url" maxlength="260" placeholder="Website URL (https://...)" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+            <input id="awnOpeningHours" type="text" maxlength="140" placeholder="Opening Hours (e.g. Mo-Sa 08:00-20:00)" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <input id="awnLat" type="number" step="any" placeholder="Latitude (e.g. 22.975)" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+            <input id="awnLng" type="number" step="any" placeholder="Longitude (e.g. 88.434)" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          </div>
+          <textarea id="awnNotes" rows="2" maxlength="500" placeholder="Additional verified notes (optional)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs"></textarea>
+          <div class="grid grid-cols-2 gap-2 items-center pt-1">
+            <select id="awnVerificationStatus" class="px-3 py-2 rounded-xl border border-[#CDE0D3] bg-white text-xs font-bold">
+              <option value="ADMIN_VERIFIED">Admin Verified</option>
+              <option value="AUTO_DISCOVERED">Automatically Discovered</option>
+              <option value="PENDING_REVIEW">Pending Admin Review</option>
+            </select>
+            <label class="flex items-center gap-2 text-xs font-bold text-[#14532D]">
+              <input id="awnPublished" type="checkbox" checked class="w-4 h-4 accent-[#14532D]" />
+              Published (Public)
+            </label>
+          </div>
+          <button type="submit" class="w-full min-h-[44px] py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold">
+            Save Protected Shop Record
+          </button>
+        </form>
+
+        <div class="lg:col-span-7 gv-card p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h4 class="text-base font-extrabold text-[#14532D]">Discovered &amp; Managed Shops (${filteredList.length} / ${counts.total})</h4>
+            <span class="text-[11px] font-bold text-[#496052]">${counts.verifiedLive} Verified Live • ${counts.newDiscoveries} New OSM</span>
+          </div>
+
+          <!-- Admin Multi-Field Filters (Category, District, PIN Code, Status) -->
+          <div data-admin-nearby-filters="1" class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#F8FBF8] border border-[#E2ECE5] rounded-xl p-2.5">
+            <select id="adminNbFilterCat" class="px-2.5 py-1.5 rounded-lg border border-[#CDE0D3] bg-white text-[11px] font-bold">
+              <option value="ALL" ${fCat === "ALL" ? "selected" : ""}>All 6 Categories</option>
+              ${NEARBY_SERVICE_CATEGORIES.map((c) => `<option value="${escapeHtml(c.key)}" ${fCat === c.key ? "selected" : ""}>${escapeHtml(c.en)}</option>`).join("")}
+            </select>
+            <input id="adminNbFilterDistrict" type="search" value="${escapeHtml(fDist)}" placeholder="District..." class="px-2.5 py-1.5 rounded-lg border border-[#CDE0D3] bg-white text-[11px]" />
+            <input id="adminNbFilterPin" type="search" maxlength="6" value="${escapeHtml(fPin)}" placeholder="PIN Code..." class="px-2.5 py-1.5 rounded-lg border border-[#CDE0D3] bg-white text-[11px]" />
+            <select id="adminNbFilterStatus" class="px-2.5 py-1.5 rounded-lg border border-[#CDE0D3] bg-white text-[11px] font-bold">
+              <option value="ALL" ${fStatus === "ALL" ? "selected" : ""}>All Statuses</option>
+              <option value="NEW_DISCOVERIES" ${fStatus === "NEW_DISCOVERIES" ? "selected" : ""}>New Discoveries (${counts.newDiscoveries})</option>
+              <option value="PENDING_REVIEW" ${fStatus === "PENDING_REVIEW" ? "selected" : ""}>Pending Review (${counts.pendingReview})</option>
+              <option value="ADMIN_VERIFIED" ${fStatus === "ADMIN_VERIFIED" ? "selected" : ""}>Admin Verified</option>
+              <option value="PUBLISHED" ${fStatus === "PUBLISHED" ? "selected" : ""}>Published</option>
+              <option value="UNPUBLISHED" ${fStatus === "UNPUBLISHED" ? "selected" : ""}>Unpublished</option>
+              <option value="SOURCE_REVIEW" ${fStatus === "SOURCE_REVIEW" ? "selected" : ""}>Source Changed/Missing (${counts.sourceReview})</option>
+              <option value="ARCHIVED" ${fStatus === "ARCHIVED" ? "selected" : ""}>Archived (${counts.archived})</option>
+            </select>
+          </div>
+
+          ${filteredList.length === 0 ? `
+            <p class="text-xs text-[#64748B] py-4 text-center">No shops match the selected filters. Run Manual Synchronization above or add a shop manually.</p>
+          ` : `
+            <div class="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
+              ${filteredList.map((item) => {
+                const badge = getVerificationBadgeMeta(item.verificationStatus);
+                const pubBadge = getPublicationBadgeMeta(item);
+                const catNames = (item.categories || [item.category])
+                  .map((k) => NEARBY_SERVICE_CATEGORY_MAP[k]?.en || k)
+                  .join(", ");
+                return `
+                  <div class="p-3.5 rounded-2xl border ${item.isArchived ? "bg-slate-50 border-slate-200 opacity-80" : (item.sourceMissing || item.sourceChanged ? "bg-sky-50/70 border-sky-300" : (item.verificationStatus === "PENDING_REVIEW" ? "bg-amber-50/70 border-amber-300" : "bg-[#F8FBF8] border-[#E2ECE5]"))} flex flex-col gap-2.5">
+                    <div class="min-w-0 space-y-1">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${escapeHtml(badge.cls)}">${escapeHtml(badge.en)}</span>
+                        <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${escapeHtml(pubBadge.cls)}">${escapeHtml(pubBadge.en)}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-white border border-[#CDE0D3] text-[10px] font-bold text-[#14532D]">${escapeHtml(catNames)}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-[#EDF4EE] text-[10px] font-extrabold text-[#14532D]">PIN ${escapeHtml(item.pinCode || "Not Available")}</span>
+                        ${item.hasAdminOverrides ? `<span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-900 border border-indigo-200 text-[10px] font-extrabold">🔒 Admin Override</span>` : ""}
+                        ${item.sourceChanged ? `<span class="px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300 text-[10px] font-extrabold">OSM Source Changed</span>` : ""}
+                        ${item.sourceMissing ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-extrabold">Missing in Latest OSM</span>` : ""}
+                      </div>
+                      <div class="text-sm font-extrabold text-[#132219]">${escapeHtml(item.name || "Not Available")}</div>
+                      <div class="text-[11px] text-[#475569]">
+                        ${escapeHtml(formatDisplayField(item.address, false))} • ${escapeHtml(formatDisplayField(item.district, false))}
+                        ${item.lat && item.lng ? ` • (${Number(item.lat).toFixed(4)}, ${Number(item.lng).toFixed(4)})` : ""}
+                      </div>
+                      <div class="text-[11px] text-[#14532D]">
+                        📞 ${escapeHtml(formatDisplayField(item.phone, false))} • 🕒 ${escapeHtml(formatDisplayField(item.openingHours, false))}
+                      </div>
+                      <div class="text-[10px] text-[#64748B]">
+                        Source: ${escapeHtml(formatDisplayField(item.dataSource, false))} • Last Synced: ${escapeHtml(formatSyncTimestamp(item.lastSyncedAt || item.updatedAt, false))}
+                      </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#E2ECE5]">
+                      ${!item.isArchived ? `
+                        ${item.verificationStatus !== "ADMIN_VERIFIED" ? `
+                          <button type="button" data-wcms-verify-nearby="${escapeHtml(item.id)}" data-status="ADMIN_VERIFIED" data-pub="1" class="px-2.5 py-1.5 rounded-lg bg-[#14532D] text-white text-[11px] font-extrabold">
+                            ✓ Verify &amp; Publish
+                          </button>
+                        ` : `
+                          <button type="button" data-wcms-verify-nearby="${escapeHtml(item.id)}" data-status="${item.osmElementId ? "AUTO_DISCOVERED" : "PENDING_REVIEW"}" data-pub="0" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 text-[11px] font-extrabold">
+                            Unverify
+                          </button>
+                        `}
+                        ${item.published ? `
+                          <button type="button" data-wcms-verify-nearby="${escapeHtml(item.id)}" data-status="${escapeHtml(item.verificationStatus)}" data-pub="0" class="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 text-[11px] font-extrabold">
+                            Unpublish
+                          </button>
+                        ` : (item.verificationStatus === "ADMIN_VERIFIED" || item.verificationStatus === "AUTO_DISCOVERED" ? `
+                          <button type="button" data-wcms-verify-nearby="${escapeHtml(item.id)}" data-status="${escapeHtml(item.verificationStatus)}" data-pub="1" class="px-2.5 py-1.5 rounded-lg bg-emerald-100 text-emerald-900 text-[11px] font-extrabold">
+                            Publish
+                          </button>
+                        ` : "")}
+                        <button type="button" data-wcms-edit-nearby="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-[#EDF4EE] text-[#14532D] text-[11px] font-extrabold">Edit</button>
+                        <button type="button" data-wcms-archive-nearby="${escapeHtml(item.id)}" data-next-archive="1" class="px-2.5 py-1.5 rounded-lg bg-slate-200 text-slate-800 text-[11px] font-extrabold">Archive</button>
+                      ` : `
+                        <button type="button" data-wcms-archive-nearby="${escapeHtml(item.id)}" data-next-archive="0" class="px-2.5 py-1.5 rounded-lg bg-sky-100 text-sky-900 text-[11px] font-extrabold">Restore</button>
+                      `}
+                      <button type="button" data-wcms-del-nearby="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-extrabold">Delete</button>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          `}
+        </div>
+      </div>
+
+      <!-- 4. Synchronization History Log (/nearbySyncRuns) -->
+      <div data-admin-sync-history="1" class="gv-card p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h4 class="text-sm font-extrabold text-[#14532D]">Synchronization History (${syncRuns.length})</h4>
+          <span class="text-[11px] text-[#496052]">Immutable log of Scheduled Daily Cron &amp; Admin Manual OSM Syncs</span>
+        </div>
+        ${syncRuns.length === 0 ? `
+          <p class="text-xs text-[#64748B]">No synchronization runs recorded yet. Click "Start Manual Synchronization" above to sync OpenStreetMap shops for a West Bengal PIN Code.</p>
+        ` : `
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-[11px] border-collapse">
+              <thead>
+                <tr class="border-b border-[#D9EAE0] text-[#14532D]">
+                  <th class="py-2 pr-3 font-extrabold">Timestamp</th>
+                  <th class="py-2 pr-3 font-extrabold">Trigger</th>
+                  <th class="py-2 pr-3 font-extrabold">Area / Radius</th>
+                  <th class="py-2 pr-3 font-extrabold">Status</th>
+                  <th class="py-2 pr-3 font-extrabold">Discovered / New / Updated / Missing</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#EDF4EE]">
+                ${syncRuns.slice(0, 15).map((run) => `
+                  <tr>
+                    <td class="py-2 pr-3 text-[#475569] whitespace-nowrap">${escapeHtml(formatSyncTimestamp(run.createdAt || run.completedAt, false))}</td>
+                    <td class="py-2 pr-3 font-bold text-[#132219]">${escapeHtml(run.triggerType === "SCHEDULED_CRON" ? "Daily Cron" : `Manual (${run.triggeredByName || "Admin"})`)}</td>
+                    <td class="py-2 pr-3 text-[#334155]">${escapeHtml(run.areaLabel || "—")} (${escapeHtml(String(run.radiusKm || 5))} km)</td>
+                    <td class="py-2 pr-3">
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${run.status === "SUCCESS" ? "bg-[#DCFCE7] text-[#14532D]" : (run.status === "PARTIAL" ? "bg-amber-100 text-amber-900" : "bg-rose-100 text-rose-800")}">
+                        ${escapeHtml(run.status || "—")}
+                      </span>
+                    </td>
+                    <td class="py-2 pr-3 font-semibold text-[#14532D]">
+                      ${Number(run.discoveredCount || 0)} found • +${Number(run.newCount || 0)} new • ${Number(run.updatedCount || 0)} upd • ${Number(run.flaggedMissingCount || 0)} missing
+                    </td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
           </div>
         `}
       </div>

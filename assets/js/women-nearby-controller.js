@@ -1,24 +1,37 @@
 // ============================================================================
-// GURU JI VISION — WOMEN FARMER NEARBY SERVICES & SHG CONTROLLER (FREE APIs)
+// GURU JI VISION — WOMEN FARMER AUTOMATIC NEARBY SERVICES & SHG CONTROLLER
 // ============================================================================
 // Manages:
-// 1. GPS-independent 6-digit PIN Code search via Netlify Function with direct
-//    India Post API fallback (https://api.postalpincode.in/pincode/{PIN}) so
-//    PIN lookup works everywhere without GOOGLE_PLACES_API_KEY.
-// 2. Optional GPS helper (gracefully handles disabled/denied GPS).
-// 3. List View / Leaflet.js OpenStreetMap Map View toggling for Shops & SHGs.
-// 4. SHG Search by PIN Code, District, Block, Village & Keyword.
-// 5. Community submission (strictly private PENDING_REVIEW until Admin approves).
-// 6. Admin verification, approval, publishing/unpublishing, editing & audit log.
+// 1. 100% Free PIN Code + Village/Locality + Map-Point + Optional GPS Discovery
+//    (India Post API + OpenStreetMap Nominatim + Overpass API — zero Google Places).
+// 2. Configurable search radius (5 km default, 10 km, 20 km).
+// 3. Client area caching & graceful Overpass failure fallback with retry cooldown.
+// 4. List View / Leaflet.js OpenStreetMap Map View + Click-to-Pick coordinates.
+// 5. SHG Search (separate subsection inside Women Farmer Zone).
+// 6. Community submission (strictly private PENDING_REVIEW until Admin approves).
+// 7. Admin Manual OSM Sync, Multi-Category Protected Edit (adminOverrides),
+//    Verify/Unverify, Publish/Unpublish, Archive/Restore, Duplicate Merge & Delete.
 // ============================================================================
 
 import { firebaseService } from "./firebase-service.js";
-import { validatePinCode } from "./women-nearby-data.js";
+import { isValidIndiaCoordinate, validatePinCode } from "./women-nearby-data.js";
+import {
+  buildAreaCacheKey,
+  getCachedAreaLookup,
+  getRetryCooldownRemainingMs,
+  normalizeRadiusKm,
+  recordLookupFailure,
+  resolveEffectiveShop,
+  setCachedAreaLookup
+} from "./women-nearby-sync.js";
 
 export function createInitialWomenNearbyState() {
   return {
     pinInput: "",
     activePin: "",
+    selectedLocality: "",
+    radiusKm: 5,
+    selectedCoords: null, // { lat, lng, label, basis }
     pinError: "",
     category: "ALL",
     search: "",
@@ -29,6 +42,17 @@ export function createInitialWomenNearbyState() {
     gpsCoords: null,
     gpsStatus: "",
     showSubmitForm: false,
+    // Admin Nearby Services management state
+    adminFilters: {
+      category: "ALL",
+      district: "",
+      pinCode: "",
+      status: "ALL"
+    },
+    adminSyncPin: "741235",
+    adminSyncRadiusKm: 10,
+    adminSyncLoading: false,
+    adminSyncMessage: "",
     // SHG Search state (PIN, District, Block, Village & Keyword + List/Map View)
     shgPin: "",
     shgDistrict: "ALL",
@@ -42,10 +66,10 @@ export function createInitialWomenNearbyState() {
 }
 
 /**
- * Direct client-side India Post fallback when running in static preview where
- * Netlify Functions are unavailable. Never fabricates PIN details.
+ * Direct client-side India Post fallback when Netlify Functions are unavailable
+ * (e.g., static preview or network interruption). Never fabricates shops or coords.
  */
-async function lookupIndiaPostDirectFallback(pin) {
+async function lookupIndiaPostDirectFallback(pin, { radiusKm = 5, overpassError = "" } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
   try {
@@ -57,11 +81,15 @@ async function lookupIndiaPostDirectFallback(pin) {
       return {
         ok: true,
         pinCode: pin,
+        radiusKm: normalizeRadiusKm(radiusKm),
         postalFound: false,
         postalNotFound: false,
         postalError: `India Post HTTP ${res.status}`,
         postal: null,
-        liveListings: []
+        centerCoords: null,
+        liveListings: [],
+        overpassStatus: "UNAVAILABLE",
+        liveSourceError: overpassError || "Overpass discovery endpoint unavailable in static preview."
       };
     }
     const data = await res.json();
@@ -70,11 +98,15 @@ async function lookupIndiaPostDirectFallback(pin) {
       return {
         ok: true,
         pinCode: pin,
+        radiusKm: normalizeRadiusKm(radiusKm),
         postalFound: false,
         postalNotFound: true,
         postalError: String(first?.Message || "PIN Code not found in India Post directory."),
         postal: null,
-        liveListings: []
+        centerCoords: null,
+        liveListings: [],
+        overpassStatus: "UNAVAILABLE",
+        liveSourceError: overpassError || ""
       };
     }
     const offices = first.PostOffice.slice(0, 12);
@@ -83,6 +115,7 @@ async function lookupIndiaPostDirectFallback(pin) {
     return {
       ok: true,
       pinCode: pin,
+      radiusKm: normalizeRadiusKm(radiusKm),
       isWestBengal: stateName.toLowerCase().includes("west bengal"),
       postalFound: true,
       postalNotFound: false,
@@ -97,21 +130,26 @@ async function lookupIndiaPostDirectFallback(pin) {
       },
       centerCoords: null,
       liveListings: [],
+      overpassStatus: "UNAVAILABLE",
+      liveSourceError: overpassError || "Live Overpass proxy runs on Netlify Functions; showing cached & Firestore directory records.",
       apiInfo: {
         googlePlacesConfigured: false,
-        activePublicProvider: "India Post PIN API + OpenStreetMap + Admin-Verified Directory",
-        setupHint: "Running 100% on free services (India Post PIN API + OpenStreetMap + Admin-Verified Directory). No GOOGLE_PLACES_API_KEY is required."
+        activePublicProvider: "India Post PIN API + OpenStreetMap + Admin-Managed Firestore Directory"
       }
     };
   } catch (err) {
     return {
       ok: true,
       pinCode: pin,
+      radiusKm: normalizeRadiusKm(radiusKm),
       postalFound: false,
       postalNotFound: false,
       postalError: err?.message || "India Post API unreachable",
       postal: null,
-      liveListings: []
+      centerCoords: null,
+      liveListings: [],
+      overpassStatus: "UNAVAILABLE",
+      liveSourceError: overpassError || err?.message || "Discovery service unreachable."
     };
   } finally {
     clearTimeout(timer);
@@ -127,6 +165,9 @@ export function bindWomenNearbyEvents({
 }) {
   const ensureNb = () => {
     if (!state.womenNearby) state.womenNearby = createInitialWomenNearbyState();
+    if (!state.womenNearby.adminFilters) {
+      state.womenNearby.adminFilters = { category: "ALL", district: "", pinCode: "", status: "ALL" };
+    }
     return state.womenNearby;
   };
 
@@ -141,54 +182,168 @@ export function bindWomenNearbyEvents({
     }
   };
 
-  const runPinLookup = async (rawPin) => {
+  /**
+   * Executes cached/live Nearby Services discovery by PIN, locality, or explicit
+   * map coordinates with configurable radius (5 / 10 / 20 km) and safe fallback.
+   */
+  const runNearbyDiscovery = async ({
+    pin = "",
+    locality = "",
+    lat = null,
+    lng = null,
+    radiusKm = null,
+    fresh = false
+  } = {}) => {
     const nb = ensureNb();
     const bn = (state.womenFarmer?.lang || (state.lang === "bn" ? "BN" : "EN")) === "BN";
-    const check = validatePinCode(rawPin);
-    nb.pinInput = String(rawPin || "").trim();
-    if (!check.valid) {
-      nb.pinError = bn ? check.errorBn : check.errorEn;
-      nb.activePin = "";
-      nb.apiResult = null;
-      renderActiveView();
-      return;
+    const safeRadius = normalizeRadiusKm(radiusKm ?? nb.radiusKm ?? 5);
+    nb.radiusKm = safeRadius;
+
+    const hasGeo = isValidIndiaCoordinate(lat, lng);
+    const cleanPin = String(pin || "").trim();
+
+    if (!hasGeo) {
+      const check = validatePinCode(cleanPin);
+      nb.pinInput = cleanPin;
+      if (!check.valid) {
+        nb.pinError = bn ? check.errorBn : check.errorEn;
+        nb.activePin = "";
+        nb.selectedLocality = "";
+        nb.apiResult = null;
+        renderActiveView();
+        return;
+      }
+      nb.pinError = "";
+      nb.activePin = check.pin;
+    } else {
+      nb.pinError = "";
+      if (cleanPin && /^[1-9][0-9]{5}$/.test(cleanPin)) {
+        nb.activePin = cleanPin;
+      }
     }
 
-    nb.pinError = "";
-    nb.activePin = check.pin;
+    const activePin = nb.activePin || "";
+    const activeLocality = hasGeo ? "" : String(locality ?? nb.selectedLocality ?? "").trim();
+    const cacheKey = buildAreaCacheKey({
+      pinCode: activePin,
+      lat: hasGeo ? Number(lat) : null,
+      lng: hasGeo ? Number(lng) : null,
+      locality: activeLocality,
+      radiusKm: safeRadius
+    });
+
+    // Serve from client session cache if available and fresh refresh not requested
+    if (!fresh) {
+      const cached = getCachedAreaLookup(cacheKey);
+      if (cached) {
+        nb.apiResult = cached;
+        nb.loading = false;
+        renderActiveView();
+        return;
+      }
+    }
+
     nb.loading = true;
     nb.selectedMapId = "";
     renderActiveView();
 
+    const params = new URLSearchParams();
+    if (activePin) params.set("pin", activePin);
+    if (activeLocality) params.set("locality", activeLocality);
+    if (hasGeo) {
+      params.set("lat", String(Number(lat).toFixed(6)));
+      params.set("lng", String(Number(lng).toFixed(6)));
+    }
+    params.set("radiusKm", String(safeRadius));
+    if (fresh) params.set("fresh", "1");
+
     try {
-      const res = await fetch(`/.netlify/functions/nearby-services-lookup?pin=${encodeURIComponent(check.pin)}`);
+      const res = await fetch(`/.netlify/functions/nearby-services-lookup?${params.toString()}`);
       const contentType = res.headers.get("content-type") || "";
       if (res.ok && contentType.includes("application/json")) {
         const data = await res.json();
         if (data?.ok) {
           nb.apiResult = data;
-        } else {
-          nb.apiResult = await lookupIndiaPostDirectFallback(check.pin);
+          if (data.overpassStatus === "UNAVAILABLE") {
+            recordLookupFailure();
+          } else {
+            setCachedAreaLookup(cacheKey, data);
+          }
+          return;
         }
-      } else {
-        nb.apiResult = await lookupIndiaPostDirectFallback(check.pin);
       }
-    } catch {
-      nb.apiResult = await lookupIndiaPostDirectFallback(check.pin);
+      recordLookupFailure();
+      if (activePin) {
+        nb.apiResult = await lookupIndiaPostDirectFallback(activePin, {
+          radiusKm: safeRadius,
+          overpassError: `Discovery proxy HTTP ${res.status}`
+        });
+      } else {
+        nb.apiResult = {
+          ok: true,
+          pinCode: "",
+          radiusKm: safeRadius,
+          centerCoords: hasGeo ? { lat: Number(lat), lng: Number(lng), label: "Selected Map Point", basis: "SELECTED_LOCATION" } : null,
+          liveListings: [],
+          overpassStatus: "UNAVAILABLE",
+          liveSourceError: `Discovery proxy HTTP ${res.status}`
+        };
+      }
+    } catch (err) {
+      recordLookupFailure();
+      if (activePin) {
+        nb.apiResult = await lookupIndiaPostDirectFallback(activePin, {
+          radiusKm: safeRadius,
+          overpassError: err?.message || "Network error contacting Overpass proxy."
+        });
+      } else {
+        nb.apiResult = {
+          ok: true,
+          pinCode: "",
+          radiusKm: safeRadius,
+          centerCoords: hasGeo ? { lat: Number(lat), lng: Number(lng), label: "Selected Map Point", basis: "SELECTED_LOCATION" } : null,
+          liveListings: [],
+          overpassStatus: "UNAVAILABLE",
+          liveSourceError: err?.message || "Overpass proxy unreachable."
+        };
+      }
     } finally {
       nb.loading = false;
       renderActiveView();
     }
   };
 
+  // CLICK-ON-MAP LOCATION PICKER CUSTOM EVENT (dispatched by women-nearby-map.js)
+  document.addEventListener("gjv-nearby-map-pick", async (ev) => {
+    const detail = ev?.detail || {};
+    if (!isValidIndiaCoordinate(detail.lat, detail.lng)) return;
+    const nb = ensureNb();
+    nb.selectedCoords = {
+      lat: Number(detail.lat),
+      lng: Number(detail.lng),
+      label: `Map Point (${Number(detail.lat).toFixed(4)}, ${Number(detail.lng).toFixed(4)})`,
+      basis: "SELECTED_LOCATION"
+    };
+    showToast(`Map location selected (${Number(detail.lat).toFixed(4)}, ${Number(detail.lng).toFixed(4)}). Searching within ${nb.radiusKm || 5} km...`);
+    await runNearbyDiscovery({
+      pin: nb.activePin,
+      lat: nb.selectedCoords.lat,
+      lng: nb.selectedCoords.lng,
+      radiusKm: nb.radiusKm
+    });
+  });
+
   // CLICK EVENTS
   document.addEventListener("click", async (e) => {
     const target = e.target.closest(
       "[data-wf-quick-pin], [data-wf-nearby-clear-pin], [data-wf-nearby-view], " +
-      "[data-wf-nearby-cat], [data-wf-focus-map], [data-wf-toggle-nearby-submit], " +
+      "[data-wf-nearby-cat], [data-wf-nearby-radius], [data-wf-select-locality], " +
+      "[data-wf-pick-map-location], [data-wf-clear-selected-point], [data-wf-nearby-retry], " +
+      "[data-wf-focus-map], [data-wf-toggle-nearby-submit], " +
       "#wfNearbyUseGpsBtn, [data-wf-shg-quick-pin], [data-wf-toggle-shg-submit], " +
       "[data-wf-shg-view], [data-wf-focus-shg-map], " +
-      "[data-open-wcms-section], [data-wcms-verify-nearby], [data-wcms-edit-nearby], " +
+      "[data-open-wcms-section], #adminRunOsmSyncBtn, [data-wcms-verify-nearby], " +
+      "[data-wcms-archive-nearby], [data-wcms-merge-primary], [data-wcms-edit-nearby], " +
       "[data-wcms-del-nearby], #awnCancelEdit, [data-wcms-verify-shg], " +
       "[data-wcms-edit-shg], [data-wcms-del-shg], #awsCancelEdit"
     );
@@ -202,17 +357,107 @@ export function bindWomenNearbyEvents({
 
     // 1. Quick PIN / Same-District PIN click
     if (target.dataset.wfQuickPin) {
-      await runPinLookup(target.dataset.wfQuickPin);
+      nb.selectedLocality = "";
+      nb.selectedCoords = null;
+      await runNearbyDiscovery({ pin: target.dataset.wfQuickPin, radiusKm: nb.radiusKm });
       return;
     }
 
     if (target.dataset.wfNearbyClearPin) {
       nb.pinInput = "";
       nb.activePin = "";
+      nb.selectedLocality = "";
+      nb.selectedCoords = null;
       nb.pinError = "";
       nb.apiResult = null;
       nb.selectedMapId = "";
       renderActiveView();
+      return;
+    }
+
+    // 1b. Radius selector (5 km / 10 km / 20 km)
+    if (target.dataset.wfNearbyRadius) {
+      const nextR = normalizeRadiusKm(target.dataset.wfNearbyRadius);
+      nb.radiusKm = nextR;
+      if (nb.selectedCoords && isValidIndiaCoordinate(nb.selectedCoords.lat, nb.selectedCoords.lng)) {
+        await runNearbyDiscovery({
+          pin: nb.activePin,
+          lat: nb.selectedCoords.lat,
+          lng: nb.selectedCoords.lng,
+          radiusKm: nextR
+        });
+      } else if (nb.activePin) {
+        await runNearbyDiscovery({
+          pin: nb.activePin,
+          locality: nb.selectedLocality,
+          radiusKm: nextR
+        });
+      } else {
+        renderActiveView();
+      }
+      return;
+    }
+
+    // 1c. Village / Post Office locality chip selector (solves inaccurate PIN centroids!)
+    if (target.dataset.wfSelectLocality) {
+      const chosen = String(target.dataset.wfSelectLocality || "").trim();
+      nb.selectedLocality = nb.selectedLocality === chosen ? "" : chosen;
+      nb.selectedCoords = null;
+      if (nb.activePin) {
+        await runNearbyDiscovery({
+          pin: nb.activePin,
+          locality: nb.selectedLocality,
+          radiusKm: nb.radiusKm
+        });
+      } else {
+        renderActiveView();
+      }
+      return;
+    }
+
+    // 1d. Pick location on interactive Leaflet map
+    if (target.dataset.wfPickMapLocation) {
+      nb.viewMode = "MAP";
+      renderActiveView();
+      document.querySelector('[data-wf-nearby-map="1"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+      showToast("Click anywhere on the OpenStreetMap map to search shops around that exact location.");
+      return;
+    }
+
+    if (target.dataset.wfClearSelectedPoint) {
+      nb.selectedCoords = null;
+      if (nb.activePin) {
+        await runNearbyDiscovery({ pin: nb.activePin, locality: nb.selectedLocality, radiusKm: nb.radiusKm });
+      } else {
+        nb.apiResult = null;
+        renderActiveView();
+      }
+      return;
+    }
+
+    // 1e. Overpass failure Retry with cooldown guard
+    if (target.dataset.wfNearbyRetry) {
+      const waitMs = getRetryCooldownRemainingMs();
+      if (waitMs > 0) {
+        showToast(`Please wait ${Math.ceil(waitMs / 1000)}s before retrying Overpass lookup.`, true);
+        return;
+      }
+      if (nb.selectedCoords && isValidIndiaCoordinate(nb.selectedCoords.lat, nb.selectedCoords.lng)) {
+        await runNearbyDiscovery({
+          pin: nb.activePin,
+          lat: nb.selectedCoords.lat,
+          lng: nb.selectedCoords.lng,
+          radiusKm: nb.radiusKm,
+          fresh: true
+        });
+      } else if (nb.activePin) {
+        await runNearbyDiscovery({
+          pin: nb.activePin,
+          locality: nb.selectedLocality,
+          radiusKm: nb.radiusKm,
+          fresh: true
+        });
+      }
       return;
     }
 
@@ -242,7 +487,7 @@ export function bindWomenNearbyEvents({
       return;
     }
 
-    // 3. Category filter
+    // 3. Category filter (Exact 6 shop categories)
     if (target.dataset.wfNearbyCat) {
       nb.category = target.dataset.wfNearbyCat;
       renderActiveView();
@@ -252,21 +497,29 @@ export function bindWomenNearbyEvents({
     // 4. Optional GPS button (strictly optional — never blocks PIN Code search!)
     if (target.id === "wfNearbyUseGpsBtn") {
       if (typeof navigator === "undefined" || !navigator.geolocation) {
-        nb.gpsStatus = "GPS is unavailable on this browser/device. PIN Code search works fully without GPS.";
+        nb.gpsStatus = "GPS is unavailable on this browser/device. PIN Code & map search work fully without GPS.";
         renderActiveView();
         return;
       }
       nb.gpsStatus = "Checking optional GPS location...";
       renderActiveView();
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
+        async (pos) => {
           nb.gpsCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
           nb.gpsStatus = `Optional GPS active (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}) — reliable distances shown where verified coordinates exist.`;
-          renderActiveView();
+          if (!nb.activePin && !nb.selectedCoords && isValidIndiaCoordinate(pos.coords.latitude, pos.coords.longitude)) {
+            await runNearbyDiscovery({
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              radiusKm: nb.radiusKm
+            });
+          } else {
+            renderActiveView();
+          }
         },
         () => {
           nb.gpsCoords = null;
-          nb.gpsStatus = "GPS disabled or permission denied — no problem! Enter your 6-digit PIN Code to search without GPS.";
+          nb.gpsStatus = "GPS disabled or permission denied — no problem! Enter your 6-digit PIN Code or pick a point on the map.";
           renderActiveView();
         },
         { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
@@ -291,7 +544,67 @@ export function bindWomenNearbyEvents({
       return;
     }
 
-    // 6. Admin Nearby Services Verification / Edit / Delete (with Audit Trail)
+    // 6. Admin Manual OpenStreetMap Synchronization
+    if (target.id === "adminRunOsmSyncBtn") {
+      if (!state.user || !state.isAdmin) {
+        showToast("Admin permissions required to run synchronization.", true);
+        return;
+      }
+      const rawPin = document.getElementById("adminSyncPinInput")?.value || nb.adminSyncPin || "";
+      const radiusVal = normalizeRadiusKm(document.getElementById("adminSyncRadiusSelect")?.value || nb.adminSyncRadiusKm || 10);
+      const pinCheck = validatePinCode(rawPin);
+      if (!pinCheck.valid) {
+        showToast("Enter a valid 6-digit Indian PIN Code for synchronization.", true);
+        return;
+      }
+      nb.adminSyncPin = pinCheck.pin;
+      nb.adminSyncRadiusKm = radiusVal;
+      nb.adminSyncLoading = true;
+      nb.adminSyncMessage = `Querying OpenStreetMap Overpass for PIN ${pinCheck.pin} (${radiusVal} km radius)...`;
+      renderActiveView();
+
+      try {
+        const res = await fetch(
+          `/.netlify/functions/nearby-services-lookup?pin=${encodeURIComponent(pinCheck.pin)}&radiusKm=${encodeURIComponent(radiusVal)}&fresh=1`
+        );
+        const contentType = res.headers.get("content-type") || "";
+        if (!res.ok || !contentType.includes("application/json")) {
+          throw new Error(`Overpass lookup proxy unavailable (HTTP ${res.status}). Deploy on Netlify or use the Cloudflare Sync Worker.`);
+        }
+        const data = await res.json();
+        if (!data?.ok) throw new Error(data?.error || "Discovery lookup returned an error.");
+        if (data.overpassStatus === "UNAVAILABLE") {
+          throw new Error(data.liveSourceError || "Overpass API temporarily unavailable. Please retry shortly.");
+        }
+
+        const areaLabel = data.postal?.district
+          ? `PIN ${pinCheck.pin} — ${data.postal.district}, ${data.postal.state || "West Bengal"}`
+          : `PIN ${pinCheck.pin}`;
+        const summary = await firebaseService.syncOsmDiscoveredListings(
+          state.user.uid,
+          state.userProfile?.displayName || "Admin",
+          state.nearbyServiceListings || [],
+          data.liveListings || [],
+          {
+            areaLabel,
+            radiusKm: radiusVal,
+            scopeCenter: data.centerCoords || null
+          }
+        );
+
+        nb.adminSyncMessage = `Sync complete for ${areaLabel} (${radiusVal} km): ${summary.discoveredCount} mapped shops found • +${summary.newCount} new (Unpublished) • ${summary.updatedCount} source updated (Admin edits protected) • ${summary.duplicateCount} duplicates skipped • ${summary.flaggedMissingCount} flagged missing.`;
+        showToast(`OSM Sync complete: +${summary.newCount} new, ${summary.updatedCount} updated.`);
+      } catch (err) {
+        nb.adminSyncMessage = `Sync failed: ${err?.message || "Unable to complete OSM sync."}`;
+        showToast(err?.message || "Synchronization failed.", true);
+      } finally {
+        nb.adminSyncLoading = false;
+        renderActiveView();
+      }
+      return;
+    }
+
+    // 7. Admin Nearby Services Verification / Archive / Merge / Edit / Delete
     if (target.id === "awnCancelEdit") {
       document.getElementById("adminNearbyForm")?.reset();
       const el = document.getElementById("awnEditId");
@@ -313,37 +626,95 @@ export function bindWomenNearbyEvents({
           entityName: item?.name || id,
           pinCode: item?.pinCode || ""
         });
-        showToast(status === "ADMIN_VERIFIED" ? (pub ? "Listing approved & published!" : "Listing unpublished.") : `Listing marked ${status}.`);
+        showToast(
+          status === "ADMIN_VERIFIED"
+            ? (pub ? "Listing marked Admin Verified & Published!" : "Listing unpublished.")
+            : (pub ? `Listing published (${status}).` : `Listing updated (${status}, Unpublished).`)
+        );
       } catch (err) {
         showToast(err.message || "Unable to update listing status.", true);
       }
       return;
     }
+    if (target.dataset.wcmsArchiveNearby) {
+      if (!state.isAdmin) { showToast("Admin permissions required.", true); return; }
+      const id = target.dataset.wcmsArchiveNearby;
+      const nextArchive = target.dataset.nextArchive === "1";
+      const item = (state.nearbyServiceListings || []).find((x) => x.id === id);
+      const promptMsg = nextArchive
+        ? `Archive "${item?.name || id}"? It will be hidden from public search without deleting history.`
+        : `Restore "${item?.name || id}" from archive as Unpublished?`;
+      if (!window.confirm(promptMsg)) return;
+      try {
+        await firebaseService.archiveNearbyServiceListing(state.user.uid, id, {
+          archived: nextArchive,
+          actorName: state.userProfile?.displayName || "Admin",
+          entityName: item?.name || id,
+          pinCode: item?.pinCode || ""
+        });
+        showToast(nextArchive ? "Listing archived." : "Listing restored as Unpublished.");
+      } catch (err) {
+        showToast(err.message || "Unable to update archive status.", true);
+      }
+      return;
+    }
+    if (target.dataset.wcmsMergePrimary) {
+      if (!state.isAdmin) { showToast("Admin permissions required.", true); return; }
+      const primaryId = target.dataset.wcmsMergePrimary;
+      const dupId = target.dataset.wcmsMergeDup;
+      const primaryDoc = (state.nearbyServiceListings || []).find((x) => x.id === primaryId);
+      const duplicateDoc = (state.nearbyServiceListings || []).find((x) => x.id === dupId);
+      if (!primaryDoc || !duplicateDoc) {
+        showToast("Unable to locate both listings to merge.", true);
+        return;
+      }
+      if (!window.confirm(`Merge "${duplicateDoc.name}" into "${primaryDoc.name}"? Missing details & categories will be combined into the primary record and the duplicate will be archived.`)) {
+        return;
+      }
+      try {
+        await firebaseService.mergeNearbyDuplicateListings(state.user.uid, primaryDoc, duplicateDoc, {
+          actorName: state.userProfile?.displayName || "Admin"
+        });
+        showToast("Duplicate merged cleanly & archived!");
+      } catch (err) {
+        showToast(err.message || "Unable to merge duplicates.", true);
+      }
+      return;
+    }
     if (target.dataset.wcmsEditNearby) {
-      const item = (state.nearbyServiceListings || []).find((x) => x.id === target.dataset.wcmsEditNearby);
-      if (!item) return;
+      const rawItem = (state.nearbyServiceListings || []).find((x) => x.id === target.dataset.wcmsEditNearby);
+      if (!rawItem) return;
+      const item = resolveEffectiveShop(rawItem);
       const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ""; };
       setV("awnEditId", item.id);
       setV("awnName", item.name);
       setV("awnNameBn", item.nameBn);
-      setV("awnCategory", item.category);
       setV("awnPin", item.pinCode);
       setV("awnAddress", item.address);
       setV("awnArea", item.area);
       setV("awnDistrict", item.district);
       setV("awnPhone", item.phone);
+      setV("awnWebsite", item.website);
+      setV("awnOpeningHours", item.openingHours);
       setV("awnLat", item.lat ?? "");
       setV("awnLng", item.lng ?? "");
       setV("awnNotes", item.notes);
+      setV("awnVerificationStatus", item.verificationStatus || "ADMIN_VERIFIED");
+
+      const selectedCats = new Set(Array.isArray(item.categories) && item.categories.length ? item.categories : [item.category]);
+      document.querySelectorAll('input[name="awnCategories"]').forEach((cb) => {
+        cb.checked = selectedCats.has(cb.value);
+      });
+
       const pubEl = document.getElementById("awnPublished");
-      if (pubEl) pubEl.checked = item.published !== false;
+      if (pubEl) pubEl.checked = item.published === true;
       document.getElementById("awnCancelEdit")?.classList.remove("hidden");
       document.getElementById("adminNearbyForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       return;
     }
     if (target.dataset.wcmsDelNearby) {
       if (!state.isAdmin) return;
-      if (!window.confirm("Delete this Nearby Service listing permanently?")) return;
+      if (!window.confirm("Delete this Nearby Service listing permanently? Consider archiving instead if this is an OSM-synced record.")) return;
       const id = target.dataset.wcmsDelNearby;
       const item = (state.nearbyServiceListings || []).find((x) => x.id === id);
       try {
@@ -360,7 +731,7 @@ export function bindWomenNearbyEvents({
       return;
     }
 
-    // 7. Admin SHG Directory Verification / Edit / Delete (with Audit Trail)
+    // 8. Admin SHG Directory Verification / Edit / Delete (with Audit Trail)
     if (target.id === "awsCancelEdit") {
       document.getElementById("adminShgForm")?.reset();
       const el = document.getElementById("awsEditId");
@@ -447,6 +818,22 @@ export function bindWomenNearbyEvents({
       renderSearchPreservingFocus("wfNearbySearch", s, en);
       return;
     }
+    if (e.target.id === "adminSyncPinInput") {
+      nb.adminSyncPin = e.target.value;
+      return;
+    }
+    if (e.target.id === "adminNbFilterDistrict") {
+      const s = e.target.selectionStart, en = e.target.selectionEnd;
+      nb.adminFilters.district = e.target.value;
+      renderSearchPreservingFocus("adminNbFilterDistrict", s, en);
+      return;
+    }
+    if (e.target.id === "adminNbFilterPin") {
+      const s = e.target.selectionStart, en = e.target.selectionEnd;
+      nb.adminFilters.pinCode = e.target.value;
+      renderSearchPreservingFocus("adminNbFilterPin", s, en);
+      return;
+    }
     if (e.target.id === "wfShgPinInput") {
       const s = e.target.selectionStart, en = e.target.selectionEnd;
       nb.shgPin = e.target.value;
@@ -477,6 +864,20 @@ export function bindWomenNearbyEvents({
     if (e.target.id === "wfShgDistrict") {
       nb.shgDistrict = e.target.value || "ALL";
       renderActiveView();
+      return;
+    }
+    if (e.target.id === "adminSyncRadiusSelect") {
+      nb.adminSyncRadiusKm = normalizeRadiusKm(e.target.value);
+      return;
+    }
+    if (e.target.id === "adminNbFilterCat") {
+      nb.adminFilters.category = e.target.value || "ALL";
+      renderActiveView();
+      return;
+    }
+    if (e.target.id === "adminNbFilterStatus") {
+      nb.adminFilters.status = e.target.value || "ALL";
+      renderActiveView();
     }
   });
 
@@ -489,7 +890,9 @@ export function bindWomenNearbyEvents({
     if (form.id === "wfNearbyPinForm") {
       e.preventDefault();
       const raw = document.getElementById("wfNearbyPinInput")?.value || "";
-      await runPinLookup(raw);
+      nb.selectedLocality = "";
+      nb.selectedCoords = null;
+      await runNearbyDiscovery({ pin: raw, radiusKm: nb.radiusKm });
       return;
     }
 
@@ -499,13 +902,15 @@ export function bindWomenNearbyEvents({
       if (!state.user) { openAuthModal(); return; }
       await withBusySubmit(form, async () => {
         try {
+          const catVal = document.getElementById("wfNbCategory")?.value;
           await firebaseService.saveNearbyServiceListing(
             state.user.uid,
             state.userProfile?.displayName || state.user.displayName || "Contributor",
             {
               name: document.getElementById("wfNbName")?.value,
               nameBn: document.getElementById("wfNbNameBn")?.value,
-              category: document.getElementById("wfNbCategory")?.value,
+              category: catVal,
+              categories: catVal ? [catVal] : [],
               pinCode: document.getElementById("wfNbPin")?.value,
               address: document.getElementById("wfNbAddress")?.value,
               area: document.getElementById("wfNbArea")?.value,
@@ -518,7 +923,7 @@ export function bindWomenNearbyEvents({
           );
           form.reset();
           nb.showSubmitForm = false;
-          showToast("Submitted! Your listing stays private until approved & published by an Admin.");
+          showToast("Submitted! Your shop stays private until reviewed & published by an Admin.");
           renderActiveView();
         } catch (err) {
           showToast(err.message || "Unable to submit listing.", true);
@@ -569,41 +974,56 @@ export function bindWomenNearbyEvents({
       return;
     }
 
-    // Admin Verified Nearby Service Form
+    // Admin Protected Nearby Service Form (Multi-Category + adminOverrides protection)
     if (form.id === "adminNearbyForm") {
       e.preventDefault();
       if (!state.user || !state.isAdmin) { showToast("Admin access required.", true); return; }
+      const checkedCats = Array.from(form.querySelectorAll('input[name="awnCategories"]:checked'))
+        .map((el) => el.value)
+        .filter(Boolean);
+      if (!checkedCats.length) {
+        showToast("Please select at least one of the 6 shop categories.", true);
+        return;
+      }
+
       await withBusySubmit(form, async () => {
         try {
           const editId = document.getElementById("awnEditId")?.value?.trim() || "";
+          const existingDoc = editId
+            ? (state.nearbyServiceListings || []).find((x) => x.id === editId) || null
+            : null;
+          const verifStatus = document.getElementById("awnVerificationStatus")?.value || "ADMIN_VERIFIED";
           await firebaseService.saveNearbyServiceListing(
             state.user.uid,
             state.userProfile?.displayName || "Admin",
             {
               name: document.getElementById("awnName")?.value,
               nameBn: document.getElementById("awnNameBn")?.value,
-              category: document.getElementById("awnCategory")?.value,
+              category: checkedCats[0],
+              categories: checkedCats,
               pinCode: document.getElementById("awnPin")?.value,
               address: document.getElementById("awnAddress")?.value,
               area: document.getElementById("awnArea")?.value,
               district: document.getElementById("awnDistrict")?.value,
               state: "West Bengal",
               phone: document.getElementById("awnPhone")?.value,
+              website: document.getElementById("awnWebsite")?.value,
+              openingHours: document.getElementById("awnOpeningHours")?.value,
               lat: document.getElementById("awnLat")?.value,
               lng: document.getElementById("awnLng")?.value,
               notes: document.getElementById("awnNotes")?.value,
-              verificationStatus: "ADMIN_VERIFIED",
+              verificationStatus: verifStatus,
               published: Boolean(document.getElementById("awnPublished")?.checked)
             },
-            { isAdmin: true, editId }
+            { isAdmin: true, editId, existingDoc }
           );
           form.reset();
           const el = document.getElementById("awnEditId");
           if (el) el.value = "";
           document.getElementById("awnCancelEdit")?.classList.add("hidden");
-          showToast(editId ? "Verified business updated!" : "Verified local business saved!");
+          showToast(editId ? "Protected Admin shop record updated!" : "Protected Admin shop record saved!");
         } catch (err) {
-          showToast(err.message || "Unable to save verified business.", true);
+          showToast(err.message || "Unable to save shop record.", true);
         }
       });
       return;

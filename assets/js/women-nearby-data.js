@@ -270,53 +270,88 @@ export function buildOsmEmbedUrl(centerLat, centerLng, markerLat = null, markerL
 }
 
 // ----------------------------------------------------------------------------
-// 4. VERIFICATION & ADMIN APPROVAL STATUS BADGES
+// 4. VERIFICATION & PUBLICATION STATUS BADGES
 // ----------------------------------------------------------------------------
 export function getVerificationBadgeMeta(status = "") {
   const s = String(status || "").toUpperCase();
   if (s === "ADMIN_VERIFIED") {
     return {
-      en: "Admin Verified & Approved",
-      bn: "অ্যাডমিন যাচাইকৃত ও অনুমোদিত",
+      en: "Admin Verified",
+      bn: "অ্যাডমিন যাচাইকৃত",
       cls: "bg-[#DCFCE7] text-[#14532D] border-[#BBF7D0]"
     };
   }
-  if (s === "GOOGLE_PLACES") {
+  if (s === "AUTO_DISCOVERED" || s === "OSM_DIRECTORY") {
     return {
-      en: "Optional Places Directory",
-      bn: "ঐচ্ছিক ম্যাপ ডিরেক্টরি",
-      cls: "bg-sky-100 text-sky-900 border-sky-200"
-    };
-  }
-  if (s === "OSM_DIRECTORY") {
-    return {
-      en: "OpenStreetMap Directory (Verify before visit)",
-      bn: "OpenStreetMap তালিকা (যাওয়ার আগে যাচাই করুন)",
+      en: "Automatically Discovered",
+      bn: "স্বয়ংক্রিয়ভাবে আবিষ্কৃত",
       cls: "bg-sky-50 text-sky-900 border-sky-200"
     };
   }
   if (s === "REJECTED") {
     return {
-      en: "Rejected by Admin",
-      bn: "অ্যাডমিন দ্বারা বাতিল",
+      en: "Rejected",
+      bn: "বাতিল",
       cls: "bg-rose-100 text-rose-800 border-rose-200"
     };
   }
   return {
-    en: "Pending Admin Approval (Private)",
-    bn: "অ্যাডমিন অনুমোদনের অপেক্ষায় (ব্যক্তিগত)",
+    en: "Pending Admin Review",
+    bn: "অ্যাডমিন পর্যালোচনার অপেক্ষায়",
     cls: "bg-amber-100 text-amber-900 border-amber-300"
+  };
+}
+
+export function getPublicationBadgeMeta(item = {}) {
+  const isArchived = Boolean(item?.isArchived === true || item?.publicationStatus === "ARCHIVED");
+  if (isArchived) {
+    return {
+      status: "ARCHIVED",
+      en: "Archived",
+      bn: "আর্কাইভ করা",
+      cls: "bg-slate-200 text-slate-700 border-slate-300"
+    };
+  }
+  if (item?.published === true || item?.publicationStatus === "PUBLISHED") {
+    return {
+      status: "PUBLISHED",
+      en: "Published",
+      bn: "প্রকাশিত",
+      cls: "bg-[#DCFCE7] text-[#14532D] border-[#BBF7D0]"
+    };
+  }
+  return {
+    status: "UNPUBLISHED",
+    en: "Unpublished",
+    bn: "অপ্রকাশিত",
+    cls: "bg-amber-50 text-amber-900 border-amber-200"
   };
 }
 
 // ----------------------------------------------------------------------------
 // 5. MERGE & FILTER HELPERS (NEARBY SERVICES + SHG SEARCH)
 // ----------------------------------------------------------------------------
+function extractValidCategories(raw = {}) {
+  const overrideCats = Array.isArray(raw?.adminOverrides?.categories) ? raw.adminOverrides.categories : null;
+  const rootCats = Array.isArray(raw?.categories) ? raw.categories : null;
+  const srcCats = Array.isArray(raw?.sourceData?.categories) ? raw.sourceData.categories : null;
+  const list = overrideCats?.length
+    ? overrideCats
+    : rootCats?.length
+      ? rootCats
+      : srcCats?.length
+        ? srcCats
+        : raw?.category
+          ? [raw.category]
+          : [];
+  return Array.from(new Set(list.filter((c) => NEARBY_SERVICE_CATEGORY_SET.has(c))));
+}
+
 /**
- * Merges Admin-verified Firestore Nearby Services + OpenStreetMap directory items
- * (and, strictly for the submitter only, their own pending private items).
- * Distance is calculated ONLY when BOTH valid reference coordinates AND verified
- * listing coordinates exist — never inferred from PIN Code alone.
+ * Merges published Firestore Nearby Services (with Admin Edit Protection overrides
+ * applied) + live OpenStreetMap Overpass discoveries (deduplicated by osmElementId)
+ * + strictly the signed-in submitter's own private pending items.
+ * Supports multi-category shops and 5/10/20 km radius filtering.
  */
 export function filterNearbyListings({
   verifiedListings = [],
@@ -327,29 +362,81 @@ export function filterNearbyListings({
   district = "",
   category = "ALL",
   search = "",
+  radiusKm = 5,
   userCoords = null,
+  selectedCoords = null,
   pinCenterCoords = null
 } = {}) {
   const cleanPin = String(pinCode || "").trim();
   const cleanDistrict = String(district || "").trim().toLowerCase();
   const surroundingSet = new Set((surroundingPins || []).map((x) => (typeof x === "string" ? x : x?.pin)).filter(Boolean));
   const q = String(search || "").trim().toLowerCase();
+  const safeRadius = [5, 10, 20].includes(Number(radiusKm)) ? Number(radiusKm) : 5;
 
+  const hasSelectedPoint = Boolean(selectedCoords && isValidIndiaCoordinate(selectedCoords.lat, selectedCoords.lng));
   const hasUserGps = Boolean(userCoords && isValidIndiaCoordinate(userCoords.lat, userCoords.lng));
   const hasPinCenter = Boolean(pinCenterCoords && isValidIndiaCoordinate(pinCenterCoords.lat, pinCenterCoords.lng));
-  const refCoords = hasUserGps ? userCoords : (hasPinCenter ? pinCenterCoords : null);
-  const refBasis = hasUserGps ? "GPS" : (hasPinCenter ? "PIN_CENTER" : "NONE");
+
+  const refCoords = hasSelectedPoint
+    ? selectedCoords
+    : hasUserGps
+      ? userCoords
+      : hasPinCenter
+        ? pinCenterCoords
+        : null;
+  const refBasis = hasSelectedPoint
+    ? (selectedCoords.basis || "SELECTED_LOCATION")
+    : hasUserGps
+      ? "GPS"
+      : hasPinCenter
+        ? "PIN_AREA"
+        : "NONE";
 
   const normalizeItem = (raw, sourceTag) => {
-    if (!raw || !NEARBY_SERVICE_CATEGORY_SET.has(raw.category)) return null;
-    const hasItemCoords = isValidIndiaCoordinate(raw.lat, raw.lng);
+    if (!raw || raw.isArchived === true || raw.publicationStatus === "ARCHIVED") return null;
+    const ov = raw.adminOverrides && typeof raw.adminOverrides === "object" ? raw.adminOverrides : {};
+    const src = raw.sourceData && typeof raw.sourceData === "object" ? raw.sourceData : {};
+    const pick = (k) => {
+      if (ov[k] !== undefined && ov[k] !== null && String(ov[k]).trim() !== "") return String(ov[k]).trim();
+      if (raw[k] !== undefined && raw[k] !== null && String(raw[k]).trim() !== "") return String(raw[k]).trim();
+      if (src[k] !== undefined && src[k] !== null && String(src[k]).trim() !== "") return String(src[k]).trim();
+      return "";
+    };
+    const pickNum = (k) => {
+      if (ov[k] !== undefined && ov[k] !== null && ov[k] !== "" && Number.isFinite(Number(ov[k]))) return Number(ov[k]);
+      if (raw[k] !== undefined && raw[k] !== null && raw[k] !== "" && Number.isFinite(Number(raw[k]))) return Number(raw[k]);
+      if (src[k] !== undefined && src[k] !== null && src[k] !== "" && Number.isFinite(Number(src[k]))) return Number(src[k]);
+      return null;
+    };
+
+    const categories = extractValidCategories(raw);
+    if (!categories.length) return null;
+    const lat = pickNum("lat");
+    const lng = pickNum("lng");
+    const hasItemCoords = isValidIndiaCoordinate(lat, lng);
     const dist = refCoords && hasItemCoords
-      ? computeReliableDistanceKm(refCoords.lat, refCoords.lng, raw.lat, raw.lng)
+      ? computeReliableDistanceKm(refCoords.lat, refCoords.lng, lat, lng)
       : null;
+
     return {
       ...raw,
-      category: raw.category,
-      pinCode: String(raw.pinCode || "").trim(),
+      name: pick("name"),
+      nameBn: pick("nameBn"),
+      categories,
+      category: categories[0],
+      address: pick("address"),
+      area: pick("area") || pick("locality"),
+      locality: pick("locality") || pick("area"),
+      district: pick("district"),
+      state: pick("state") || "West Bengal",
+      pinCode: pick("pinCode"),
+      phone: pick("phone"),
+      website: pick("website"),
+      openingHours: pick("openingHours"),
+      notes: pick("notes"),
+      lat,
+      lng,
+      dataSource: pick("dataSource") || (raw.osmElementId ? "OpenStreetMap (Overpass API)" : "Guru Ji Vision Directory"),
       approvalStatus: raw.approvalStatus || (raw.verificationStatus === "ADMIN_VERIFIED" ? "APPROVED" : raw.verificationStatus === "REJECTED" ? "REJECTED" : "PENDING"),
       distanceKm: dist,
       distanceBasis: dist !== null ? refBasis : "NONE",
@@ -357,24 +444,45 @@ export function filterNearbyListings({
     };
   };
 
-  // Public verified Firestore records only (strictly limited to the 6 shop categories)
-  const verifiedMatched = (verifiedListings || [])
-    .filter((item) => item && item.verificationStatus === "ADMIN_VERIFIED" && item.published === true)
-    .map((item) => normalizeItem(item, "FIRESTORE_VERIFIED"))
+  // Published non-archived Firestore records (ADMIN_VERIFIED or Admin-published AUTO_DISCOVERED)
+  const publishedFirestore = (verifiedListings || [])
+    .filter((item) =>
+      item &&
+      item.published === true &&
+      item.isArchived !== true &&
+      item.publicationStatus !== "ARCHIVED" &&
+      (item.verificationStatus === "ADMIN_VERIFIED" || item.verificationStatus === "AUTO_DISCOVERED")
+    )
+    .map((item) => normalizeItem(item, "FIRESTORE_PUBLISHED"))
     .filter(Boolean)
     .filter((item) => {
-      if (!cleanPin) return true;
-      if (item.pinCode === cleanPin || surroundingSet.has(item.pinCode)) return true;
-      if (cleanDistrict && String(item.district || "").trim().toLowerCase() === cleanDistrict) return true;
+      if (refCoords && item.distanceKm !== null) {
+        if (item.distanceKm <= safeRadius) return true;
+      }
+      if (!cleanPin && !refCoords) return true;
+      if (cleanPin && (item.pinCode === cleanPin || surroundingSet.has(item.pinCode))) return true;
+      if (cleanDistrict && String(item.district || "").trim().toLowerCase() === cleanDistrict && item.distanceKm === null) return true;
       return false;
     });
 
-  // OpenStreetMap live mapped items for searched PIN (strictly limited to the 6 shop categories)
-  const liveMatched = cleanPin
-    ? (liveDirectoryListings || []).map((item) => normalizeItem(item, "LIVE_DIRECTORY")).filter(Boolean)
+  // Track osmElementIds already stored in Firestore (including unpublished/archived Admin-managed items)
+  // so Admin overrides / unpublished / archived decisions take precedence over raw Overpass duplicates!
+  const managedOsmIds = new Set(
+    (verifiedListings || [])
+      .map((x) => (x?.osmElementId ? String(x.osmElementId) : ""))
+      .filter(Boolean)
+  );
+
+  // Live OpenStreetMap Overpass discoveries within the chosen radius (deduplicated against managed Firestore docs)
+  const liveMatched = (cleanPin || refCoords)
+    ? (liveDirectoryListings || [])
+        .filter((item) => !(item?.osmElementId && managedOsmIds.has(String(item.osmElementId))))
+        .map((item) => normalizeItem(item, "LIVE_OSM"))
+        .filter(Boolean)
+        .filter((item) => item.distanceKm === null || item.distanceKm <= safeRadius)
     : [];
 
-  // Submitter's own pending private submissions (NEVER mixed into public verified counts)
+  // Submitter's own pending private submissions
   const pendingOwn = (myPendingListings || [])
     .filter((item) => item && item.verificationStatus === "PENDING_REVIEW")
     .map((item) => normalizeItem(item, "MY_PENDING"))
@@ -383,42 +491,50 @@ export function filterNearbyListings({
 
   const matchesSearchOnly = (item) => {
     if (!q) return true;
-    const catMeta = NEARBY_SERVICE_CATEGORY_MAP[item.category] || { en: "", bn: "" };
+    const catLabels = (item.categories || [])
+      .map((k) => NEARBY_SERVICE_CATEGORY_MAP[k])
+      .filter(Boolean)
+      .flatMap((m) => [m.en, m.bn]);
     const hay = [
-      item.name, item.nameBn, item.address, item.area, item.district,
-      item.pinCode, item.notes, catMeta.en, catMeta.bn
+      item.name, item.nameBn, item.address, item.area, item.locality, item.district,
+      item.pinCode, item.phone, item.openingHours, item.notes, ...catLabels
     ].filter(Boolean).join(" ").toLowerCase();
     return hay.includes(q);
   };
 
-  // Per-category counts across all 6 categories (after PIN & text search, before single-category selection)
-  const allPublicBeforeCategory = [...verifiedMatched, ...liveMatched].filter(matchesSearchOnly);
+  // Per-category counts across all 6 categories (multi-category shops count in every matching category!)
+  const allPublicBeforeCategory = [...publishedFirestore, ...liveMatched].filter(matchesSearchOnly);
   const categoryCounts = Object.fromEntries(NEARBY_SERVICE_CATEGORY_KEYS.map((k) => [k, 0]));
   for (const item of allPublicBeforeCategory) {
-    if (Object.prototype.hasOwnProperty.call(categoryCounts, item.category)) {
-      categoryCounts[item.category] += 1;
+    for (const catKey of item.categories || [item.category]) {
+      if (Object.prototype.hasOwnProperty.call(categoryCounts, catKey)) {
+        categoryCounts[catKey] += 1;
+      }
     }
   }
 
   const activeCategory = category === "ALL" || NEARBY_SERVICE_CATEGORY_SET.has(category) ? category : "ALL";
-  const applyCategory = (list) => (activeCategory === "ALL" ? list : list.filter((item) => item.category === activeCategory));
+  const applyCategory = (list) =>
+    activeCategory === "ALL"
+      ? list
+      : list.filter((item) => (item.categories || [item.category]).includes(activeCategory));
 
   const combinedPublic = applyCategory(allPublicBeforeCategory)
     .sort((a, b) => {
-      const aExact = cleanPin && a.pinCode === cleanPin ? 0 : 1;
-      const bExact = cleanPin && b.pinCode === cleanPin ? 0 : 1;
-      if (aExact !== bExact) return aExact - bExact;
       const aVer = a.verificationStatus === "ADMIN_VERIFIED" ? 0 : 1;
       const bVer = b.verificationStatus === "ADMIN_VERIFIED" ? 0 : 1;
       if (aVer !== bVer) return aVer - bVer;
       const aDist = a.distanceKm ?? 99999;
       const bDist = b.distanceKm ?? 99999;
-      return aDist - bDist;
+      if (aDist !== bDist) return aDist - bDist;
+      const aExact = cleanPin && a.pinCode === cleanPin ? 0 : 1;
+      const bExact = cleanPin && b.pinCode === cleanPin ? 0 : 1;
+      return aExact - bExact;
     });
 
   return {
-    exactPinResults: cleanPin ? combinedPublic.filter((x) => x.pinCode === cleanPin || x.matchScope === "EXACT_PIN") : combinedPublic,
-    surroundingResults: cleanPin ? combinedPublic.filter((x) => x.pinCode !== cleanPin && x.matchScope !== "EXACT_PIN") : [],
+    exactPinResults: cleanPin ? combinedPublic.filter((x) => x.pinCode === cleanPin || (x.distanceKm !== null && x.distanceKm <= safeRadius)) : combinedPublic,
+    surroundingResults: cleanPin ? combinedPublic.filter((x) => x.pinCode !== cleanPin && (x.distanceKm === null || x.distanceKm > safeRadius)) : [],
     allResults: combinedPublic,
     categoryCounts,
     totalBeforeCategory: allPublicBeforeCategory.length,
