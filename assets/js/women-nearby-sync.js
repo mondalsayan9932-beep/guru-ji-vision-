@@ -727,6 +727,27 @@ export function getCachedAreaLookup(key, nowMs = Date.now()) {
   return null;
 }
 
+export function getStaleCachedAreaLookup(key) {
+  if (!key) return null;
+  const mem = memoryAreaCache.get(key);
+  if (mem && mem.data) {
+    return { ...mem.data, fromCache: true, cachedAt: new Date(mem.savedAt).toISOString() };
+  }
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      const raw = sessionStorage.getItem(`gv_nearby_cache_${key}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.data) {
+          memoryAreaCache.set(key, parsed);
+          return { ...parsed.data, fromCache: true, cachedAt: new Date(parsed.savedAt).toISOString() };
+        }
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
 export function setCachedAreaLookup(key, data, nowMs = Date.now()) {
   if (!key || !data) return;
   const entry = { savedAt: nowMs, data };
