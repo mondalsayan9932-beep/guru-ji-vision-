@@ -76,13 +76,17 @@ export const NEARBY_SERVICE_CATEGORY_MAP = {
 
 // Verified West Bengal Agricultural District PIN Hubs (strictly postal reference — NO fabricated businesses)
 export const WEST_BENGAL_PIN_HUBS = [
+  { pin: "721101", areaEn: "Midnapore, Paschim Medinipur", areaBn: "মেদিনীপুর, পশ্চিম মেদিনীপুর", district: "Paschim Medinipur", nearby: ["721102", "721129", "721301", "721201"] },
+  { pin: "721201", areaEn: "Chandrakona, Paschim Medinipur", areaBn: "চন্দ্রকোণা, পশ্চিম মেদিনীপুর", district: "Paschim Medinipur", nearby: ["721202", "721212", "721253", "721101"] },
+  { pin: "721212", areaEn: "Ghatal, Paschim Medinipur", areaBn: "ঘাটাল, পশ্চিম মেদিনীপুর", district: "Paschim Medinipur", nearby: ["721201", "721222", "721232", "721146"] },
+  { pin: "721301", areaEn: "Kharagpur, Paschim Medinipur", areaBn: "খড়্গপুর, পশ্চিম মেদিনীপুর", district: "Paschim Medinipur", nearby: ["721302", "721304", "721305", "721101"] },
+  { pin: "721636", areaEn: "Tamluk, Purba Medinipur", areaBn: "তমলুক, পূর্ব মেদিনীপুর", district: "Purba Medinipur", nearby: ["721627", "721637", "721649", "721653"] },
+  { pin: "713101", areaEn: "Burdwan (Bardhaman), Purba Bardhaman", areaBn: "বর্ধমান, পূর্ব বর্ধমান", district: "Purba Bardhaman", nearby: ["713102", "713103", "713104", "713124"] },
+  { pin: "722101", areaEn: "Bankura Sadar, Bankura", areaBn: "বাঁকুড়া সদর, বাঁকুড়া", district: "Bankura", nearby: ["722102", "722121", "722122", "722146"] },
+  { pin: "734001", areaEn: "Siliguri, Darjeeling", areaBn: "শিলিগুড়ি, দার্জিলিং", district: "Darjeeling", nearby: ["734002", "734003", "734004", "734010"] },
   { pin: "741235", areaEn: "Kalyani, Nadia", areaBn: "কল্যাণী, নদিয়া", district: "Nadia", nearby: ["741252", "741245", "741234", "741251"] },
   { pin: "741101", areaEn: "Krishnanagar, Nadia", areaBn: "কৃষ্ণনগর, নদিয়া", district: "Nadia", nearby: ["741102", "741103", "741125", "741126"] },
-  { pin: "713101", areaEn: "Bardhaman, Purba Bardhaman", areaBn: "বর্ধমান, পূর্ব বর্ধমান", district: "Purba Bardhaman", nearby: ["713102", "713103", "713104", "713124"] },
   { pin: "712101", areaEn: "Chinsurah, Hooghly", areaBn: "চুঁচুড়া, হুগলি", district: "Hooghly", nearby: ["712102", "712103", "712104", "712121"] },
-  { pin: "721101", areaEn: "Midnapore, Paschim Medinipur", areaBn: "মেদিনীপুর, পশ্চিম মেদিনীপুর", district: "Paschim Medinipur", nearby: ["721102", "721129", "721301", "721305"] },
-  { pin: "721636", areaEn: "Tamluk, Purba Medinipur", areaBn: "তমলুক, পূর্ব মেদিনীপুর", district: "Purba Medinipur", nearby: ["721627", "721637", "721649", "721653"] },
-  { pin: "722101", areaEn: "Bankura Sadar, Bankura", areaBn: "বাঁকুড়া সদর, বাঁকুড়া", district: "Bankura", nearby: ["722102", "722121", "722122", "722146"] },
   { pin: "723101", areaEn: "Purulia Sadar, Purulia", areaBn: "পুরুলিয়া সদর, পুরুলিয়া", district: "Purulia", nearby: ["723102", "723103", "723121", "723128"] },
   { pin: "731101", areaEn: "Suri, Birbhum", areaBn: "সিউড়ি, বীরভূম", district: "Birbhum", nearby: ["731102", "731103", "731204", "731235"] },
   { pin: "742101", areaEn: "Berhampore, Murshidabad", areaBn: "বহরমপুর, মুর্শিদাবাদ", district: "Murshidabad", nearby: ["742102", "742103", "742149", "742165"] },
@@ -91,7 +95,6 @@ export const WEST_BENGAL_PIN_HUBS = [
   { pin: "732101", areaEn: "English Bazar, Malda", areaBn: "ইংলিশ বাজার, মালদা", district: "Malda", nearby: ["732102", "732103", "732124", "732128"] },
   { pin: "736101", areaEn: "Cooch Behar Sadar", areaBn: "কোচবিহার সদর", district: "Cooch Behar", nearby: ["736102", "736135", "736156", "736170"] },
   { pin: "735101", areaEn: "Jalpaiguri Sadar", areaBn: "জলপাইগুড়ি সদর", district: "Jalpaiguri", nearby: ["735102", "735121", "735133", "735219"] },
-  { pin: "734001", areaEn: "Siliguri, Darjeeling", areaBn: "শিলিগুড়ি, দার্জিলিং", district: "Darjeeling", nearby: ["734002", "734003", "734004", "734010"] },
   { pin: "711101", areaEn: "Howrah Sadar, Howrah", areaBn: "হাওড়া সদর, হাওড়া", district: "Howrah", nearby: ["711102", "711103", "711302", "711316"] }
 ];
 
@@ -269,6 +272,129 @@ export function buildOsmEmbedUrl(centerLat, centerLng, markerLat = null, markerL
   return `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik&marker=${encodeURIComponent(`${lat.toFixed(6)},${lng.toFixed(6)}`)}`;
 }
 
+/**
+ * Builds a free Google Maps search / directions URL in the exact format:
+ *   https://www.google.com/maps/search/?api=1&query=...
+ * Uses verified coordinates (`lat,lng`) when valid India coords exist, or verified
+ * shop name + address/locality/district/PIN when available. Returns "" when neither
+ * coordinates nor verified address exist (never fabricates a location).
+ */
+export function buildGoogleMapsSearchUrl(item = {}) {
+  if (!item || typeof item !== "object") return "";
+  if (isValidIndiaCoordinate(item.lat, item.lng)) {
+    const query = `${Number(item.lat).toFixed(6)},${Number(item.lng).toFixed(6)}`;
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+  }
+  const cleanAddr = String(item.address || "").trim();
+  const isPlaceholderAddr = /not available/i.test(cleanAddr);
+  const validAddr = cleanAddr && !isPlaceholderAddr ? cleanAddr : "";
+  const loc = String(item.locality || item.village || item.area || "").trim();
+  const dist = String(item.district || "").trim();
+  const pin = /^[1-9][0-9]{5}$/.test(String(item.pinCode || "").trim()) ? String(item.pinCode).trim() : "";
+  if (!validAddr && !loc && !pin) return "";
+  const parts = [item.name || item.shgName, validAddr, loc, dist, pin].map((p) => String(p || "").trim()).filter(Boolean);
+  if (!parts.length) return "";
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parts.join(", "))}`;
+}
+
+/**
+ * Evaluates verified OSM/Admin opening_hours string conservatively.
+ * Returns `{ known: true, isOpen, labelEn, labelBn }` ONLY when the schedule can be
+ * reliably parsed (e.g. "24/7", "08:00-21:00", "Mo-Sa 09:00-20:00", "Mo-Su 07:30-22:00").
+ * Returns `{ known: false }` when missing or unparseable — NEVER guesses Open/Closed!
+ */
+export function evaluateOpeningHoursStatus(openingHoursRaw = "", nowDate = new Date()) {
+  const raw = String(openingHoursRaw || "").trim();
+  if (!raw || /not available/i.test(raw)) {
+    return { known: false, isOpen: null, labelEn: "", labelBn: "" };
+  }
+  if (/^24\s*\/\s*7$/i.test(raw)) {
+    return { known: true, isOpen: true, labelEn: "Open 24/7", labelBn: "২৪ ঘণ্টা খোলা" };
+  }
+
+  const dayMap = { su: 0, mo: 1, tu: 2, we: 3, th: 4, fr: 5, sa: 6 };
+  const nowDay = nowDate.getDay();
+  const nowMin = nowDate.getHours() * 60 + nowDate.getMinutes();
+
+  const segments = raw.split(";").map((s) => s.trim()).filter(Boolean);
+  let matchedAnyRule = false;
+  let openNow = false;
+
+  for (const seg of segments) {
+    // Pattern 1: pure time range e.g. "08:00-21:00"
+    const timeOnly = seg.match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
+    if (timeOnly) {
+      const start = Number(timeOnly[1]) * 60 + Number(timeOnly[2]);
+      const end = Number(timeOnly[3]) * 60 + Number(timeOnly[4]);
+      if (start <= 1440 && end <= 1440) {
+        matchedAnyRule = true;
+        if (end >= start ? (nowMin >= start && nowMin < end) : (nowMin >= start || nowMin < end)) {
+          openNow = true;
+        }
+      }
+      continue;
+    }
+
+    // Pattern 2: day spec + time range or "off", e.g. "Mo-Sa 09:00-20:00" or "Su off"
+    const dayRule = seg.match(/^([A-Za-z,\-\s]+?)\s+(off|(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2}))$/i);
+    if (!dayRule) {
+      return { known: false, isOpen: null, labelEn: "", labelBn: "" };
+    }
+    const dayPart = dayRule[1].trim().toLowerCase();
+    const daysSet = new Set();
+    let validDays = true;
+
+    for (const token of dayPart.split(",").map((t) => t.trim()).filter(Boolean)) {
+      if (token.includes("-")) {
+        const [a, b] = token.split("-").map((t) => t.trim().slice(0, 2));
+        if (!(a in dayMap) || !(b in dayMap)) { validDays = false; break; }
+        let d = dayMap[a];
+        daysSet.add(d);
+        let guard = 0;
+        while (d !== dayMap[b] && guard < 7) {
+          d = (d + 1) % 7;
+          daysSet.add(d);
+          guard += 1;
+        }
+      } else {
+        const k = token.slice(0, 2);
+        if (!(k in dayMap)) { validDays = false; break; }
+        daysSet.add(dayMap[k]);
+      }
+    }
+
+    if (!validDays || !daysSet.size) {
+      return { known: false, isOpen: null, labelEn: "", labelBn: "" };
+    }
+
+    matchedAnyRule = true;
+    if (daysSet.has(nowDay)) {
+      if (dayRule[2].toLowerCase() === "off") {
+        openNow = false;
+      } else {
+        const start = Number(dayRule[3]) * 60 + Number(dayRule[4]);
+        const end = Number(dayRule[5]) * 60 + Number(dayRule[6]);
+        if (start <= 1440 && end <= 1440) {
+          if (end >= start ? (nowMin >= start && nowMin < end) : (nowMin >= start || nowMin < end)) {
+            openNow = true;
+          }
+        }
+      }
+    }
+  }
+
+  if (!matchedAnyRule) {
+    return { known: false, isOpen: null, labelEn: "", labelBn: "" };
+  }
+
+  return {
+    known: true,
+    isOpen: openNow,
+    labelEn: openNow ? "Open Now" : "Closed Now",
+    labelBn: openNow ? "এখন খোলা" : "এখন বন্ধ"
+  };
+}
+
 // ----------------------------------------------------------------------------
 // 4. VERIFICATION & PUBLICATION STATUS BADGES
 // ----------------------------------------------------------------------------
@@ -366,6 +492,8 @@ export function getShopSourceBadgeMeta(item = {}) {
     String(item?.dataSource || "").toLowerCase().includes("overpass")
   );
   const isAdminVerified = String(item?.verificationStatus || "").toUpperCase() === "ADMIN_VERIFIED";
+  const isCandidate = item?.classificationBasis === "OSM_TAG_PLUS_NAME_CANDIDATE";
+
   if (isOsm && isAdminVerified) {
     return {
       kind: "OSM_ADMIN_VERIFIED",
@@ -374,26 +502,34 @@ export function getShopSourceBadgeMeta(item = {}) {
       cls: "bg-emerald-50 text-emerald-900 border-emerald-200"
     };
   }
+  if (isOsm && isCandidate) {
+    return {
+      kind: "OSM_CANDIDATE",
+      en: "OSM Candidate",
+      bn: "OSM সম্ভাব্য তালিকা",
+      cls: "bg-amber-50 text-amber-900 border-amber-200"
+    };
+  }
   if (isOsm) {
     return {
       kind: "OSM_DATA",
-      en: "OpenStreetMap Data",
-      bn: "OpenStreetMap তথ্য",
+      en: "OSM",
+      bn: "OpenStreetMap (OSM)",
       cls: "bg-sky-50 text-sky-900 border-sky-200"
     };
   }
   if (isAdminVerified) {
     return {
       kind: "ADMIN_ADDED",
-      en: "Admin-Added Verified",
-      bn: "অ্যাডমিন সংযোজিত ও যাচাইকৃত",
+      en: "Admin Verified",
+      bn: "অ্যাডমিন যাচাইকৃত",
       cls: "bg-indigo-50 text-indigo-900 border-indigo-200"
     };
   }
   return {
     kind: "COMMUNITY_SUBMITTED",
-    en: "Directory Submission",
-    bn: "ডিরেক্টরি জমা",
+    en: "User Submitted",
+    bn: "ব্যবহারকারী জমা",
     cls: "bg-amber-50 text-amber-900 border-amber-200"
   };
 }
@@ -668,6 +804,8 @@ export function filterNearbyListings({
     allResults: combinedPublic,
     categoryCounts,
     totalBeforeCategory: allPublicBeforeCategory.length,
+    firestoreMatchCount: publishedFirestore.filter(matchesSearchOnly).length,
+    liveOsmMatchCount: liveMatched.filter(matchesSearchOnly).length,
     myPendingResults: applyCategory(pendingOwn.filter(matchesSearchOnly))
   };
 }

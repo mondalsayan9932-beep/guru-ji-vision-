@@ -17,6 +17,7 @@ import { escapeHtml, safeUrl } from "./calculators.js";
 import {
   NEARBY_SERVICE_CATEGORY_MAP,
   buildDirectionsUrl,
+  buildGoogleMapsSearchUrl,
   filterNearbyListings,
   filterShgListings,
   getSurroundingPinSuggestions,
@@ -52,6 +53,7 @@ function buildMarkerPopupHtml(item, { isShg = false, bn = false, originCoords = 
         .join(", ");
 
   const dirUrl = safeUrl(buildDirectionsUrl(item, originCoords));
+  const gmapsUrl = safeUrl(buildGoogleMapsSearchUrl(item));
   const locLine = isShg
     ? [item.village || item.area, item.gramPanchayat ? `GP: ${item.gramPanchayat}` : "", item.block ? `Block: ${item.block}` : "", item.district, item.pinCode].filter(Boolean).join(", ")
     : [item.address, item.district, item.pinCode].filter(Boolean).join(", ");
@@ -62,12 +64,21 @@ function buildMarkerPopupHtml(item, { isShg = false, bn = false, originCoords = 
     ? `<div style="margin-top:4px;font-size:11px;font-weight:700;color:#14532D;">📏 ~${escapeHtml(String(item.distanceKm))} km</div>`
     : "";
 
-  const dirHtml = dirUrl
-    ? `<a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:6px;padding:5px 10px;border-radius:8px;background:#14532D;color:#fff;font-size:11px;font-weight:700;text-decoration:none;">🧭 ${bn ? "OpenStreetMap দিকনির্দেশ ↗" : "OSM Directions ↗"}</a>`
+  const actionLinks = [
+    gmapsUrl
+      ? `<a href="${escapeHtml(gmapsUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:5px 9px;border-radius:8px;background:#14532D;color:#fff;font-size:11px;font-weight:700;text-decoration:none;">📍 ${bn ? "Google Maps ↗" : "Google Maps ↗"}</a>`
+      : "",
+    dirUrl
+      ? `<a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:5px 9px;border-radius:8px;background:#ECFDF5;border:1px solid #BBF7D0;color:#14532D;font-size:11px;font-weight:700;text-decoration:none;">🧭 ${bn ? "OSM রুট ↗" : "OSM Route ↗"}</a>`
+      : ""
+  ].filter(Boolean);
+
+  const dirHtml = actionLinks.length
+    ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">${actionLinks.join("")}</div>`
     : `<div style="margin-top:5px;font-size:10px;color:#64748B;">${bn ? "রুট অনুপলব্ধ (স্থানাঙ্ক নেই)" : "Directions: Not Available"}</div>`;
 
   return `
-    <div style="min-width:200px;max-width:260px;font-family:inherit;line-height:1.38;">
+    <div style="min-width:200px;max-width:265px;font-family:inherit;line-height:1.38;">
       <div style="font-size:10px;font-weight:800;color:${isShg ? "#86198F" : "#14532D"};margin-bottom:2px;">
         ${escapeHtml(catText)} • ${escapeHtml(bn ? badge.bn : badge.en)}
       </div>

@@ -39,6 +39,8 @@ import {
 } from "./women-farmer-data.js";
 import { mergeSkillPrograms } from "./skill-zone-data.js";
 import { renderSkillZoneWorkspace } from "./skill-zone-ui.js";
+import { computePublishedNearbyCategoryCounts, formatShopCountLabel } from "./women-nearby-data.js";
+import { renderNearbyServicesView } from "./women-nearby-ui.js";
 
 const GREEN_HEAVEN_LOGO_SVG = `
   <span class="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-[#14532D] to-[#15803D] text-[#DCFCE7] shadow-sm shrink-0" aria-hidden="true">
@@ -809,6 +811,14 @@ export function renderStudentZoneView(state) {
 // ----------------------------------------------------------------------------
 export function renderFarmerZoneView(state) {
   const marketCount = (state.mandiApiRecords?.length || 0) + (state.firestoreMarketPrices?.filter((r) => r.published !== false).length || 0);
+  const activeFarmerTab = state.farmerZoneTab === "nearby" ? "nearby" : "overview";
+  const nearbyCounts = computePublishedNearbyCategoryCounts(state.nearbyServiceListings || []);
+  const liveCount = state.womenNearby?.apiResult?.liveListings?.length || 0;
+  const nearbyBadgeText = liveCount > 0
+    ? `${formatShopCountLabel(nearbyCounts.totalPublished + liveCount)} • 6 Categories`
+    : (nearbyCounts.totalPublished > 0
+        ? `${formatShopCountLabel(nearbyCounts.totalPublished)} • 6 Categories`
+        : "6 Shop Categories • Direct OSM");
 
   const farmerItems = [
     {
@@ -829,6 +839,15 @@ export function renderFarmerZoneView(state) {
       icon: AGRI_ICONS.weather,
       badge: "Live Forecast",
       attrs: { "data-from-zone": "farmer-zone" }
+    },
+    {
+      route: "farmer-zone",
+      title: "Nearby Services – নিকটবর্তী দোকান ও কৃষি কেন্দ্র (6 Categories)",
+      subtitle: "Find Medical Stores, Fertilizer, Seed, Pesticide, Grocery & Agricultural Equipment shops by PIN Code or map using direct OpenStreetMap Overpass & Firestore",
+      icon: AGRI_ICONS.marketplace,
+      badge: nearbyBadgeText,
+      featured: true,
+      attrs: { "data-farmer-zone-tab": "nearby" }
     },
     {
       route: "farmer",
@@ -873,6 +892,8 @@ export function renderFarmerZoneView(state) {
     }
   ];
 
+  const langCode = state.lang === "bn" ? "BN" : "EN";
+
   return `
     <div data-zone-dashboard="farmer-zone" class="space-y-6">
       <!-- Top Zone Navigation Bar -->
@@ -891,33 +912,66 @@ export function renderFarmerZoneView(state) {
             <div class="space-y-1">
               <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#22C55E]/25 border border-[#22C55E]/40 text-[#DCFCE7] text-[10px] font-extrabold uppercase tracking-wider">Smart Farming &amp; Kisan Support</span>
               <h2 class="font-display text-2xl sm:text-3xl font-bold leading-tight">Farmer Zone | কৃষক জোন</h2>
-              <p class="text-xs sm:text-sm text-[#DCFCE7]/90">Smart Agriculture, Farming Resources and Farmer Support.</p>
+              <p class="text-xs sm:text-sm text-[#DCFCE7]/90">Smart Agriculture, Farming Resources, Nearby Local Shops and Farmer Support.</p>
             </div>
           </div>
           <div class="flex flex-wrap gap-2 shrink-0">
             <span class="px-3 py-1.5 rounded-xl bg-white/12 border border-white/20 text-xs font-bold text-[#DCFCE7]">Live Mandi Rates</span>
-            <span class="px-3 py-1.5 rounded-xl bg-white/12 border border-white/20 text-xs font-bold text-[#DCFCE7]">7-Day Weather</span>
+            <span class="px-3 py-1.5 rounded-xl bg-white/12 border border-white/20 text-xs font-bold text-[#DCFCE7]">Nearby 6-Cat Shops</span>
             <span class="px-3 py-1.5 rounded-xl bg-white/12 border border-white/20 text-xs font-bold text-[#DCFCE7]">Govt Schemes</span>
           </div>
         </div>
       </section>
 
-      <!-- Farmer-Specific Modules Vertical List -->
-      <section class="space-y-3">
-        <div class="flex flex-wrap items-end justify-between gap-2 px-1">
-          <div>
-            <h3 class="text-base sm:text-lg font-extrabold text-[#14532D] tracking-tight">Smart Farming, Advisory &amp; Government Support</h3>
-            <p class="text-xs text-[#475569]">Mandi Prices, Weather Forecast, Crop Information, Pest &amp; Disease Management, Crop Advisory, Govt Schemes, Financial Support &amp; Agri Resources</p>
-          </div>
-          <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">${farmerItems.length} Services</span>
-        </div>
-        <div class="space-y-2.5">
-          ${farmerItems.map(renderZoneListRow).join("")}
-        </div>
-      </section>
+      <!-- Farmer Zone Sub-Section Switcher (Services vs Shared Nearby Services) -->
+      <div data-farmer-zone-tabs="1" class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-farmer-zone-tab="overview"
+          aria-pressed="${activeFarmerTab === "overview" ? "true" : "false"}"
+          class="min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors ${
+            activeFarmerTab === "overview"
+              ? "bg-[#14532D] text-white shadow-sm"
+              : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
+          }"
+        >
+          🌾 Farmer Services (${farmerItems.length})
+        </button>
+        <button
+          type="button"
+          data-farmer-zone-tab="nearby"
+          aria-pressed="${activeFarmerTab === "nearby" ? "true" : "false"}"
+          class="min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors ${
+            activeFarmerTab === "nearby"
+              ? "bg-[#14532D] text-white shadow-sm"
+              : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
+          }"
+        >
+          📍 Nearby Services (6 Shop Categories)
+        </button>
+      </div>
 
-      <!-- 5 Common Services -->
-      ${renderSharedCommonModulesSection(state, "farmer-zone")}
+      ${activeFarmerTab === "nearby" ? `
+        <!-- Shared Nearby Services Component (Identical Direct OSM Discovery Engine as Women Farmer Dashboard) -->
+        ${renderNearbyServicesView(state, langCode, { dashboardContext: "FARMER" })}
+      ` : `
+        <!-- Farmer-Specific Modules Vertical List -->
+        <section class="space-y-3">
+          <div class="flex flex-wrap items-end justify-between gap-2 px-1">
+            <div>
+              <h3 class="text-base sm:text-lg font-extrabold text-[#14532D] tracking-tight">Smart Farming, Nearby Services, Advisory &amp; Government Support</h3>
+              <p class="text-xs text-[#475569]">Mandi Prices, Weather Forecast, Nearby Local Shops (6 Categories), Crop Information, Pest &amp; Disease Management, Advisory, Govt Schemes &amp; Resources</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">${farmerItems.length} Services</span>
+          </div>
+          <div class="space-y-2.5">
+            ${farmerItems.map(renderZoneListRow).join("")}
+          </div>
+        </section>
+
+        <!-- 5 Common Services -->
+        ${renderSharedCommonModulesSection(state, "farmer-zone")}
+      `}
     </div>
   `;
 }
@@ -1202,9 +1256,10 @@ export function renderFarmerView(state) {
           </div>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-white/15">
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-2 border-t border-white/15">
           <button data-nav="weather" class="px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold text-left">⛅ আবহাওয়া / Weather</button>
           <button data-nav="market" class="px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold text-left">📊 বাজারদর / Mandi Price</button>
+          <button data-nav="farmer-zone" data-open-farmer-tab="nearby" class="px-3 py-2.5 rounded-xl bg-emerald-400/95 hover:bg-emerald-300 text-[#052E16] text-xs font-extrabold text-left">📍 Nearby Shops</button>
           <button data-nav="marketplace" class="px-3 py-2.5 rounded-xl bg-amber-400/95 hover:bg-amber-300 text-[#0C3B20] text-xs font-extrabold text-left">🌿 Green Heaven Store</button>
           <button data-nav="farmer-advisor" class="px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold text-left">👨‍🌾 বিশেষজ্ঞ পরামর্শ</button>
           <button data-nav="money" data-from-zone="farmer-zone" data-open-money-scope="FARMER" class="px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold text-left">🔒 কৃষি আয়-ব্যয় হিসাব</button>

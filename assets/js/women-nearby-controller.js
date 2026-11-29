@@ -1,11 +1,13 @@
 // ============================================================================
-// GURU JI VISION — WOMEN FARMER AUTOMATIC NEARBY SERVICES & SHG CONTROLLER
+// GURU JI VISION — SHARED FARMER & WOMEN FARMER NEARBY SERVICES + SHG CONTROLLER
 // ============================================================================
 // Manages:
-// 1. 100% Free PIN Code + Village/Locality + Map-Point + Optional GPS Discovery
-//    (India Post API + OpenStreetMap Nominatim + Overpass API — zero Google Places).
+// 1. 100% Free Direct Browser-Side PIN Code + Village/Locality + Map-Point +
+//    Optional GPS Discovery (India Post API + OpenStreetMap Nominatim +
+//    Direct Overpass API Primary & Fallback — zero proxy, zero Google Places).
 // 2. Configurable search radius (5 km default, 10 km, 20 km).
-// 3. Client area caching & graceful Overpass failure fallback with retry cooldown.
+// 3. Client area caching, in-flight deduplication & graceful Overpass failure
+//    fallback with manual retry/refresh and cooldown guard.
 // 4. List View / Leaflet.js OpenStreetMap Map View + Click-to-Pick coordinates.
 // 5. SHG Search (separate subsection inside Women Farmer Zone).
 // 6. Community submission (strictly private PENDING_REVIEW until Admin approves).
@@ -13,95 +15,14 @@
 //    Verify/Unverify, Publish/Unpublish, Archive/Restore, Duplicate Merge & Delete.
 // ============================================================================
 
-import { NEARBY_DISCOVERY_PROXY_URL } from "./config.js";
 import { firebaseService } from "./firebase-service.js";
+import { discoverNearbyShopsDirect } from "./nearby-discovery-service.js";
 import { isValidIndiaCoordinate, validatePinCode } from "./women-nearby-data.js";
 import {
-  buildAreaCacheKey,
-  getCachedAreaLookup,
   getRetryCooldownRemainingMs,
-  getStaleCachedAreaLookup,
   normalizeRadiusKm,
-  recordLookupFailure,
-  resolveEffectiveShop,
-  setCachedAreaLookup
+  resolveEffectiveShop
 } from "./women-nearby-sync.js";
-
-export const CLOUDFLARE_NEARBY_DISCOVER_ROUTE = "/api/nearby-services/discover";
-
-/**
- * Returns the Discovery Proxy endpoint(s) to call:
- *  1. Optional custom HTTPS proxy URL (only if explicitly configured in appSettings or config.js)
- *  2. Built-in Cloudflare Pages Function route (/api/nearby-services/discover)
- */
-export function getDiscoveryProxyEndpoints(state = {}) {
-  const urls = [];
-  const customRaw = String(
-    state?.appSettings?.nearbyDiscoveryProxyUrl || NEARBY_DISCOVERY_PROXY_URL || ""
-  ).trim();
-  if (customRaw && /^https:\/\//i.test(customRaw)) {
-    urls.push(customRaw.replace(/\/+$/, ""));
-  }
-  urls.push(CLOUDFLARE_NEARBY_DISCOVER_ROUTE);
-  return Array.from(new Set(urls));
-}
-
-/**
- * Calls the Cloudflare Pages Function Discovery Proxy (/api/nearby-services/discover),
- * parsing structured JSON responses cleanly for both 200 and upstream error codes (400/429/503/504)
- * while safely rejecting HTML SPA fallbacks or 404s.
- */
-export async function fetchFromDiscoveryProxy(params, state = {}, fetchImpl = fetch) {
-  const endpoints = getDiscoveryProxyEndpoints(state);
-  const queryString = params.toString();
-  let lastStatus = 0;
-  let lastError = "";
-  let lastData = null;
-  let all404 = true;
-
-  for (const base of endpoints) {
-    const sep = base.includes("?") ? "&" : "?";
-    const fullUrl = `${base}${sep}${queryString}`;
-    try {
-      const res = await fetchImpl(fullUrl, { headers: { Accept: "application/json" } });
-      const contentType = String(res.headers.get("content-type") || "").toLowerCase();
-      lastStatus = res.status;
-
-      if (contentType.includes("application/json")) {
-        const data = await res.json();
-        lastData = data;
-        if (res.ok && data?.ok) {
-          return { ok: true, data, endpoint: base, status: res.status };
-        }
-        all404 = false;
-        lastError = data?.error || data?.liveSourceError || `Discovery proxy HTTP ${res.status}`;
-        continue;
-      }
-
-      // If SPA fallback returned HTML 200 or host returned 404, report clearly
-      if (res.status === 404 || (res.ok && contentType.includes("text/html"))) {
-        lastError = `Cloudflare Pages Function route ${base} not deployed on this host (HTTP ${res.status})`;
-        continue;
-      }
-
-      all404 = false;
-      lastError = `Discovery proxy HTTP ${res.status}`;
-    } catch (err) {
-      all404 = false;
-      lastError = err?.message || "Network error contacting discovery proxy";
-    }
-  }
-
-  return {
-    ok: false,
-    status: lastStatus || (all404 ? 404 : 0),
-    all404,
-    data: lastData,
-    error: all404
-      ? `Discovery proxy endpoint ${CLOUDFLARE_NEARBY_DISCOVER_ROUTE} is not active on this host (HTTP 404) — showing synced Firestore directory`
-      : (lastError || "Discovery proxy temporarily unavailable")
-  };
-}
 
 export function createInitialWomenNearbyState() {
   return {
@@ -143,99 +64,7 @@ export function createInitialWomenNearbyState() {
   };
 }
 
-/**
- * Direct client-side India Post fallback when Cloudflare Pages Function
- * /api/nearby-services/discover is unreachable (e.g., offline or static preview).
- * Never fabricates shops or coordinates.
- */
-async function lookupIndiaPostDirectFallback(pin, { radiusKm = 5, overpassError = "" } = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
-  try {
-    const res = await fetch(`https://api.postalpincode.in/pincode/${encodeURIComponent(pin)}`, {
-      headers: { Accept: "application/json" },
-      signal: controller.signal
-    });
-    if (!res.ok) {
-      return {
-        ok: true,
-        pinCode: pin,
-        radiusKm: normalizeRadiusKm(radiusKm),
-        postalFound: false,
-        postalNotFound: false,
-        postalError: `India Post HTTP ${res.status}`,
-        postal: null,
-        centerCoords: null,
-        liveListings: [],
-        overpassStatus: "UNAVAILABLE",
-        liveSourceError: overpassError || "Overpass discovery endpoint unavailable in static preview."
-      };
-    }
-    const data = await res.json();
-    const first = Array.isArray(data) ? data[0] : null;
-    if (!first || first.Status !== "Success" || !Array.isArray(first.PostOffice) || !first.PostOffice.length) {
-      return {
-        ok: true,
-        pinCode: pin,
-        radiusKm: normalizeRadiusKm(radiusKm),
-        postalFound: false,
-        postalNotFound: true,
-        postalError: String(first?.Message || "PIN Code not found in India Post directory."),
-        postal: null,
-        centerCoords: null,
-        liveListings: [],
-        overpassStatus: "UNAVAILABLE",
-        liveSourceError: overpassError || ""
-      };
-    }
-    const offices = first.PostOffice.slice(0, 12);
-    const primary = offices[0];
-    const stateName = String(primary.State || "").trim();
-    return {
-      ok: true,
-      pinCode: pin,
-      radiusKm: normalizeRadiusKm(radiusKm),
-      isWestBengal: stateName.toLowerCase().includes("west bengal"),
-      postalFound: true,
-      postalNotFound: false,
-      postalError: "",
-      postal: {
-        pinCode: pin,
-        state: stateName,
-        district: String(primary.District || "").trim(),
-        block: String(primary.Block || primary.Taluk || "").trim(),
-        division: String(primary.Division || "").trim(),
-        postOffices: offices.map((po) => String(po.Name || "").trim()).filter(Boolean)
-      },
-      centerCoords: null,
-      liveListings: [],
-      overpassStatus: "UNAVAILABLE",
-      liveSourceError:
-        overpassError ||
-        "Cloudflare Pages discovery endpoint (/api/nearby-services/discover) unavailable; showing cached & Firestore directory records.",
-      apiInfo: {
-        googlePlacesConfigured: false,
-        activePublicProvider: "India Post PIN API + OpenStreetMap + Admin-Managed Firestore Directory"
-      }
-    };
-  } catch (err) {
-    return {
-      ok: true,
-      pinCode: pin,
-      radiusKm: normalizeRadiusKm(radiusKm),
-      postalFound: false,
-      postalNotFound: false,
-      postalError: err?.message || "India Post API unreachable",
-      postal: null,
-      centerCoords: null,
-      liveListings: [],
-      overpassStatus: "UNAVAILABLE",
-      liveSourceError: overpassError || err?.message || "Discovery service unreachable."
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-}
+
 
 export function bindWomenNearbyEvents({
   state,
@@ -264,8 +93,9 @@ export function bindWomenNearbyEvents({
   };
 
   /**
-   * Executes cached/live Nearby Services discovery by PIN, locality, or explicit
-   * map coordinates with configurable radius (5 / 10 / 20 km) and safe fallback.
+   * Executes shared direct client-side Nearby Services discovery by PIN, locality,
+   * or explicit map coordinates with configurable radius (5 / 10 / 20 km).
+   * Calls OpenStreetMap Overpass Primary -> Fallback directly from the browser.
    */
   const runNearbyDiscovery = async ({
     pin = "",
@@ -305,123 +135,36 @@ export function bindWomenNearbyEvents({
 
     const activePin = nb.activePin || "";
     const activeLocality = hasGeo ? "" : String(locality ?? nb.selectedLocality ?? "").trim();
-    const cacheKey = buildAreaCacheKey({
-      pinCode: activePin,
-      lat: hasGeo ? Number(lat) : null,
-      lng: hasGeo ? Number(lng) : null,
-      locality: activeLocality,
-      radiusKm: safeRadius
-    });
-
-    // Serve from client session cache if available and fresh refresh not requested
-    if (!fresh) {
-      const cached = getCachedAreaLookup(cacheKey);
-      if (cached) {
-        nb.apiResult = cached;
-        nb.loading = false;
-        renderActiveView();
-        return;
-      }
-    }
 
     nb.loading = true;
     nb.selectedMapId = "";
     renderActiveView();
 
-    const params = new URLSearchParams();
-    if (activePin) params.set("pin", activePin);
-    if (activeLocality) params.set("locality", activeLocality);
-    if (hasGeo) {
-      params.set("lat", String(Number(lat).toFixed(6)));
-      params.set("lng", String(Number(lng).toFixed(6)));
-    }
-    params.set("radiusKm", String(safeRadius));
-    if (fresh) params.set("fresh", "1");
-
-    const staleCached = getStaleCachedAreaLookup(cacheKey);
-
     try {
-      const proxyRes = await fetchFromDiscoveryProxy(params, state);
-      if (proxyRes.ok && proxyRes.data) {
-        if (proxyRes.data.overpassStatus === "UNAVAILABLE") {
-          recordLookupFailure();
-          // Preserve previously cached listings for this exact area if Overpass is temporarily down
-          if (staleCached?.liveListings?.length) {
-            nb.apiResult = {
-              ...proxyRes.data,
-              liveListings: staleCached.liveListings,
-              overpassStatus: "CACHED_FALLBACK",
-              fromCache: true,
-              syncedAt: staleCached.syncedAt || proxyRes.data.syncedAt,
-              liveSourceError: proxyRes.data.liveSourceError || "Overpass temporarily unavailable — showing cached area results."
-            };
-          } else {
-            nb.apiResult = proxyRes.data;
-          }
-        } else {
-          nb.apiResult = proxyRes.data;
-          setCachedAreaLookup(cacheKey, proxyRes.data);
-        }
-        return;
-      }
-
-      recordLookupFailure();
-      if (staleCached?.liveListings?.length) {
-        nb.apiResult = {
-          ...staleCached,
-          overpassStatus: "CACHED_FALLBACK",
-          fromCache: true,
-          liveSourceError: proxyRes.error
-        };
-      } else if (proxyRes.data && typeof proxyRes.data === "object" && (proxyRes.data.postal || proxyRes.data.centerCoords)) {
-        nb.apiResult = {
-          ...proxyRes.data,
-          ok: true,
-          liveListings: Array.isArray(proxyRes.data.liveListings) ? proxyRes.data.liveListings : [],
-          overpassStatus: "UNAVAILABLE",
-          liveSourceError: proxyRes.error
-        };
-      } else if (activePin) {
-        nb.apiResult = await lookupIndiaPostDirectFallback(activePin, {
-          radiusKm: safeRadius,
-          overpassError: proxyRes.error
-        });
-      } else {
-        nb.apiResult = {
-          ok: true,
-          pinCode: "",
-          radiusKm: safeRadius,
-          centerCoords: hasGeo ? { lat: Number(lat), lng: Number(lng), label: "Selected Map Point", basis: "SELECTED_LOCATION" } : null,
-          liveListings: [],
-          overpassStatus: "UNAVAILABLE",
-          liveSourceError: proxyRes.error
-        };
-      }
+      const result = await discoverNearbyShopsDirect({
+        pin: activePin,
+        locality: activeLocality,
+        lat: hasGeo ? Number(lat) : null,
+        lng: hasGeo ? Number(lng) : null,
+        radiusKm: safeRadius,
+        fresh
+      });
+      nb.apiResult = result;
     } catch (err) {
-      recordLookupFailure();
-      if (staleCached?.liveListings?.length) {
-        nb.apiResult = {
-          ...staleCached,
-          overpassStatus: "CACHED_FALLBACK",
-          fromCache: true,
-          liveSourceError: err?.message || "Network error contacting Overpass proxy."
-        };
-      } else if (activePin) {
-        nb.apiResult = await lookupIndiaPostDirectFallback(activePin, {
-          radiusKm: safeRadius,
-          overpassError: err?.message || "Network error contacting Overpass proxy."
-        });
-      } else {
-        nb.apiResult = {
-          ok: true,
-          pinCode: "",
-          radiusKm: safeRadius,
-          centerCoords: hasGeo ? { lat: Number(lat), lng: Number(lng), label: "Selected Map Point", basis: "SELECTED_LOCATION" } : null,
-          liveListings: [],
-          overpassStatus: "UNAVAILABLE",
-          liveSourceError: err?.message || "Overpass proxy unreachable."
-        };
-      }
+      nb.apiResult = {
+        ok: true,
+        discoveryMode: "DIRECT_BROWSER_OVERPASS",
+        pinCode: activePin,
+        locality: activeLocality,
+        radiusKm: safeRadius,
+        centerCoords: hasGeo
+          ? { lat: Number(lat), lng: Number(lng), displayName: "Selected Map Point", basis: "SELECTED_LOCATION" }
+          : null,
+        liveListings: [],
+        liveSourceOk: false,
+        overpassStatus: "UNAVAILABLE",
+        liveSourceError: err?.message || "Direct OpenStreetMap Overpass request failed."
+      };
     } finally {
       nb.loading = false;
       renderActiveView();
@@ -451,9 +194,9 @@ export function bindWomenNearbyEvents({
   // CLICK EVENTS
   document.addEventListener("click", async (e) => {
     const target = e.target.closest(
-      "[data-wf-quick-pin], [data-wf-nearby-clear-pin], [data-wf-nearby-view], " +
+      "[data-farmer-zone-tab], [data-wf-quick-pin], [data-wf-nearby-clear-pin], [data-wf-nearby-view], " +
       "[data-wf-nearby-cat], [data-wf-nearby-radius], [data-wf-select-locality], " +
-      "[data-wf-pick-map-location], [data-wf-clear-selected-point], [data-wf-nearby-retry], " +
+      "[data-wf-pick-map-location], [data-wf-clear-selected-point], [data-wf-nearby-retry], [data-wf-nearby-refresh], " +
       "[data-wf-focus-map], [data-wf-toggle-nearby-submit], " +
       "#wfNearbyUseGpsBtn, [data-wf-shg-quick-pin], [data-wf-toggle-shg-submit], " +
       "[data-wf-shg-view], [data-wf-focus-shg-map], " +
@@ -464,6 +207,20 @@ export function bindWomenNearbyEvents({
     );
     if (!target) return;
     const nb = ensureNb();
+
+    // Main Farmer Zone sub-tab toggle (Overview vs shared Nearby Services)
+    if (target.dataset.farmerZoneTab) {
+      state.farmerZoneTab = target.dataset.farmerZoneTab === "nearby" ? "nearby" : "overview";
+      if (state.route !== "farmer-zone") {
+        state.route = "farmer-zone";
+        state.lastZone = "farmer-zone";
+      }
+      renderActiveView();
+      if (state.farmerZoneTab === "nearby") {
+        document.querySelector('[data-wf-section="nearby-services"]')?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      return;
+    }
 
     // Support direct Admin CMS section jump (e.g., nearby-admin / shg-admin)
     if (target.dataset.openWcmsSection) {
@@ -550,10 +307,10 @@ export function bindWomenNearbyEvents({
       return;
     }
 
-    // 1e. Overpass failure Retry with cooldown guard
-    if (target.dataset.wfNearbyRetry) {
+    // 1e. Manual Refresh / Overpass Failure Retry with cooldown guard
+    if (target.dataset.wfNearbyRetry || target.dataset.wfNearbyRefresh) {
       const waitMs = getRetryCooldownRemainingMs();
-      if (waitMs > 0) {
+      if (waitMs > 0 && target.dataset.wfNearbyRetry) {
         showToast(`Please wait ${Math.ceil(waitMs / 1000)}s before retrying Overpass lookup.`, true);
         return;
       }
@@ -572,6 +329,8 @@ export function bindWomenNearbyEvents({
           radiusKm: nb.radiusKm,
           fresh: true
         });
+      } else {
+        showToast("Enter a 6-digit PIN Code or pick a location on the map first.", true);
       }
       return;
     }
@@ -679,21 +438,15 @@ export function bindWomenNearbyEvents({
       renderActiveView();
 
       try {
-        const syncParams = new URLSearchParams({
+        const data = await discoverNearbyShopsDirect({
           pin: pinCheck.pin,
-          radiusKm: String(radiusVal),
-          fresh: "1"
+          radiusKm: radiusVal,
+          fresh: true
         });
-        const proxyRes = await fetchFromDiscoveryProxy(syncParams, state);
-        if (!proxyRes.ok || !proxyRes.data) {
-          throw new Error(
-            proxyRes.error ||
-              "Cloudflare Pages Discovery Function (/api/nearby-services/discover) unavailable. Ensure functions/api/nearby-services/discover.js is pushed to GitHub and deployed on Cloudflare Pages."
-          );
+        if (!data?.ok) {
+          throw new Error(data?.error || "Direct OpenStreetMap discovery returned an error.");
         }
-        const data = proxyRes.data;
-        if (!data?.ok) throw new Error(data?.error || "Discovery lookup returned an error.");
-        if (data.overpassStatus === "UNAVAILABLE") {
+        if (data.overpassStatus === "UNAVAILABLE" || data.overpassStatus === "SKIPPED") {
           throw new Error(data.liveSourceError || "Overpass API temporarily unavailable. Please retry shortly.");
         }
 

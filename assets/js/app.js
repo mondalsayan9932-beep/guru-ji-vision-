@@ -150,6 +150,7 @@ const PRIMARY_ZONE_ROUTES = new Set([
 const state = {
   route: "home",
   lastZone: "",
+  farmerZoneTab: "overview",
   lang: localStorage.getItem("gjv_lang") || "en",
   cloudConnected: false,
 
@@ -1581,6 +1582,13 @@ function bindGlobalEvents() {
       }
       if (target.dataset.openAdminSub) {
         state.adminSubTab = target.dataset.openAdminSub;
+      }
+      if (target.dataset.openFarmerTab) {
+        state.farmerZoneTab = target.dataset.openFarmerTab === "nearby" ? "nearby" : "overview";
+      } else if (target.dataset.farmerZoneTab) {
+        state.farmerZoneTab = target.dataset.farmerZoneTab === "nearby" ? "nearby" : "overview";
+      } else if (target.dataset.nav === "farmer-zone") {
+        state.farmerZoneTab = "overview";
       }
       navigateTo(target.dataset.nav);
       return;

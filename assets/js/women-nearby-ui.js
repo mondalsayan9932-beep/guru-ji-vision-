@@ -23,8 +23,10 @@ import {
   SHG_GOVT_SUPPORT_OPTIONS,
   WEST_BENGAL_PIN_HUBS,
   buildDirectionsUrl,
+  buildGoogleMapsSearchUrl,
   buildOsmEmbedUrl,
   computePublishedNearbyCategoryCounts,
+  evaluateOpeningHoursStatus,
   filterNearbyListings,
   filterShgListings,
   formatShopCountLabel,
@@ -47,10 +49,15 @@ import {
 } from "./women-nearby-sync.js";
 
 // ----------------------------------------------------------------------------
-// 1. NEARBY SERVICES SUB-VIEW (AUTOMATIC OSM DISCOVERY + 6 SHOP CATEGORIES)
+// 1. SHARED NEARBY SERVICES VIEW (MAIN FARMER & WOMEN FARMER DASHBOARDS)
 // ----------------------------------------------------------------------------
 export function renderWomenNearbyServicesSubView(state, lang) {
+  return renderNearbyServicesView(state, lang, { dashboardContext: "WOMEN_FARMER" });
+}
+
+export function renderNearbyServicesView(state, lang = "EN", { dashboardContext = "WOMEN_FARMER" } = {}) {
   const bn = lang === "BN";
+  const isFarmerDash = dashboardContext === "FARMER";
   const nb = state.womenNearby || {};
   const pinInput = nb.pinInput || "";
   const activePin = nb.activePin || "";
@@ -124,31 +131,41 @@ export function renderWomenNearbyServicesSubView(state, lang) {
   );
   const lastSyncedLabel = formatLastSyncLabel(lastSyncedRaw, bn);
   const overpassUnavailable = apiRes?.overpassStatus === "UNAVAILABLE" || apiRes?.overpassStatus === "CACHED_FALLBACK";
+  const overpassOk = apiRes?.overpassStatus === "OK";
   const retryWaitSec = Math.ceil(getRetryCooldownRemainingMs() / 1000);
   const nextRadius = radiusKm === 5 ? 10 : radiusKm === 10 ? 20 : null;
+  const totalDisplayedAcross6 = hasAreaFilter
+    ? (filtered.totalBeforeCategory ?? filtered.allResults.length)
+    : directoryCounts.totalPublished;
 
   return `
-    <div data-wf-section="nearby-services" class="space-y-5">
+    <div data-wf-section="nearby-services" data-nearby-dashboard="${escapeHtml(dashboardContext)}" class="space-y-5">
       <!-- Header Banner -->
       <div class="rounded-2xl border border-emerald-200 bg-gradient-to-r from-[#ECFDF5] via-white to-[#F0FDF4] p-4 sm:p-5 space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="space-y-1">
             <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#14532D] text-white text-[10px] font-extrabold uppercase tracking-wider">
-              ${bn ? "১০০% ফ্রি স্বয়ংক্রিয় অনুসন্ধান • India Post + OpenStreetMap + Overpass" : "100% Free Automatic Discovery • India Post + OpenStreetMap + Overpass"}
+              ${bn ? "১০০% ফ্রি ডাইরেক্ট OSM আবিষ্কার • OpenStreetMap Overpass + India Post + Firestore" : "100% Free Direct Discovery • OpenStreetMap Overpass + India Post + Firestore"}
             </span>
             <h3 class="font-display text-lg sm:text-xl font-bold text-[#14532D]">
-              ${bn ? "নিকটবর্তী পরিষেবা (Nearby Services — ৬টি দোকান বিভাগ)" : "Nearby Services — Automatic 6-Category Local Shop Discovery"}
+              ${bn ? "নিকটবর্তী পরিষেবা (Nearby Services — ৬টি দোকান বিভাগ)" : "Nearby Services — Direct 6-Category Local Shop Discovery"}
             </h3>
             <p class="text-xs text-[#334155] leading-relaxed max-w-2xl">
               ${bn
-                ? "৬ সংখ্যার পিন কোড দিন, গ্রাম/পোস্ট অফিস বা ম্যাপের অবস্থান নির্বাচন করুন এবং ৫ কিমি, ১০ কিমি বা ২০ কিমি ব্যাসার্ধে OpenStreetMap ও যাচাইকৃত দোকান খুঁজুন। কোনো পেইড API বা GPS বাধ্যতামূলক নয়।"
-                : "Enter a 6-digit PIN Code, refine by village/locality or pick a point on the map, and automatically discover mapped Medical, Fertilizer, Seed, Pesticide, Grocery, and Agricultural Equipment shops within 5 km, 10 km, or 20 km."}
+                ? "৬ সংখ্যার পিন কোড দিন, গ্রাম/পোস্ট অফিস বা ম্যাপের অবস্থান নির্বাচন করুন এবং ৫ কিমি, ১০ কিমি বা ২০ কিমি ব্যাসার্ধে সরাসরি OpenStreetMap ও Firestore-এর দোকান খুঁজুন। কোনো পেইড API বা প্রক্সি প্রয়োজন নেই।"
+                : "Enter a 6-digit PIN Code, pick a West Bengal hub or village locality, or click on the map to directly discover Medical, Fertilizer, Seed, Pesticide, Grocery, and Agricultural Equipment shops within 5 km, 10 km, or 20 km."}
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2 shrink-0">
-            <button type="button" data-wf-tab="shg" class="min-h-[40px] px-3.5 py-2 rounded-xl bg-fuchsia-50 hover:bg-fuchsia-100 border border-fuchsia-200 text-fuchsia-950 text-xs font-extrabold">
-              🤝 ${bn ? "SHG অনুসন্ধান →" : "SHG Search →"}
-            </button>
+            ${isFarmerDash ? `
+              <button type="button" data-farmer-zone-tab="overview" class="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
+                ← ${bn ? "কৃষক জোন পরিষেবা" : "Farmer Zone Services"}
+              </button>
+            ` : `
+              <button type="button" data-wf-tab="shg" class="min-h-[40px] px-3.5 py-2 rounded-xl bg-fuchsia-50 hover:bg-fuchsia-100 border border-fuchsia-200 text-fuchsia-950 text-xs font-extrabold">
+                🤝 ${bn ? "SHG অনুসন্ধান →" : "SHG Search →"}
+              </button>
+            `}
             ${state.isAdmin ? `
               <button type="button" data-nav="admin" data-open-admin-sub="women-cms" data-open-wcms-section="nearby-admin" class="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0C3B20] text-xs font-extrabold">
                 Admin Manage &amp; Sync ↗
@@ -163,7 +180,7 @@ export function renderWomenNearbyServicesSubView(state, lang) {
         <form id="wfNearbyPinForm" class="flex flex-col sm:flex-row gap-2.5">
           <div class="flex-1">
             <label for="wfNearbyPinInput" class="block text-[11px] font-extrabold text-[#14532D] mb-1">
-              ${bn ? "৬ সংখ্যার ভারতীয় পিন কোড লিখুন (যেমন: 741235, 713101, 722101)" : "Enter 6-Digit Indian PIN Code (e.g., 741235, 713101, 722101)"}
+              ${bn ? "৬ সংখ্যার ভারতীয় পিন কোড লিখুন (যেমন: 721101, 721201, 721212, 721301, 713101)" : "Enter 6-Digit Indian PIN Code (e.g., 721101 Midnapore, 721201 Chandrakona, 713101 Burdwan)"}
             </label>
             <input
               id="wfNearbyPinInput"
@@ -171,7 +188,7 @@ export function renderWomenNearbyServicesSubView(state, lang) {
               inputmode="numeric"
               maxlength="6"
               value="${escapeHtml(pinInput)}"
-              placeholder="${bn ? "৬ সংখ্যার পিন কোড (যেমন 741235)..." : "Enter 6-digit PIN Code (e.g. 741235)..."}"
+              placeholder="${bn ? "৬ সংখ্যার পিন কোড (যেমন 721101)..." : "Enter 6-digit PIN Code (e.g. 721101)..."}"
               class="w-full px-3.5 py-2.5 min-h-[46px] rounded-xl border border-[#CDE0D3] text-sm font-bold tracking-wider bg-white"
             />
           </div>
@@ -186,6 +203,9 @@ export function renderWomenNearbyServicesSubView(state, lang) {
               📍 ${bn ? "GPS (ঐচ্ছিক)" : "Optional GPS"}
             </button>
             ${activePin || selectedCoords ? `
+              <button type="button" data-wf-nearby-refresh="1" ${nb.loading ? "disabled" : ""} class="min-h-[46px] px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#14532D] text-xs font-extrabold">
+                🔄 ${bn ? "রিফ্রেশ" : "Refresh"}
+              </button>
               <button type="button" data-wf-nearby-clear-pin="1" class="min-h-[46px] px-3 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">
                 ${bn ? "রিসেট" : "Clear"}
               </button>
@@ -244,14 +264,25 @@ export function renderWomenNearbyServicesSubView(state, lang) {
           </div>
         ` : ""}
 
-        <!-- Overpass API Fallback / Cache Notice -->
+        <!-- Direct Overpass Live Status / Fallback Notice -->
+        ${overpassOk && apiRes?.overpassMirror ? `
+          <div data-wf-overpass-live="1" class="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-[11px] font-semibold text-[#14532D] flex flex-wrap items-center justify-between gap-2">
+            <span>
+              ✅ ${bn
+                ? `সরাসরি OpenStreetMap Overpass (${escapeHtml(apiRes.overpassMirror)}) থেকে ${apiRes.liveListings?.length || 0}টি ম্যাপ করা দোকান পাওয়া গেছে`
+                : `Direct OpenStreetMap Overpass (${escapeHtml(apiRes.overpassMirror)}) returned ${apiRes.liveListings?.length || 0} mapped shop(s) within ${radiusKm} km`}
+            </span>
+            <span class="text-[10px] font-bold text-[#15803D]">${apiRes.fromCache ? (bn ? "ক্যাশ থেকে" : "Cached") : (bn ? "লাইভ" : "Live")}</span>
+          </div>
+        ` : ""}
+
         ${overpassUnavailable ? `
           <div data-wf-overpass-fallback="1" class="rounded-xl bg-amber-50 border border-amber-300 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
             <div class="space-y-0.5 text-amber-950">
               <div class="font-extrabold">
                 ⚠️ ${bn
-                  ? "OpenStreetMap Overpass সার্ভার সাময়িকভাবে ব্যস্ত বা অনুপলব্ধ — ক্যাশ করা / সিঙ্ক করা দোকান দেখানো হচ্ছে।"
-                  : "OpenStreetMap Overpass service is temporarily unavailable — displaying cached & synced Firestore directory records."}
+                  ? "OpenStreetMap Overpass (Primary ও Fallback) সাময়িকভাবে অনুপলব্ধ — ক্যাশ করা ও প্রকাশিত Firestore ডিরেক্টরির দোকান দেখানো হচ্ছে।"
+                  : "OpenStreetMap Overpass primary & fallback servers are temporarily unavailable — displaying cached & published Firestore directory records."}
               </div>
               <div class="text-[11px] text-amber-900">
                 ${bn ? "সর্বশেষ সিঙ্ক সময়:" : "Last synchronized:"} <strong>${escapeHtml(lastSyncedLabel)}</strong>
@@ -330,13 +361,13 @@ export function renderWomenNearbyServicesSubView(state, lang) {
           </div>
         ` : ""}
 
-        <!-- Quick West Bengal District PIN Chips -->
+        <!-- Quick West Bengal District & Locality PIN Chips -->
         <div class="space-y-1.5">
           <div class="text-[11px] font-bold text-[#496052]">
-            ${bn ? "পশ্চিমবঙ্গের প্রধান কৃষি জেলার যাচাইকৃত পিন কোড:" : "West Bengal Agricultural District PIN Codes:"}
+            ${bn ? "পশ্চিমবঙ্গের প্রধান এলাকা ও কৃষি জেলার যাচাইকৃত পিন কোড:" : "Quick West Bengal Locations (Midnapore, Chandrakona, Ghatal, Kharagpur, Tamluk, Burdwan, Bankura, Siliguri & more):"}
           </div>
           <div class="flex flex-wrap gap-1.5">
-            ${WEST_BENGAL_PIN_HUBS.slice(0, 10).map((h) => `
+            ${WEST_BENGAL_PIN_HUBS.slice(0, 12).map((h) => `
               <button
                 type="button"
                 data-wf-quick-pin="${escapeHtml(h.pin)}"
@@ -356,17 +387,21 @@ export function renderWomenNearbyServicesSubView(state, lang) {
                 ${bn ? "দোকানের বিভাগ নির্বাচন করুন (৬টি বিভাগ):" : "Select a Nearby Services Category (6 Shop Categories):"}
               </div>
               <div class="text-[11px] text-[#496052]">
-                ${bn
-                  ? `প্রকাশিত Firestore ডিরেক্টরিতে মোট ${formatShopCountLabel(directoryCounts.totalPublished, true)} • সর্বশেষ সিঙ্ক: ${escapeHtml(lastSyncedLabel)}`
-                  : `Published Firestore directory: ${formatShopCountLabel(directoryCounts.totalPublished, false)} • Last synchronized: ${escapeHtml(lastSyncedLabel)}`}
+                ${hasAreaFilter
+                  ? (bn
+                      ? `সক্রিয় এলাকায় মোট ${formatShopCountLabel(totalDisplayedAcross6, true)} (Firestore: ${filtered.firestoreMatchCount ?? 0} • লাইভ OSM: ${filtered.liveOsmMatchCount ?? 0}) • সর্বশেষ সিঙ্ক: ${escapeHtml(lastSyncedLabel)}`
+                      : `Found ${formatShopCountLabel(totalDisplayedAcross6, false)} in active area (Published Firestore: ${filtered.firestoreMatchCount ?? 0} • Live OSM: ${filtered.liveOsmMatchCount ?? 0}) • Last sync: ${escapeHtml(lastSyncedLabel)}`)
+                  : (bn
+                      ? `প্রকাশিত Firestore ডিরেক্টরিতে মোট ${formatShopCountLabel(directoryCounts.totalPublished, true)} • পিন কোড বা এলাকা বাছলে লাইভ OSM দোকানও যোগ হবে`
+                      : `Published Firestore directory: ${formatShopCountLabel(directoryCounts.totalPublished, false)} • Enter a PIN or select a location above to discover live OSM shops`)}
               </div>
             </div>
             <button type="button" data-wf-nearby-cat="ALL" class="px-3 py-1.5 min-h-[34px] rounded-xl text-[11px] font-extrabold transition-colors ${
               category === "ALL" ? "bg-[#14532D] text-white shadow-sm" : "bg-[#F4F9F5] border border-[#CDE0D3] text-[#14532D] hover:bg-[#DCFCE7]"
             }">
               ${bn
-                ? `সব ৬টি বিভাগ — ${formatShopCountLabel(hasAreaFilter ? (filtered.totalBeforeCategory ?? filtered.allResults.length) : directoryCounts.totalPublished, true)}`
-                : `All 6 Categories — ${formatShopCountLabel(hasAreaFilter ? (filtered.totalBeforeCategory ?? filtered.allResults.length) : directoryCounts.totalPublished, false)}`}
+                ? `সব ৬টি বিভাগ — ${formatShopCountLabel(totalDisplayedAcross6, true)}`
+                : `All 6 Categories — ${formatShopCountLabel(totalDisplayedAcross6, false)}`}
             </button>
           </div>
 
@@ -375,13 +410,15 @@ export function renderWomenNearbyServicesSubView(state, lang) {
               const isSelected = category === c.key;
               const publishedDirCount = directoryCounts.byCategory?.[c.key] ?? 0;
               const areaMatchCount = filtered.categoryCounts?.[c.key] ?? 0;
-              const countLabel = formatShopCountLabel(publishedDirCount, bn);
+              const displayCount = hasAreaFilter ? areaMatchCount : publishedDirCount;
+              const countLabel = formatShopCountLabel(displayCount, bn);
               return `
                 <button
                   type="button"
                   data-wf-nearby-cat="${escapeHtml(c.key)}"
                   data-wf-nearby-cat-card="${escapeHtml(c.key)}"
                   data-wf-cat-published-count="${publishedDirCount}"
+                  data-wf-cat-display-count="${displayCount}"
                   aria-pressed="${isSelected ? "true" : "false"}"
                   class="text-left p-3.5 rounded-2xl border-2 transition-all flex flex-col justify-between gap-2 min-h-[108px] ${
                     isSelected
@@ -393,12 +430,12 @@ export function renderWomenNearbyServicesSubView(state, lang) {
                     <span class="text-xl leading-none" aria-hidden="true">${c.icon}</span>
                     <div class="flex flex-wrap items-center justify-end gap-1">
                       <span data-wf-cat-count-badge="${escapeHtml(c.key)}" class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
-                        isSelected ? "bg-white/20 text-white" : (publishedDirCount > 0 ? "bg-[#DCFCE7] text-[#14532D] border border-[#BBF7D0]" : "bg-slate-100 text-slate-600 border border-slate-200")
+                        isSelected ? "bg-white/20 text-white" : (displayCount > 0 ? "bg-[#DCFCE7] text-[#14532D] border border-[#BBF7D0]" : "bg-slate-100 text-slate-600 border border-slate-200")
                       }">${escapeHtml(countLabel)}</span>
-                      ${hasAreaFilter && areaMatchCount !== publishedDirCount ? `
+                      ${hasAreaFilter && publishedDirCount > 0 && publishedDirCount !== displayCount ? `
                         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          isSelected ? "bg-amber-300/25 text-amber-100" : "bg-sky-50 text-sky-900 border border-sky-200"
-                        }">${areaMatchCount} ${bn ? "এই এলাকায়" : "in area"}</span>
+                          isSelected ? "bg-amber-300/25 text-amber-100" : "bg-indigo-50 text-indigo-900 border border-indigo-200"
+                        }">${publishedDirCount} ${bn ? "ডিরেক্টরি" : "dir"}</span>
                       ` : ""}
                     </div>
                   </div>
@@ -507,13 +544,18 @@ export function renderWomenNearbyServicesSubView(state, lang) {
               : "Guru Ji Vision strictly uses real OpenStreetMap tags and Admin-verified records — never fabricated shops, phone numbers, or ratings."}
           </p>
           <div class="flex flex-wrap justify-center gap-2 pt-1">
+            ${activePin || selectedCoords ? `
+              <button type="button" data-wf-nearby-retry="1" ${retryWaitSec > 0 ? "disabled" : ""} class="min-h-[42px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-extrabold">
+                🔄 ${retryWaitSec > 0 ? (bn ? `অপেক্ষা করুন (${retryWaitSec}s)` : `Retry in ${retryWaitSec}s`) : (bn ? "পুনরায় খুঁজুন" : "Retry Discovery")}
+              </button>
+            ` : ""}
             ${nextRadius ? `
               <button type="button" data-wf-nearby-radius="${nextRadius}" class="min-h-[42px] px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-extrabold">
                 🔎 ${bn ? `ব্যাসার্ধ ${nextRadius} কিমি করুন` : `Expand Search to ${nextRadius} km`}
               </button>
             ` : ""}
             <button type="button" data-wf-toggle-nearby-submit="1" class="min-h-[42px] px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
-              + ${bn ? "অনুপস্থিত দোকান জমা দিন" : "Submit Missing Shop"}
+              + ${bn ? "দোকান জমা দিন" : "Submit Shop"}
             </button>
           </div>
         </div>
@@ -586,9 +628,11 @@ function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
     ? item.categories
     : [item.category].filter(Boolean);
   const hasCoords = isValidIndiaCoordinate(item.lat, item.lng);
+  const gmapsUrl = safeUrl(buildGoogleMapsSearchUrl(item));
   const dirUrl = hasCoords ? safeUrl(buildDirectionsUrl(item, originCoords)) : "";
   const websiteUrl = item.website ? safeUrl(item.website) : "";
   const cleanTel = String(item.phone || "").replace(/[^+\d]/g, "");
+  const openStatus = evaluateOpeningHoursStatus(item.openingHours);
 
   const addressText = formatDisplayField(item.address || item.locality, bn);
   const localityText = formatDisplayField(item.locality || item.area, bn);
@@ -619,6 +663,15 @@ function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
           <span class="px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${escapeHtml(sourceBadge.cls)}">
             ${escapeHtml(bn ? sourceBadge.bn : sourceBadge.en)}
           </span>
+          ${openStatus.known ? `
+            <span data-wf-open-status="${openStatus.isOpen ? "OPEN" : "CLOSED"}" class="px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${
+              openStatus.isOpen
+                ? "bg-emerald-100 text-emerald-900 border-emerald-300"
+                : "bg-rose-50 text-rose-800 border-rose-200"
+            }">
+              ${openStatus.isOpen ? "●" : "○"} ${escapeHtml(bn ? openStatus.labelBn : openStatus.labelEn)}
+            </span>
+          ` : ""}
           ${categories.map((catKey) => {
             const cat = NEARBY_SERVICE_CATEGORY_MAP[catKey] || { en: catKey, bn: catKey, icon: "📍" };
             return `
@@ -695,18 +748,24 @@ function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
       </div>
 
       <div class="flex flex-wrap gap-2 pt-2 border-t border-[#EDF4EE]">
-        ${hasCoords && dirUrl ? `
-          <a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
-            🧭 ${bn ? "OSM দিকনির্দেশ ↗" : "OSM Directions ↗"}
+        ${gmapsUrl ? `
+          <a href="${escapeHtml(gmapsUrl)}" data-wf-google-maps-link="1" target="_blank" rel="noopener noreferrer" class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
+            📍 ${bn ? "Google Maps ↗" : "Google Maps ↗"}
           </a>
-          <button type="button" data-wf-focus-map="${escapeHtml(item.id || "")}" class="min-h-[40px] px-3 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
-            🗺️ ${viewMode === "MAP" ? (bn ? "ম্যাপে দেখুন" : "Focus Map") : (bn ? "ম্যাপ ভিউ" : "Map")}
+        ` : ""}
+        ${hasCoords && dirUrl ? `
+          <a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" class="min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
+            🧭 ${bn ? "OSM রুট ↗" : "OSM Route ↗"}
+          </a>
+          <button type="button" data-wf-focus-map="${escapeHtml(item.id || "")}" class="min-h-[40px] px-3 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-xs font-extrabold">
+            🗺️ ${viewMode === "MAP" ? (bn ? "ম্যাপে দেখুন" : "Focus Map") : (bn ? "ম্যাপ" : "Map")}
           </button>
-        ` : `
+        ` : ""}
+        ${!gmapsUrl && !dirUrl ? `
           <span class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-bold">
-            🗺️ ${bn ? "ম্যাপ / দিকনির্দেশ: সঠিক স্থানাঙ্ক উপলব্ধ নয়" : "Map &amp; Directions: Valid coordinates not available"}
+            🗺️ ${bn ? "ম্যাপ / দিকনির্দেশ: সঠিক স্থানাঙ্ক বা ঠিকানা উপলব্ধ নয়" : "Map &amp; Directions: Not available"}
           </span>
-        `}
+        ` : ""}
       </div>
     </article>
   `;

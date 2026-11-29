@@ -19,10 +19,8 @@ import {
 
 export const ALLOWED_SEARCH_RADII_KM = [5, 10, 20];
 export const DEFAULT_SEARCH_RADIUS_KM = 5;
-export const EMPTY_AREA_MESSAGE_EN =
-  "No mapped shops found in this area. Try a wider search radius or submit a missing shop.";
-export const EMPTY_AREA_MESSAGE_BN =
-  "এই এলাকায় ম্যাপে কোনো দোকান পাওয়া যায়নি। অনুগ্রহ করে দূরত্বের ব্যাসার্ধ বাড়ান অথবা অনুপস্থিত দোকান জমা দিন।";
+export const EMPTY_AREA_MESSAGE_EN = "No verified shops found in this area yet";
+export const EMPTY_AREA_MESSAGE_BN = "এই এলাকায় এখনো কোনো যাচাইকৃত দোকান পাওয়া যায়নি";
 
 /**
  * Normalizes a requested search radius strictly to one of [5, 10, 20] km.
@@ -36,13 +34,14 @@ export function normalizeRadiusKm(raw) {
 
 /**
  * STRICT OSM TAG-ONLY MULTI-CATEGORY CLASSIFIER.
- * Uses ONLY actual OpenStreetMap tags (amenity, shop, agrarian).
+ * Uses ONLY actual OpenStreetMap tags (amenity, healthcare, shop, agrarian).
  * NEVER classifies a shop based on its name or unsupported assumptions.
  * Returns an array of matching category keys from the exact 6 allowed categories.
  */
 export function classifyOsmTagsToCategories(tags = {}) {
   if (!tags || typeof tags !== "object") return [];
   const amenity = String(tags.amenity || "").trim().toLowerCase();
+  const healthcare = String(tags.healthcare || "").trim().toLowerCase();
   const shop = String(tags.shop || "").trim().toLowerCase();
   const agrarianRaw = String(tags.agrarian || "").trim().toLowerCase();
   const agrarianTokens = agrarianRaw
@@ -51,8 +50,13 @@ export function classifyOsmTagsToCategories(tags = {}) {
 
   const matched = new Set();
 
-  // 1. Medical Store: amenity=pharmacy, shop=pharmacy
-  if (amenity === "pharmacy" || shop === "pharmacy") {
+  // 1. Medical Store: amenity=pharmacy, shop=chemist, healthcare=pharmacy, shop=pharmacy
+  if (
+    amenity === "pharmacy" ||
+    shop === "chemist" ||
+    shop === "pharmacy" ||
+    healthcare === "pharmacy"
+  ) {
     matched.add("MEDICAL_PHARMACY");
   }
 
@@ -72,19 +76,28 @@ export function classifyOsmTagsToCategories(tags = {}) {
     if (hasPesticide) matched.add("PESTICIDE_SHOP");
     if (hasEquipment) matched.add("AGRI_EQUIPMENT_SHOP");
 
-    // General shop=agrarian without explicit sub-tags maps strictly to general agrarian shop categories
     if (shop === "agrarian" && agrarianTokens.length === 0) {
       matched.add("FERTILIZER_SHOP");
     }
   }
 
-  // 5. Grocery Shop: shop=supermarket, shop=convenience, shop=grocery
-  if (shop === "supermarket" || shop === "convenience" || shop === "grocery") {
+  // 2. Fertilizer Shop: shop=farm, shop=garden_centre
+  if (shop === "farm" || shop === "garden_centre") {
+    matched.add("FERTILIZER_SHOP");
+  }
+
+  // 3. Seed Shop: shop=seeds, shop=garden_centre
+  if (shop === "seeds" || shop === "garden_centre") {
+    matched.add("SEED_SHOP");
+  }
+
+  // 5. Grocery Shop: shop=supermarket, shop=convenience, shop=general, shop=grocery
+  if (shop === "supermarket" || shop === "convenience" || shop === "general" || shop === "grocery") {
     matched.add("GROCERY_GENERAL");
   }
 
-  // 6. Agricultural Equipment Shop: shop=tractor
-  if (shop === "tractor") {
+  // 6. Agricultural Equipment Shop: shop=hardware, shop=machinery, shop=tractor
+  if (shop === "hardware" || shop === "machinery" || shop === "tractor") {
     matched.add("AGRI_EQUIPMENT_SHOP");
   }
 
