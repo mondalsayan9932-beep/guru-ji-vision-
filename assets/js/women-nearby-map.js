@@ -145,6 +145,7 @@ export function syncWomenNearbyLeafletMap(state) {
       pinCode: activePin,
       surroundingPins,
       district: resolvedDistrict,
+      districtFilter: nb.districtFilter || "ALL",
       category: nb.category || "ALL",
       search: nb.search || "",
       radiusKm,

@@ -527,6 +527,7 @@ service cloud.firestore {
     function isValidNearbyServiceListing(data) {
       return data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
         (!('nameBn' in data) || (data.nameBn is string && data.nameBn.size() <= 180)) &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 100)) &&
         data.category in [
           'MEDICAL_PHARMACY', 'FERTILIZER_SHOP', 'SEED_SHOP', 'PESTICIDE_SHOP',
           'AGRI_INPUT_SHOP', 'GROCERY_GENERAL', 'AGRI_EQUIPMENT_SHOP',
@@ -535,6 +536,7 @@ service cloud.firestore {
         (!('categories' in data) || (data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 6)) &&
         data.address is string && data.address.size() >= 3 && data.address.size() <= 280 &&
         (!('area' in data) || (data.area is string && data.area.size() <= 120)) &&
+        (!('locality' in data) || (data.locality is string && data.locality.size() <= 120)) &&
         data.district is string && data.district.size() >= 2 && data.district.size() <= 80 &&
         data.state is string && data.state.size() >= 2 && data.state.size() <= 60 &&
         data.pinCode is string && (
@@ -555,7 +557,7 @@ service cloud.firestore {
         (!('sourceMissing' in data) || data.sourceMissing is bool) &&
         (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= 6 && data.lat <= 38)) &&
         (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= 67 && data.lng <= 98)) &&
-        data.verificationStatus in ['ADMIN_VERIFIED', 'AUTO_DISCOVERED', 'PENDING_REVIEW', 'REJECTED'] &&
+        data.verificationStatus in ['ADMIN_VERIFIED', 'COMMUNITY_PUBLISHED', 'AUTO_DISCOVERED', 'PENDING_REVIEW', 'REJECTED'] &&
         (!('approvalStatus' in data) || data.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED']) &&
         (!('publicationStatus' in data) || data.publicationStatus in ['PUBLISHED', 'UNPUBLISHED', 'ARCHIVED']) &&
         (!('isArchived' in data) || data.isArchived is bool) &&
@@ -564,9 +566,11 @@ service cloud.firestore {
         data.published is bool &&
         (!('isArchived' in data) || data.isArchived == false || data.published == false) &&
         (!('publicationStatus' in data) || (data.published == (data.publicationStatus == 'PUBLISHED'))) &&
-        (data.published == false || data.verificationStatus in ['ADMIN_VERIFIED', 'AUTO_DISCOVERED']) &&
+        (data.published == false || data.verificationStatus in ['ADMIN_VERIFIED', 'COMMUNITY_PUBLISHED', 'AUTO_DISCOVERED']) &&
         data.submittedBy is string && data.submittedBy.size() >= 1 && data.submittedBy.size() <= 128 &&
         (!('submittedByName' in data) || (data.submittedByName is string && data.submittedByName.size() <= 80)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 80)) &&
         (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 128)) &&
         (!('lastVerifiedDate' in data) || (data.lastVerifiedDate is string && data.lastVerifiedDate.size() <= 20)) &&
         isValidTimestamp(data.createdAt) &&
@@ -639,7 +643,7 @@ service cloud.firestore {
         data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
         data.entityName is string && data.entityName.size() >= 1 && data.entityName.size() <= 160 &&
         data.action in [
-          'SHOP_SUBMITTED', 'SHG_SUBMITTED',
+          'SHOP_SUBMITTED', 'SHOP_UPDATED', 'SHG_SUBMITTED',
           'ADMIN_CREATED', 'ADMIN_UPDATED', 'ADMIN_APPROVED', 'ADMIN_UNVERIFIED',
           'ADMIN_PUBLISHED', 'ADMIN_UNPUBLISHED', 'ADMIN_REJECTED',
           'ADMIN_ARCHIVED', 'ADMIN_RESTORED', 'ADMIN_MERGED', 'ADMIN_SYNC_RUN', 'ADMIN_DELETED'
@@ -2756,7 +2760,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(itemId) && isAdmin();
     }
 
-    // --- PHASE 5 & AUTOMATIC NEARBY SERVICES DIRECTORY (Public Approved Only, Admin Edit Protection) ---
+    // --- PHASE 5 & SHARED NEARBY SERVICES DIRECTORY (Direct Authenticated Publish & Location Update, Admin Full Control) ---
     match /nearbyServiceListings/{listingId} {
       allow get: if isValidId(listingId) && (
         existing().published == true ||
@@ -2775,44 +2779,64 @@ service cloud.firestore {
           'verificationStatus', 'published', 'submittedBy', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'name', 'nameBn', 'category', 'categories', 'address', 'area', 'district', 'state', 'pinCode',
+          'name', 'nameBn', 'ownerName', 'category', 'categories', 'address', 'area', 'locality',
+          'district', 'state', 'pinCode',
           'phone', 'website', 'openingHours', 'notes', 'lat', 'lng',
           'dataSource', 'osmElementId', 'sourceData', 'adminOverrides',
           'sourceUpdatedAt', 'lastSyncedAt', 'sourceChanged', 'sourceMissing',
           'verificationStatus', 'approvalStatus', 'publicationStatus', 'published', 'isArchived',
           'mergedIntoId', 'mergedFromIds',
-          'submittedBy', 'submittedByName', 'verifiedBy', 'lastVerifiedDate',
+          'submittedBy', 'submittedByName', 'updatedBy', 'updatedByName', 'verifiedBy', 'lastVerifiedDate',
           'createdAt', 'updatedAt'
         ]) &&
         isValidNearbyServiceListing(incoming()) &&
         (
           isAdmin() ||
           (
-            incoming().verificationStatus == 'PENDING_REVIEW' &&
-            incoming().published == false &&
-            (!('approvalStatus' in incoming()) || incoming().approvalStatus == 'PENDING') &&
+            incoming().verificationStatus == 'COMMUNITY_PUBLISHED' &&
+            incoming().published == true &&
+            (!('approvalStatus' in incoming()) || incoming().approvalStatus == 'APPROVED') &&
+            (!('publicationStatus' in incoming()) || incoming().publicationStatus == 'PUBLISHED') &&
+            (!('isArchived' in incoming()) || incoming().isArchived == false) &&
             !('osmElementId' in incoming()) &&
             !('adminOverrides' in incoming()) &&
-            !('isArchived' in incoming()) &&
-            !('publicationStatus' in incoming())
+            !('mergedIntoId' in incoming()) &&
+            !('mergedFromIds' in incoming()) &&
+            (!('verifiedBy' in incoming()) || incoming().verifiedBy == '')
           )
         );
 
       allow update: if isSignedIn() &&
         isValidId(listingId) &&
-        isAdmin() &&
-        incoming().submittedBy == existing().submittedBy &&
-        incoming().createdAt == existing().createdAt &&
+        incoming().get('submittedBy', '') == existing().get('submittedBy', '') &&
+        incoming().get('createdAt', null) == existing().get('createdAt', null) &&
         isValidNearbyServiceListing(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'nameBn', 'category', 'categories', 'address', 'area', 'district', 'state', 'pinCode',
-          'phone', 'website', 'openingHours', 'notes', 'lat', 'lng',
-          'dataSource', 'osmElementId', 'sourceData', 'adminOverrides',
-          'sourceUpdatedAt', 'lastSyncedAt', 'sourceChanged', 'sourceMissing',
-          'verificationStatus', 'approvalStatus', 'publicationStatus', 'published', 'isArchived',
-          'mergedIntoId', 'mergedFromIds',
-          'verifiedBy', 'lastVerifiedDate', 'updatedAt'
-        ]);
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'nameBn', 'ownerName', 'category', 'categories', 'address', 'area', 'locality',
+              'district', 'state', 'pinCode',
+              'phone', 'website', 'openingHours', 'notes', 'lat', 'lng',
+              'dataSource', 'osmElementId', 'sourceData', 'adminOverrides',
+              'sourceUpdatedAt', 'lastSyncedAt', 'sourceChanged', 'sourceMissing',
+              'verificationStatus', 'approvalStatus', 'publicationStatus', 'published', 'isArchived',
+              'mergedIntoId', 'mergedFromIds',
+              'updatedBy', 'updatedByName', 'verifiedBy', 'lastVerifiedDate', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().published == true &&
+            (!('isArchived' in existing()) || existing().isArchived == false) &&
+            !('adminOverrides' in existing()) &&
+            incoming().updatedBy == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'nameBn', 'ownerName', 'category', 'categories', 'address', 'area', 'locality',
+              'district', 'state', 'pinCode', 'phone', 'notes', 'lat', 'lng',
+              'updatedBy', 'updatedByName', 'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if isSignedIn() && isValidId(listingId) && isAdmin();
     }
@@ -2913,7 +2937,7 @@ service cloud.firestore {
         isValidDirectoryAuditLog(incoming()) &&
         (
           isAdmin() ||
-          incoming().action in ['SHOP_SUBMITTED', 'SHG_SUBMITTED']
+          incoming().action in ['SHOP_SUBMITTED', 'SHOP_UPDATED', 'SHG_SUBMITTED']
         );
       allow update, delete: if false;
     }

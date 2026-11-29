@@ -60,10 +60,12 @@ export function renderWomenNearbyServicesSubView(state, lang) {
 export function renderNearbyServicesView(state, lang = "EN", { dashboardContext = "WOMEN_FARMER" } = {}) {
   const bn = lang === "BN";
   const isFarmerDash = dashboardContext === "FARMER";
+  const isWomenDash = !isFarmerDash;
   const nb = state.womenNearby || {};
   const pinInput = nb.pinInput || "";
   const activePin = nb.activePin || "";
   const selectedLocality = nb.selectedLocality || "";
+  const districtFilter = nb.districtFilter || "ALL";
   const radiusKm = normalizeRadiusKm(nb.radiusKm || 5);
   const category = nb.category || "ALL";
   const search = nb.search || "";
@@ -81,6 +83,13 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
     ? getSurroundingPinSuggestions(activePin, publishedShops, resolvedDistrict)
     : [];
 
+  const availableDistricts = Array.from(
+    new Set([
+      ...publishedShops.map((s) => String(s.adminOverrides?.district || s.district || "").trim()).filter(Boolean),
+      ...WEST_BENGAL_PIN_HUBS.map((h) => h.district).filter(Boolean)
+    ])
+  ).sort((a, b) => a.localeCompare(b));
+
   const pinCenterCoords = apiRes?.centerCoords || null;
   const originCoords =
     selectedCoords && isValidIndiaCoordinate(selectedCoords.lat, selectedCoords.lng)
@@ -94,10 +103,11 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
   const filtered = filterNearbyListings({
     verifiedListings: state.nearbyServiceListings || [],
     liveDirectoryListings: apiRes?.liveListings || [],
-    myPendingListings: state.myPendingNearbyListings || [],
+    myPendingListings: isWomenDash ? [] : (state.myPendingNearbyListings || []),
     pinCode: activePin,
     surroundingPins,
     district: resolvedDistrict,
+    districtFilter: isWomenDash ? districtFilter : "ALL",
     category,
     search,
     radiusKm,
@@ -129,7 +139,12 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
     district: resolvedDistrict,
     maxPerCategory: 5
   });
-  const hasAreaFilter = Boolean(activePin || selectedCoords || String(search || "").trim());
+  const hasAreaFilter = Boolean(
+    activePin ||
+    selectedCoords ||
+    String(search || "").trim() ||
+    (isWomenDash && districtFilter && districtFilter !== "ALL")
+  );
 
   const postOffices = Array.isArray(apiRes?.postal?.postOffices) ? apiRes.postal.postOffices : [];
   const syncTimestamps = resolveNearbySyncTimestamps(
@@ -294,7 +309,7 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
           </div>
         ` : ""}
 
-        ${overpassUnavailable ? `
+        ${isFarmerDash && overpassUnavailable ? `
           <div data-wf-overpass-fallback="1" class="rounded-xl bg-amber-50 border border-amber-300 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
             <div class="space-y-1 text-amber-950">
               <div class="font-extrabold">
@@ -345,8 +360,8 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
                 ${selectedLocality ? ` • ${bn ? "এলাকা:" : "Locality:"} ${escapeHtml(selectedLocality)}` : ""}
               </div>
               <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#496052]">
-                <span data-wf-ts-overpass="1">${bn ? "Overpass ফেচ:" : "Overpass fetch:"} <strong>${escapeHtml(lastOverpassLabel)}</strong></span>
-                <span data-wf-ts-firestore="1">${bn ? "Firestore সিঙ্ক:" : "Firestore sync:"} <strong>${escapeHtml(lastSyncedLabel)}</strong></span>
+                ${syncTimestamps.lastOverpassFetchAt ? `<span data-wf-ts-overpass="1">${bn ? "Overpass ফেচ:" : "Overpass fetch:"} <strong>${escapeHtml(lastOverpassLabel)}</strong></span>` : ""}
+                ${syncTimestamps.lastFirestoreSyncAt ? `<span data-wf-ts-firestore="1">${bn ? "Firestore সিঙ্ক:" : "Firestore sync:"} <strong>${escapeHtml(lastSyncedLabel)}</strong></span>` : ""}
                 ${lastCachedLabel ? `<span data-wf-ts-cache="1" class="px-1.5 py-0.5 rounded bg-emerald-100 text-[#14532D] font-bold">${bn ? "ক্যাশ:" : "Cached:"} ${escapeHtml(lastCachedLabel)}</span>` : ""}
               </div>
             </div>
@@ -417,11 +432,11 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
               <div class="text-[11px] text-[#496052]">
                 ${hasAreaFilter
                   ? (bn
-                      ? `সক্রিয় এলাকায় মোট ${formatShopCountLabel(totalDisplayedAcross6, true)} (Firestore: ${filtered.firestoreMatchCount ?? 0} • লাইভ OSM: ${filtered.liveOsmMatchCount ?? 0}) • সর্বশেষ সিঙ্ক: ${escapeHtml(lastSyncedLabel)}`
-                      : `Found ${formatShopCountLabel(totalDisplayedAcross6, false)} in active area (Published Firestore: ${filtered.firestoreMatchCount ?? 0} • Live OSM: ${filtered.liveOsmMatchCount ?? 0}) • Last sync: ${escapeHtml(lastSyncedLabel)}`)
+                      ? `সক্রিয় অনুসন্ধানে মোট ${formatShopCountLabel(totalDisplayedAcross6, true)} (Firestore ডিরেক্টরি: ${filtered.firestoreMatchCount ?? 0}${filtered.liveOsmMatchCount ? ` • লাইভ OSM: ${filtered.liveOsmMatchCount}` : ""})`
+                      : `Found ${formatShopCountLabel(totalDisplayedAcross6, false)} in active search (Shared Firestore Directory: ${filtered.firestoreMatchCount ?? 0}${filtered.liveOsmMatchCount ? ` • Live OSM: ${filtered.liveOsmMatchCount}` : ""})`)
                   : (bn
-                      ? `প্রকাশিত Firestore ডিরেক্টরিতে মোট ${formatShopCountLabel(directoryCounts.totalPublished, true)} • পিন কোড বা এলাকা বাছলে লাইভ OSM দোকানও যোগ হবে`
-                      : `Published Firestore directory: ${formatShopCountLabel(directoryCounts.totalPublished, false)} • Enter a PIN or select a location above to discover live OSM shops`)}
+                      ? `প্রকাশিত Firestore ডিরেক্টরিতে মোট ${formatShopCountLabel(directoryCounts.totalPublished, true)} • পিন কোড, জেলা, গ্রাম বা দোকানের নাম দিয়ে খুঁজুন`
+                      : `Shared Firestore Directory: ${formatShopCountLabel(directoryCounts.totalPublished, false)} • Search by Shop Name, Category, Village/Locality, District, or PIN Code`)}
               </div>
             </div>
             <button type="button" data-wf-nearby-cat="ALL" class="px-3 py-1.5 min-h-[34px] rounded-xl text-[11px] font-extrabold transition-colors ${
@@ -491,15 +506,27 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
           </div>
         ` : ""}
 
-        <input
-          id="wfNearbySearch"
-          type="search"
-          value="${escapeHtml(search)}"
-          placeholder="${activeCategoryMeta
-            ? (bn ? `${activeCategoryMeta.bn} খুঁজুন (নাম, গ্রাম, বাজার বা রাস্তা)...` : `Search ${activeCategoryMeta.en} by shop name, village, market or road...`)
-            : (bn ? "যেকোনো দোকানের নাম, এলাকা বা ঠিকানা দিয়ে খুঁজুন..." : "Search shops across all 6 categories by name, village, road or landmark...")}"
-          class="w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white"
-        />
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <input
+            id="wfNearbySearch"
+            type="search"
+            value="${escapeHtml(search)}"
+            placeholder="${activeCategoryMeta
+              ? (bn ? `${activeCategoryMeta.bn} খুঁজুন (নাম, গ্রাম/এলাকা, জেলা বা পিন কোড)...` : `Search ${activeCategoryMeta.en} by name, village/locality, district, or PIN Code...`)
+              : (bn ? "দোকানের নাম, বিভাগ (যেমন Fertilizer Shop), গ্রাম/এলাকা, জেলা (যেমন Chandrakona) বা পিন কোড (721102) দিয়ে খুঁজুন..." : "Search by shop name, category (e.g. Fertilizer Shop), village/locality, district (e.g. Chandrakona), or PIN Code (e.g. 721102)...")}"
+            class="flex-1 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white"
+          />
+          ${isWomenDash ? `
+            <select
+              id="wfNearbyDistrictFilter"
+              aria-label="${bn ? "জেলা ফিল্টার" : "Filter by District"}"
+              class="sm:w-56 px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-xs font-bold text-[#14532D] bg-white"
+            >
+              <option value="ALL">${bn ? "সকল জেলা (All Districts)" : "All Districts"}</option>
+              ${availableDistricts.map((d) => `<option value="${escapeHtml(d)}" ${districtFilter === d ? "selected" : ""}>${escapeHtml(d)}</option>`).join("")}
+            </select>
+          ` : ""}
+        </div>
       </div>
 
       <!-- INTERACTIVE LEAFLET.JS + OPENSTREETMAP MAP VIEW -->
@@ -522,6 +549,14 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
               </a>
             ` : ""}
           </div>
+
+          ${isWomenDash && nb.pickingLocationForForm ? `
+            <div data-wf-form-map-pick-banner="1" class="rounded-xl bg-sky-50 border border-sky-300 px-3.5 py-2.5 text-xs font-extrabold text-sky-950">
+              📌 ${bn
+                ? "দোকানের অবস্থান নির্ধারণ মোড সক্রিয়: ম্যাপে দোকানের সঠিক স্থানে ক্লিক করুন — স্থানাঙ্ক স্বয়ংক্রিয়ভাবে ফর্মে বসে যাবে।"
+                : "Shop Location Picker Active: Click the shop's exact spot on the map below to automatically fill Latitude & Longitude in the form."}
+            </div>
+          ` : ""}
 
           <div class="flex flex-wrap items-center gap-3 text-[11px] font-bold text-[#475569]">
             <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#22C55E] border border-[#14532D]"></span>${bn ? "অ্যাডমিন যাচাইকৃত" : "Admin Verified"}</span>
@@ -572,7 +607,7 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
               : "Guru Ji Vision strictly uses real OpenStreetMap tags and Admin-verified records — never fabricated shops, phone numbers, or ratings."}
           </p>
           <div class="flex flex-wrap justify-center gap-2 pt-1">
-            ${activePin || selectedCoords ? `
+            ${isFarmerDash && (activePin || selectedCoords) ? `
               <button type="button" data-wf-nearby-retry="1" ${retryWaitSec > 0 ? "disabled" : ""} class="min-h-[42px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-extrabold">
                 🔄 ${retryWaitSec > 0 ? (bn ? `অপেক্ষা করুন (${retryWaitSec}s)` : `Retry in ${retryWaitSec}s`) : (bn ? "পুনরায় খুঁজুন" : "Retry Discovery")}
               </button>
@@ -583,7 +618,7 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
               </button>
             ` : ""}
             <button type="button" data-wf-toggle-nearby-submit="1" class="min-h-[42px] px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
-              + ${bn ? "দোকান জমা দিন" : "Submit Shop"}
+              + ${bn ? "স্থানীয় দোকান যোগ করুন" : "Submit a Local Shop"}
             </button>
           </div>
         </div>
@@ -592,8 +627,8 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="text-xs font-extrabold text-[#14532D]">
               ${bn
-                ? `মোট ${filtered.allResults.length}টি দোকান (${radiusKm} কিমি ব্যাসার্ধ)`
-                : `Showing ${filtered.allResults.length} shop(s) within ${radiusKm} km`}
+                ? `মোট ${filtered.allResults.length}টি দোকান দেখানো হচ্ছে`
+                : `Showing ${filtered.allResults.length} shop(s)`}
             </div>
             <div class="flex flex-wrap items-center gap-2">
               ${nextRadius ? `
@@ -602,19 +637,19 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
                 </button>
               ` : ""}
               <button type="button" data-wf-toggle-nearby-submit="1" class="px-3.5 py-2 min-h-[38px] rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
-                + ${bn ? "নতুন দোকান জমা দিন" : "Submit Missing Shop"}
+                + ${bn ? "স্থানীয় দোকান যোগ করুন" : "Submit a Local Shop"}
               </button>
             </div>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            ${filtered.allResults.map((item) => renderNearbyBusinessCard(item, bn, viewMode, originCoords)).join("")}
+            ${filtered.allResults.map((item) => renderNearbyBusinessCard(item, bn, viewMode, originCoords, { isWomenDash, isSignedIn: Boolean(state.user), isAdmin: Boolean(state.isAdmin) })).join("")}
           </div>
         </div>
       `}
 
-      <!-- Submitter's Own Pending Unverified Submissions -->
-      ${filtered.myPendingResults.length ? `
+      <!-- Submitter's Own Pending Unverified Submissions (Legacy / Non-Women Farmer view only) -->
+      ${!isWomenDash && filtered.myPendingResults.length ? `
         <section class="gv-card p-4 sm:p-5 border-amber-300 bg-amber-50/50 space-y-3">
           <div class="text-xs sm:text-sm font-extrabold text-amber-950">
             ⏳ ${bn ? `আপনার জমা দেওয়া তালিকা (${filtered.myPendingResults.length}) — অ্যাডমিন পর্যালোচনার অপেক্ষায়` : `Your Private Pending Submissions (${filtered.myPendingResults.length}) — Pending Admin Review`}
@@ -623,13 +658,13 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
             ${bn ? "অ্যাডমিন অনুমোদন ও প্রকাশ না করা পর্যন্ত এগুলো ব্যক্তিগত থাকবে।" : "Protected by Firestore security rules: only you and authorized Admins can view pending entries until approved & published."}
           </p>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            ${filtered.myPendingResults.map((item) => renderNearbyBusinessCard(item, bn, "LIST", null)).join("")}
+            ${filtered.myPendingResults.map((item) => renderNearbyBusinessCard(item, bn, "LIST", null, { isWomenDash: false, isSignedIn: Boolean(state.user) })).join("")}
           </div>
         </section>
       ` : ""}
 
-      <!-- Contributor Submission Form -->
-      ${showSubmitForm ? renderNearbyContributorForm(state, lang, activePin) : ""}
+      <!-- Contributor Submission & Location Update Form -->
+      ${showSubmitForm ? renderNearbyContributorForm(state, lang, activePin, isWomenDash) : ""}
 
       <!-- Transparent Free Data Sources Info -->
       <details class="gv-card p-4 text-xs text-[#496052]">
@@ -649,7 +684,7 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
   `;
 }
 
-function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
+function renderNearbyBusinessCard(item, bn, viewMode, originCoords, { isWomenDash = true, isSignedIn = false, isAdmin = false } = {}) {
   const badge = getVerificationBadgeMeta(item.verificationStatus);
   const sourceBadge = getShopSourceBadgeMeta(item);
   const categories = Array.isArray(item.categories) && item.categories.length
@@ -719,6 +754,12 @@ function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
         </div>
 
         <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] bg-[#F8FBF8] border border-[#E2ECE5] rounded-xl p-3">
+          ${item.ownerName ? `
+            <div class="sm:col-span-2">
+              <dt class="inline font-extrabold text-[#14532D]">👤 ${bn ? "মালিকের নাম:" : "Owner:"}</dt>
+              <dd class="inline text-[#334155]"> ${escapeHtml(item.ownerName)}</dd>
+            </div>
+          ` : ""}
           <div class="sm:col-span-2">
             <dt class="inline font-extrabold text-[#14532D]">📍 ${bn ? "ঠিকানা:" : "Address:"}</dt>
             <dd class="inline text-[#334155]"> ${escapeHtml(addressText)}</dd>
@@ -792,6 +833,11 @@ function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
             🗺️ ${viewMode === "MAP" ? (bn ? "ম্যাপে দেখুন" : "Focus Map") : (bn ? "ম্যাপ" : "Map")}
           </button>
         ` : ""}
+        ${isWomenDash && isSignedIn && item.sourceTag === "FIRESTORE_PUBLISHED" && item.id && (isAdmin || !item.hasAdminOverrides) ? `
+          <button type="button" data-wf-edit-shop="${escapeHtml(item.id)}" class="min-h-[40px] px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-extrabold">
+            ✏️ ${bn ? "তথ্য / অবস্থান আপডেট" : "Update Details / Location"}
+          </button>
+        ` : ""}
         ${!gmapsDirUrl && !gmapsUrl && !dirUrl ? `
           <span class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-bold">
             🗺️ ${bn ? "ম্যাপ / দিকনির্দেশ: সঠিক স্থানাঙ্ক বা ঠিকানা উপলব্ধ নয়" : "Map &amp; Directions: Not available"}
@@ -802,17 +848,32 @@ function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
   `;
 }
 
-function renderNearbyContributorForm(state, lang, activePin) {
+function renderNearbyContributorForm(state, lang, activePin, isWomenDash = true) {
   const bn = lang === "BN";
+  const nb = state.womenNearby || {};
+  const editId = isWomenDash ? (nb.editingShopId || "") : "";
+  const draft = isWomenDash && nb.editingShopDraft && typeof nb.editingShopDraft === "object"
+    ? nb.editingShopDraft
+    : {};
+  const defaultPin = draft.pinCode || activePin || "";
+  const defaultDistrict = draft.district || nb.apiResult?.postal?.district || "";
+  const defaultCategory = draft.category || (nb.category && nb.category !== "ALL" ? nb.category : NEARBY_SERVICE_CATEGORIES[0].key);
+  const latVal = draft.lat !== undefined && draft.lat !== null ? String(draft.lat) : "";
+  const lngVal = draft.lng !== undefined && draft.lng !== null ? String(draft.lng) : "";
+
   return `
-    <section class="gv-card p-5 border-2 border-[#14532D]/30 space-y-3 animate-fade-up">
+    <section data-wf-shop-submit-section="1" class="gv-card p-5 border-2 border-[#14532D]/30 space-y-3 animate-fade-up">
       <div class="flex items-center justify-between gap-2">
         <div>
           <h4 class="text-sm sm:text-base font-extrabold text-[#14532D]">
-            ${bn ? "স্থানীয় দোকান জমা দিন (অ্যাডমিন অনুমোদন সাপেক্ষে)" : "Submit a Local Shop (Admin Approval Required)"}
+            ${editId
+              ? (bn ? "স্থানীয় দোকানের তথ্য ও অবস্থান আপডেট করুন" : "Update Local Shop Details & Location")
+              : (bn ? "স্থানীয় দোকান যোগ করুন (Submit a Local Shop)" : "Submit a Local Shop")}
           </h4>
           <p class="text-[11px] text-[#496052]">
-            ${bn ? "জমা দেওয়া তথ্য ব্যক্তিগত ও অপেক্ষমাণ থাকবে এবং অ্যাডমিন অনুমোদনের পরই জনসাধারণের তালিকায় প্রকাশিত হবে।" : "Submitted records stay strictly private & pending until an authorized Admin verifies and publishes them."}
+            ${bn
+              ? "সাইন-ইন করা যেকোনো ব্যবহারকারী সরাসরি স্থানীয় দোকান যোগ করতে বা তথ্য ও অবস্থান আপডেট করতে পারবেন। Firestore-এ সংরক্ষণের সাথে সাথেই দোকানটি শেয়ার্ড ডিরেক্টরিতে দেখা যাবে।"
+              : "Any signed-in user can add a local shop or update shop details and location directly. Saved shops appear immediately in the shared Nearby Services directory."}
           </p>
         </div>
         <button type="button" data-wf-toggle-nearby-submit="1" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold">✕</button>
@@ -820,26 +881,54 @@ function renderNearbyContributorForm(state, lang, activePin) {
 
       ${!state.user ? `
         <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span class="font-bold text-amber-950">${bn ? "নতুন তালিকা জমা দিতে অনুগ্রহ করে সাইন ইন করুন।" : "Please sign in with your account to submit a local business listing."}</span>
+          <span class="font-bold text-amber-950">${bn ? "দোকান যোগ বা আপডেট করতে অনুগ্রহ করে সাইন ইন করুন।" : "Please sign in with your account to submit or update a local shop."}</span>
           <button type="button" data-action="open-auth" class="px-3.5 py-2 rounded-xl bg-[#14532D] text-white font-extrabold">${bn ? "সাইন ইন করুন" : "Sign In"}</button>
         </div>
       ` : `
         <form id="wfNearbySubmitForm" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <input id="wfNbName" type="text" required minlength="2" maxlength="140" placeholder="${bn ? "দোকান বা সংস্থার নাম (English) *" : "Business / Organization Name *"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
-          <input id="wfNbNameBn" type="text" maxlength="180" placeholder="${bn ? "বাংলা নাম (ঐচ্ছিক)" : "Bengali Name (optional)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
+          <input id="wfNbEditId" type="hidden" value="${escapeHtml(editId)}" />
+          <input id="wfNbName" type="text" required minlength="2" maxlength="140" value="${escapeHtml(draft.name || "")}" placeholder="${bn ? "দোকান বা পরিষেবার নাম *" : "Shop / Service Name *"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
+          <input id="wfNbNameBn" type="text" maxlength="180" value="${escapeHtml(draft.nameBn || "")}" placeholder="${bn ? "বাংলা নাম (ঐচ্ছিক)" : "Bengali Name (optional)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
           <select id="wfNbCategory" class="px-3 py-2 rounded-xl border border-[#CDE0D3] bg-white text-xs font-bold">
-            ${NEARBY_SERVICE_CATEGORIES.map((c) => `<option value="${escapeHtml(c.key)}">${escapeHtml(bn ? c.bn : c.en)}</option>`).join("")}
+            ${NEARBY_SERVICE_CATEGORIES.map((c) => `<option value="${escapeHtml(c.key)}" ${defaultCategory === c.key ? "selected" : ""}>${escapeHtml(bn ? c.bn : c.en)}</option>`).join("")}
           </select>
-          <input id="wfNbPin" type="text" inputmode="numeric" required maxlength="6" pattern="[1-9][0-9]{5}" value="${escapeHtml(activePin)}" placeholder="${bn ? "৬ সংখ্যার পিন কোড *" : "6-Digit PIN Code *"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm font-bold" />
-          <input id="wfNbAddress" type="text" required minlength="3" maxlength="280" placeholder="${bn ? "সম্পূর্ণ ঠিকানা (গ্রাম/রাস্তা/বাজার) *" : "Full Address (Village / Market / Road) *"}" class="sm:col-span-2 px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
-          <input id="wfNbArea" type="text" maxlength="120" placeholder="${bn ? "এলাকা / ব্লক" : "Area / Block"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-          <input id="wfNbDistrict" type="text" required minlength="2" maxlength="80" value="Nadia" placeholder="${bn ? "জেলা *" : "District *"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-          <input id="wfNbPhone" type="tel" maxlength="32" placeholder="${bn ? "ফোন নম্বর (যাচাইকৃত ও প্রকাশের অনুমতি থাকলে)" : "Contact Number (only if authorized to share)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-          <input id="wfNbNotes" type="text" maxlength="500" placeholder="${bn ? "অতিরিক্ত তথ্য (যেমন: সকাল ৯টা–রাত ৮টা)" : "Services / Timings (optional)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-          <div class="sm:col-span-2">
-            <button type="submit" class="w-full min-h-[44px] py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold">
-              ${bn ? "অ্যাডমিন অনুমোদনের জন্য জমা দিন" : "Submit for Admin Approval"}
+          <input id="wfNbOwnerName" type="text" maxlength="100" value="${escapeHtml(draft.ownerName || "")}" placeholder="${bn ? "মালিকের নাম (ঐচ্ছিক)" : "Owner Name (optional)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
+          <input id="wfNbPhone" type="tel" maxlength="32" value="${escapeHtml(draft.phone || "")}" placeholder="${bn ? "মোবাইল নম্বর (ঐচ্ছিক)" : "Mobile Number (optional)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          <input id="wfNbPin" type="text" inputmode="numeric" required maxlength="6" pattern="[1-9][0-9]{5}" value="${escapeHtml(defaultPin)}" placeholder="${bn ? "৬ সংখ্যার পিন কোড * (যেমন: 721102)" : "6-Digit PIN Code * (e.g., 721102)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm font-bold" />
+          <input id="wfNbAddress" type="text" required minlength="3" maxlength="280" value="${escapeHtml(draft.address || "")}" placeholder="${bn ? "সম্পূর্ণ ঠিকানা (গ্রাম/রাস্তা/বাজার) *" : "Full Address (Village / Market / Road) *"}" class="sm:col-span-2 px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
+          <input id="wfNbArea" type="text" maxlength="120" value="${escapeHtml(draft.area || draft.locality || "")}" placeholder="${bn ? "গ্রাম / এলাকা (Village / Locality)" : "Village / Locality (e.g., Chandrakona)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          <input id="wfNbDistrict" type="text" required minlength="2" maxlength="80" value="${escapeHtml(defaultDistrict)}" placeholder="${bn ? "জেলা * (যেমন: Paschim Medinipur)" : "District * (e.g., Paschim Medinipur)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          <div class="sm:col-span-2 rounded-xl bg-[#F8FBF8] border border-[#D9EAE0] p-3 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-[11px] font-extrabold text-[#14532D]">
+                📍 ${bn ? "দোকানের প্রকৃত স্থানাঙ্ক (ঐচ্ছিক — ম্যাপ ও দিকনির্দেশের জন্য)" : "Actual Shop Location Coordinates (Optional — for Map Marker & Directions)"}
+              </span>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" id="wfNbUseGpsForShopBtn" class="px-2.5 py-1.5 min-h-[34px] rounded-lg bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-[11px] font-extrabold">
+                  📍 ${bn ? "বর্তমান অবস্থান ব্যবহার করুন" : "Use My Current Location"}
+                </button>
+                <button type="button" id="wfNbPickMapForShopBtn" class="px-2.5 py-1.5 min-h-[34px] rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[11px] font-extrabold">
+                  📌 ${bn ? "ম্যাপে অবস্থান বাছুন" : "Pick Shop Location on Map"}
+                </button>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="wfNbLat" type="number" step="any" min="6" max="38" value="${escapeHtml(latVal)}" placeholder="${bn ? "অক্ষাংশ / Latitude (ঐচ্ছিক, যেমন 22.425)" : "Latitude (optional, e.g., 22.425)"}" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs bg-white" />
+              <input id="wfNbLng" type="number" step="any" min="67" max="98" value="${escapeHtml(lngVal)}" placeholder="${bn ? "দ্রাঘিমাংশ / Longitude (ঐচ্ছিক, যেমন 87.319)" : "Longitude (optional, e.g., 87.319)"}" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs bg-white" />
+            </div>
+          </div>
+          <input id="wfNbNotes" type="text" maxlength="500" value="${escapeHtml(draft.notes || "")}" placeholder="${bn ? "অতিরিক্ত তথ্য / সময়সূচি (ঐচ্ছিক)" : "Services / Timings / Notes (optional)"}" class="sm:col-span-2 px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          <div class="sm:col-span-2 flex flex-wrap gap-2">
+            <button type="submit" class="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold">
+              ${editId
+                ? (bn ? "দোকানের তথ্য ও অবস্থান আপডেট করুন" : "Update Shop Details & Location")
+                : (bn ? "দোকান সংরক্ষণ ও প্রকাশ করুন" : "Save & Publish Shop")}
             </button>
+            ${editId ? `
+              <button type="button" data-wf-cancel-shop-edit="1" class="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold">
+                ${bn ? "বাতিল" : "Cancel"}
+              </button>
+            ` : ""}
           </div>
         </form>
       `}

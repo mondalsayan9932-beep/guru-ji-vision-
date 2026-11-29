@@ -451,6 +451,13 @@ export function getVerificationBadgeMeta(status = "") {
       cls: "bg-[#DCFCE7] text-[#14532D] border-[#BBF7D0]"
     };
   }
+  if (s === "COMMUNITY_PUBLISHED") {
+    return {
+      en: "Community Listed",
+      bn: "সম্প্রদায় নথিভুক্ত",
+      cls: "bg-teal-50 text-teal-900 border-teal-200"
+    };
+  }
   if (s === "AUTO_DISCOVERED" || s === "OSM_DIRECTORY") {
     return {
       en: "Automatically Discovered",
@@ -466,8 +473,8 @@ export function getVerificationBadgeMeta(status = "") {
     };
   }
   return {
-    en: "Pending Admin Review",
-    bn: "অ্যাডমিন পর্যালোচনার অপেক্ষায়",
+    en: "Pending Review",
+    bn: "পর্যালোচনার অপেক্ষায়",
     cls: "bg-amber-100 text-amber-900 border-amber-300"
   };
 }
@@ -570,6 +577,14 @@ export function getShopSourceBadgeMeta(item = {}) {
       cls: "bg-indigo-50 text-indigo-900 border-indigo-200"
     };
   }
+  if (String(item?.verificationStatus || "").toUpperCase() === "COMMUNITY_PUBLISHED") {
+    return {
+      kind: "COMMUNITY_PUBLISHED",
+      en: "Community Submitted",
+      bn: "ব্যবহারকারী জমা",
+      cls: "bg-teal-50 text-teal-900 border-teal-200"
+    };
+  }
   return {
     kind: "COMMUNITY_SUBMITTED",
     en: "User Submitted",
@@ -628,7 +643,7 @@ export function computePublishedNearbyCategoryCounts(allListings = []) {
       continue;
     }
 
-    if (status !== "ADMIN_VERIFIED" && status !== "AUTO_DISCOVERED") {
+    if (status !== "ADMIN_VERIFIED" && status !== "COMMUNITY_PUBLISHED" && status !== "AUTO_DISCOVERED") {
       continue;
     }
 
@@ -692,7 +707,7 @@ export function buildDistrictFallbackDirectory({
     if (!raw || raw.isArchived === true || raw.publicationStatus === "ARCHIVED") continue;
     if (raw.published !== true || raw.publicationStatus === "UNPUBLISHED") continue;
     const status = String(raw.verificationStatus || "").toUpperCase();
-    if (status !== "ADMIN_VERIFIED" && status !== "AUTO_DISCOVERED") continue;
+    if (status !== "ADMIN_VERIFIED" && status !== "COMMUNITY_PUBLISHED" && status !== "AUTO_DISCOVERED") continue;
 
     const itemPin = String(raw.adminOverrides?.pinCode || raw.pinCode || raw.sourceData?.pinCode || "").trim();
     const itemDist = String(raw.adminOverrides?.district || raw.district || raw.sourceData?.district || "").trim().toLowerCase();
@@ -730,10 +745,41 @@ export function buildDistrictFallbackDirectory({
 }
 
 /**
- * Merges published Firestore Nearby Services (with Admin Edit Protection overrides
- * applied) + live OpenStreetMap Overpass discoveries (deduplicated by osmElementId)
- * + strictly the signed-in submitter's own private pending items.
- * Supports multi-category shops and 5/10/20 km radius filtering.
+ * Finds an existing non-archived Firestore shop matching the same normalized name,
+ * 6-digit PIN Code, and primary category so re-submitting updates the existing
+ * record instead of creating a duplicate.
+ */
+export function findMatchingExistingShop(listings = [], { name = "", pinCode = "", category = "" } = {}) {
+  const normName = String(name || "").toLowerCase().replace(/[^a-z0-9\u0980-\u09ff]+/g, " ").trim();
+  const cleanPin = String(pinCode || "").replace(/\s+/g, "").trim();
+  const cleanCat = String(category || "").trim();
+  if (!normName || !cleanPin) return null;
+
+  for (const raw of listings || []) {
+    if (!raw || raw.isArchived === true || raw.publicationStatus === "ARCHIVED") continue;
+    if (raw.published !== true) continue;
+    const itemPin = String(raw.adminOverrides?.pinCode || raw.pinCode || "").trim();
+    if (itemPin !== cleanPin) continue;
+    const itemName = String(raw.adminOverrides?.name || raw.name || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\u0980-\u09ff]+/g, " ")
+      .trim();
+    if (itemName !== normName) continue;
+    const cats = extractValidCategories(raw);
+    if (!cleanCat || cats.includes(cleanCat)) {
+      return raw;
+    }
+  }
+  return null;
+}
+
+/**
+ * Merges published Firestore Nearby Services (Admin Verified, Community Published,
+ * and Admin-published OSM records with Admin Edit Protection overrides applied)
+ * + live OpenStreetMap Overpass discoveries (deduplicated by osmElementId)
+ * + optional submitter's own private pending items.
+ * Supports case-insensitive partial search across Shop Name, Category, Village,
+ * Locality, Area, District, and PIN Code without requiring GPS.
  */
 export function filterNearbyListings({
   verifiedListings = [],
@@ -742,6 +788,7 @@ export function filterNearbyListings({
   pinCode = "",
   surroundingPins = [],
   district = "",
+  districtFilter = "ALL",
   category = "ALL",
   search = "",
   radiusKm = 5,
@@ -751,8 +798,13 @@ export function filterNearbyListings({
 } = {}) {
   const cleanPin = String(pinCode || "").trim();
   const cleanDistrict = String(district || "").trim().toLowerCase();
+  const cleanDistrictFilter =
+    districtFilter && String(districtFilter).trim().toUpperCase() !== "ALL"
+      ? String(districtFilter).trim().toLowerCase()
+      : "";
   const surroundingSet = new Set((surroundingPins || []).map((x) => (typeof x === "string" ? x : x?.pin)).filter(Boolean));
   const q = String(search || "").trim().toLowerCase();
+  const qTokens = q ? q.split(/\s+/).filter(Boolean) : [];
   const safeRadius = [5, 10, 20].includes(Number(radiusKm)) ? Number(radiusKm) : 5;
 
   const hasSelectedPoint = Boolean(selectedCoords && isValidIndiaCoordinate(selectedCoords.lat, selectedCoords.lng));
@@ -804,6 +856,7 @@ export function filterNearbyListings({
       ...raw,
       name: pick("name"),
       nameBn: pick("nameBn"),
+      ownerName: pick("ownerName"),
       categories,
       category: categories[0],
       address: pick("address"),
@@ -818,31 +871,34 @@ export function filterNearbyListings({
       notes: pick("notes"),
       lat,
       lng,
-      dataSource: pick("dataSource") || (raw.osmElementId ? "OpenStreetMap (Overpass API)" : "Guru Ji Vision Directory"),
-      approvalStatus: raw.approvalStatus || (raw.verificationStatus === "ADMIN_VERIFIED" ? "APPROVED" : raw.verificationStatus === "REJECTED" ? "REJECTED" : "PENDING"),
+      dataSource: pick("dataSource") || (raw.osmElementId ? "OpenStreetMap (Overpass API)" : "Community Directory"),
+      approvalStatus: raw.approvalStatus || (raw.verificationStatus === "ADMIN_VERIFIED" || raw.verificationStatus === "COMMUNITY_PUBLISHED" ? "APPROVED" : raw.verificationStatus === "REJECTED" ? "REJECTED" : "PENDING"),
       distanceKm: dist,
       distanceBasis: dist !== null ? refBasis : "NONE",
       sourceTag
     };
   };
 
-  // Published non-archived Firestore records (ADMIN_VERIFIED or Admin-published AUTO_DISCOVERED)
+  // Published non-archived Firestore records (ADMIN_VERIFIED, COMMUNITY_PUBLISHED, or published AUTO_DISCOVERED)
   const publishedFirestore = (verifiedListings || [])
     .filter((item) =>
       item &&
       item.published === true &&
       item.isArchived !== true &&
       item.publicationStatus !== "ARCHIVED" &&
-      (item.verificationStatus === "ADMIN_VERIFIED" || item.verificationStatus === "AUTO_DISCOVERED")
+      (item.verificationStatus === "ADMIN_VERIFIED" ||
+        item.verificationStatus === "COMMUNITY_PUBLISHED" ||
+        item.verificationStatus === "AUTO_DISCOVERED")
     )
     .map((item) => normalizeItem(item, "FIRESTORE_PUBLISHED"))
     .filter(Boolean)
     .filter((item) => {
+      // Exact PIN Code always matches even without GPS or coordinates
+      if (cleanPin && (item.pinCode === cleanPin || surroundingSet.has(item.pinCode))) return true;
       if (refCoords && item.distanceKm !== null) {
         if (item.distanceKm <= safeRadius) return true;
       }
-      if (!cleanPin && !refCoords) return true;
-      if (cleanPin && (item.pinCode === cleanPin || surroundingSet.has(item.pinCode))) return true;
+      if (!cleanPin && !hasSelectedPoint) return true;
       if (cleanDistrict && String(item.district || "").trim().toLowerCase() === cleanDistrict && item.distanceKm === null) return true;
       return false;
     });
@@ -871,17 +927,29 @@ export function filterNearbyListings({
     .filter(Boolean)
     .filter((item) => (!cleanPin || item.pinCode === cleanPin || surroundingSet.has(item.pinCode)));
 
+  const matchesDistrictFilter = (item) => {
+    if (!cleanDistrictFilter) return true;
+    const locHay = [item.district, item.area, item.locality, item.address]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return locHay.includes(cleanDistrictFilter);
+  };
+
   const matchesSearchOnly = (item) => {
+    if (!matchesDistrictFilter(item)) return false;
     if (!q) return true;
     const catLabels = (item.categories || [])
       .map((k) => NEARBY_SERVICE_CATEGORY_MAP[k])
       .filter(Boolean)
-      .flatMap((m) => [m.en, m.bn]);
+      .flatMap((m) => [m.en, m.bn, m.descEn, m.descBn]);
     const hay = [
-      item.name, item.nameBn, item.address, item.area, item.locality, item.district,
-      item.pinCode, item.phone, item.openingHours, item.notes, ...catLabels
+      item.name, item.nameBn, item.ownerName, item.address, item.area, item.locality,
+      item.district, item.state, item.pinCode, item.phone, item.openingHours, item.notes,
+      ...catLabels
     ].filter(Boolean).join(" ").toLowerCase();
-    return hay.includes(q);
+    if (hay.includes(q)) return true;
+    return qTokens.length > 1 && qTokens.every((tok) => hay.includes(tok));
   };
 
   // Per-category counts across all 6 categories (multi-category shops count in every matching category!)
@@ -903,9 +971,9 @@ export function filterNearbyListings({
 
   const combinedPublic = applyCategory(allPublicBeforeCategory)
     .sort((a, b) => {
-      const aVer = a.verificationStatus === "ADMIN_VERIFIED" ? 0 : 1;
-      const bVer = b.verificationStatus === "ADMIN_VERIFIED" ? 0 : 1;
-      if (aVer !== bVer) return aVer - bVer;
+      const rank = (s) => (s === "ADMIN_VERIFIED" ? 0 : s === "COMMUNITY_PUBLISHED" ? 1 : 2);
+      const rDiff = rank(a.verificationStatus) - rank(b.verificationStatus);
+      if (rDiff !== 0) return rDiff;
       const aDist = a.distanceKm ?? 99999;
       const bDist = b.distanceKm ?? 99999;
       if (aDist !== bDist) return aDist - bDist;

@@ -877,11 +877,11 @@ class FirebaseService {
       })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
 
     const nearbyQ = isAdmin
-      ? query(collection(this.db, "nearbyServiceListings"), limit(400))
+      ? query(collection(this.db, "nearbyServiceListings"), limit(500))
       : query(
           collection(this.db, "nearbyServiceListings"),
           where("published", "==", true),
-          limit(250)
+          limit(500)
         );
     this.setSub("nearbyServiceListings", onSnapshot(nearbyQ, (snap) => {
       onUpdate("nearbyServiceListings", mapNearbySnap(snap), true);
@@ -3074,7 +3074,7 @@ class FirebaseService {
   }
 
   async saveNearbyServiceListing(uid, submitterName, data, { isAdmin = false, editId = "", existingDoc = null } = {}) {
-    if (!this.ready || !uid) throw new Error("Sign-in required to submit a listing.");
+    if (!this.ready || !uid) throw new Error("Sign-in required to submit or update a shop.");
     const { collection, doc, addDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
     const validCats = [
       "MEDICAL_PHARMACY", "FERTILIZER_SHOP", "SEED_SHOP",
@@ -3101,36 +3101,88 @@ class FirebaseService {
     const validLat = latNum !== null && Number.isFinite(latNum) && latNum >= 6 && latNum <= 38 ? latNum : null;
     const validLng = lngNum !== null && Number.isFinite(lngNum) && lngNum >= 67 && lngNum <= 98 ? lngNum : null;
 
-    const status = isAdmin
-      ? (["ADMIN_VERIFIED", "AUTO_DISCOVERED", "PENDING_REVIEW", "REJECTED"].includes(data.verificationStatus)
-          ? data.verificationStatus
-          : "ADMIN_VERIFIED")
-      : "PENDING_REVIEW";
-    const approvalStatus = status === "ADMIN_VERIFIED" ? "APPROVED" : (status === "REJECTED" ? "REJECTED" : "PENDING");
-    const isArchived = isAdmin ? Boolean(data.isArchived) : false;
-    const published = isAdmin
-      ? (!isArchived && (status === "ADMIN_VERIFIED" || status === "AUTO_DISCOVERED") && data.published !== false)
-      : false;
-    const publicationStatus = isArchived ? "ARCHIVED" : (published ? "PUBLISHED" : "UNPUBLISHED");
-
     const cleanName = String(data.name || "").trim().slice(0, 140);
+    if (cleanName.length < 2) throw new Error("Please enter a valid shop name (at least 2 characters).");
     const cleanNameBn = String(data.nameBn || "").trim().slice(0, 180);
+    const cleanOwnerName = String(data.ownerName || "").trim().slice(0, 100);
     const cleanAddress = String(data.address || "").trim().slice(0, 280);
-    const cleanArea = String(data.area || "").trim().slice(0, 120);
-    const cleanDistrict = String(data.district || "Nadia").trim().slice(0, 80);
+    if (cleanAddress.length < 3) throw new Error("Please enter the shop's full address.");
+    const cleanArea = String(data.locality || data.area || "").trim().slice(0, 120);
+    const cleanDistrict = String(data.district || "").trim().slice(0, 80);
+    if (cleanDistrict.length < 2) throw new Error("Please enter the district name.");
     const cleanState = String(data.state || "West Bengal").trim().slice(0, 60);
     const cleanPhone = String(data.phone || "").trim().slice(0, 32);
     const cleanWebsite = String(data.website || "").trim().slice(0, 260);
     const cleanOpeningHours = String(data.openingHours || "").trim().slice(0, 140);
     const cleanNotes = String(data.notes || "").trim().slice(0, 500);
+    const cleanActorName = String(submitterName || "Contributor").trim().slice(0, 80);
+
+    // Direct authenticated user update (non-admin) — updates shop details & location only, preserving Admin/system fields
+    if (editId && !isAdmin) {
+      const userUpdatePayload = {
+        name: cleanName,
+        nameBn: cleanNameBn,
+        ownerName: cleanOwnerName,
+        category: primaryCategory,
+        categories: cleanCategories,
+        address: cleanAddress,
+        area: cleanArea,
+        locality: cleanArea,
+        district: cleanDistrict,
+        state: cleanState,
+        pinCode: cleanPin,
+        phone: cleanPhone,
+        notes: cleanNotes,
+        lat: validLat,
+        lng: validLng,
+        updatedBy: uid,
+        updatedByName: cleanActorName,
+        updatedAt: serverTimestamp()
+      };
+      await updateDoc(doc(this.db, "nearbyServiceListings", editId), userUpdatePayload);
+      await this.recordDirectoryAuditLog(uid, cleanActorName, {
+        entityType: "NEARBY_SHOP",
+        entityId: editId,
+        entityName: cleanName,
+        action: "SHOP_UPDATED",
+        pinCode: cleanPin,
+        summary: `Authenticated user updated shop details/location (${cleanDistrict}, PIN ${cleanPin}).`
+      });
+      return {
+        id: editId,
+        action: "UPDATED",
+        savedRecord: {
+          ...(existingDoc || {}),
+          ...userUpdatePayload,
+          id: editId,
+          updatedAtMs: Date.now()
+        }
+      };
+    }
+
+    const status = isAdmin
+      ? (["ADMIN_VERIFIED", "COMMUNITY_PUBLISHED", "AUTO_DISCOVERED", "PENDING_REVIEW", "REJECTED"].includes(data.verificationStatus)
+          ? data.verificationStatus
+          : "ADMIN_VERIFIED")
+      : "COMMUNITY_PUBLISHED";
+    const approvalStatus = (status === "ADMIN_VERIFIED" || status === "COMMUNITY_PUBLISHED")
+      ? "APPROVED"
+      : (status === "REJECTED" ? "REJECTED" : "PENDING");
+    const isArchived = isAdmin ? Boolean(data.isArchived) : false;
+    const published = isAdmin
+      ? (!isArchived && (status === "ADMIN_VERIFIED" || status === "COMMUNITY_PUBLISHED" || status === "AUTO_DISCOVERED") && data.published !== false)
+      : true;
+    const publicationStatus = isArchived ? "ARCHIVED" : (published ? "PUBLISHED" : "UNPUBLISHED");
 
     const base = {
       name: cleanName,
       nameBn: cleanNameBn,
+      ownerName: cleanOwnerName,
       category: primaryCategory,
       categories: cleanCategories,
       address: cleanAddress,
       area: cleanArea,
+      locality: cleanArea,
       district: cleanDistrict,
       state: cleanState,
       pinCode: cleanPin,
@@ -3142,30 +3194,30 @@ class FirebaseService {
       lng: validLng,
       verificationStatus: status,
       approvalStatus,
+      publicationStatus,
       published,
+      isArchived,
       verifiedBy: isAdmin && status === "ADMIN_VERIFIED" ? uid : "",
       lastVerifiedDate: isAdmin && status === "ADMIN_VERIFIED"
         ? String(data.lastVerifiedDate || new Date().toISOString().slice(0, 10)).slice(0, 20)
         : "",
+      updatedBy: uid,
+      updatedByName: cleanActorName,
       updatedAt: serverTimestamp()
     };
 
-    if (isAdmin) {
-      base.publicationStatus = publicationStatus;
-      base.isArchived = isArchived;
-    }
-
     if (editId) {
-      if (!isAdmin) throw new Error("Only Admins can edit existing listings.");
       // ADMIN EDIT PROTECTION: store Admin-edited fields in `adminOverrides` so future OSM syncs NEVER overwrite them!
       base.adminOverrides = {
         ...(existingDoc?.adminOverrides || {}),
         name: cleanName,
         nameBn: cleanNameBn,
+        ownerName: cleanOwnerName,
         category: primaryCategory,
         categories: cleanCategories,
         address: cleanAddress,
         area: cleanArea,
+        locality: cleanArea,
         district: cleanDistrict,
         state: cleanState,
         pinCode: cleanPin,
@@ -3178,7 +3230,7 @@ class FirebaseService {
       };
       base.sourceChanged = false;
       await updateDoc(doc(this.db, "nearbyServiceListings", editId), base);
-      await this.recordDirectoryAuditLog(uid, submitterName, {
+      await this.recordDirectoryAuditLog(uid, cleanActorName, {
         entityType: "NEARBY_SHOP",
         entityId: editId,
         entityName: base.name,
@@ -3186,46 +3238,73 @@ class FirebaseService {
         pinCode: cleanPin,
         summary: `Admin updated shop with protected overrides (${status}, ${publicationStatus}).`
       });
-    } else {
-      const createPayload = {
-        ...base,
-        dataSource: isAdmin ? "Guru Ji Vision Admin Directory" : "Community Submission",
-        submittedBy: uid,
-        submittedByName: String(submitterName || "Contributor").trim().slice(0, 80),
-        createdAt: serverTimestamp()
+      return {
+        id: editId,
+        action: "UPDATED",
+        savedRecord: {
+          ...(existingDoc || {}),
+          ...base,
+          id: editId,
+          updatedAtMs: Date.now()
+        }
       };
-      if (isAdmin) {
-        createPayload.adminOverrides = {
-          name: cleanName,
-          categories: cleanCategories,
-          address: cleanAddress,
-          district: cleanDistrict,
-          pinCode: cleanPin,
-          phone: cleanPhone,
-          website: cleanWebsite,
-          openingHours: cleanOpeningHours
-        };
-      }
-      const ref = await addDoc(collection(this.db, "nearbyServiceListings"), createPayload);
-      await this.recordDirectoryAuditLog(uid, submitterName, {
-        entityType: "NEARBY_SHOP",
-        entityId: ref.id,
-        entityName: base.name,
-        action: isAdmin ? "ADMIN_CREATED" : "SHOP_SUBMITTED",
-        pinCode: cleanPin,
-        summary: isAdmin ? `Admin added shop (${status}, ${base.district}).` : `Community submission queued as PENDING_REVIEW (${base.district}).`
-      });
     }
+
+    const createPayload = {
+      ...base,
+      dataSource: isAdmin ? "Guru Ji Vision Admin Directory" : "Community Directory",
+      submittedBy: uid,
+      submittedByName: cleanActorName,
+      createdAt: serverTimestamp()
+    };
+    if (isAdmin) {
+      createPayload.adminOverrides = {
+        name: cleanName,
+        ownerName: cleanOwnerName,
+        categories: cleanCategories,
+        address: cleanAddress,
+        area: cleanArea,
+        locality: cleanArea,
+        district: cleanDistrict,
+        pinCode: cleanPin,
+        phone: cleanPhone,
+        website: cleanWebsite,
+        openingHours: cleanOpeningHours
+      };
+    }
+    const ref = await addDoc(collection(this.db, "nearbyServiceListings"), createPayload);
+    await this.recordDirectoryAuditLog(uid, cleanActorName, {
+      entityType: "NEARBY_SHOP",
+      entityId: ref.id,
+      entityName: base.name,
+      action: isAdmin ? "ADMIN_CREATED" : "SHOP_SUBMITTED",
+      pinCode: cleanPin,
+      summary: isAdmin
+        ? `Admin added shop (${status}, ${base.district}).`
+        : `Authenticated user directly published shop (${base.district}, PIN ${cleanPin}).`
+    });
+    return {
+      id: ref.id,
+      action: "CREATED",
+      savedRecord: {
+        ...createPayload,
+        id: ref.id,
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now()
+      }
+    };
   }
 
   async verifyNearbyServiceListing(adminUid, id, { verificationStatus = "ADMIN_VERIFIED", published = true, actorName = "Admin", entityName = "", pinCode = "" } = {}) {
     if (!this.ready || !adminUid || !id) throw new Error("Admin sign-in required.");
     const { doc, updateDoc, serverTimestamp } = this.mods.fsMod;
-    const status = ["ADMIN_VERIFIED", "AUTO_DISCOVERED", "PENDING_REVIEW", "REJECTED"].includes(verificationStatus)
+    const status = ["ADMIN_VERIFIED", "COMMUNITY_PUBLISHED", "AUTO_DISCOVERED", "PENDING_REVIEW", "REJECTED"].includes(verificationStatus)
       ? verificationStatus
       : "PENDING_REVIEW";
-    const approvalStatus = status === "ADMIN_VERIFIED" ? "APPROVED" : (status === "REJECTED" ? "REJECTED" : "PENDING");
-    const pub = (status === "ADMIN_VERIFIED" || status === "AUTO_DISCOVERED") && Boolean(published);
+    const approvalStatus = (status === "ADMIN_VERIFIED" || status === "COMMUNITY_PUBLISHED")
+      ? "APPROVED"
+      : (status === "REJECTED" ? "REJECTED" : "PENDING");
+    const pub = (status === "ADMIN_VERIFIED" || status === "COMMUNITY_PUBLISHED" || status === "AUTO_DISCOVERED") && Boolean(published);
     const publicationStatus = pub ? "PUBLISHED" : "UNPUBLISHED";
     await updateDoc(doc(this.db, "nearbyServiceListings", id), {
       verificationStatus: status,

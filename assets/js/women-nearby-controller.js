@@ -17,7 +17,7 @@
 
 import { firebaseService } from "./firebase-service.js";
 import { discoverNearbyShopsDirect } from "./nearby-discovery-service.js";
-import { isValidIndiaCoordinate, validatePinCode } from "./women-nearby-data.js";
+import { findMatchingExistingShop, isValidIndiaCoordinate, validatePinCode } from "./women-nearby-data.js";
 import {
   getRetryCooldownRemainingMs,
   normalizeRadiusKm,
@@ -33,6 +33,7 @@ export function createInitialWomenNearbyState() {
     selectedCoords: null, // { lat, lng, label, basis }
     pinError: "",
     category: "ALL",
+    districtFilter: "ALL",
     search: "",
     viewMode: "LIST", // "LIST" | "MAP"
     selectedMapId: "",
@@ -41,6 +42,9 @@ export function createInitialWomenNearbyState() {
     gpsCoords: null,
     gpsStatus: "",
     showSubmitForm: false,
+    editingShopId: "",
+    editingShopDraft: null,
+    pickingLocationForForm: false,
     // Admin Nearby Services management state
     adminFilters: {
       category: "ALL",
@@ -171,11 +175,48 @@ export function bindWomenNearbyEvents({
     }
   };
 
+  const captureSubmitFormDraft = () => {
+    const nb = ensureNb();
+    const prev = nb.editingShopDraft && typeof nb.editingShopDraft === "object" ? nb.editingShopDraft : {};
+    const readVal = (id, fallback = "") => {
+      const el = document.getElementById(id);
+      return el ? el.value : fallback;
+    };
+    nb.editingShopDraft = {
+      name: readVal("wfNbName", prev.name || ""),
+      nameBn: readVal("wfNbNameBn", prev.nameBn || ""),
+      category: readVal("wfNbCategory", prev.category || ""),
+      ownerName: readVal("wfNbOwnerName", prev.ownerName || ""),
+      phone: readVal("wfNbPhone", prev.phone || ""),
+      pinCode: readVal("wfNbPin", prev.pinCode || ""),
+      address: readVal("wfNbAddress", prev.address || ""),
+      area: readVal("wfNbArea", prev.area || ""),
+      locality: readVal("wfNbArea", prev.locality || ""),
+      district: readVal("wfNbDistrict", prev.district || ""),
+      lat: readVal("wfNbLat", prev.lat ?? ""),
+      lng: readVal("wfNbLng", prev.lng ?? ""),
+      notes: readVal("wfNbNotes", prev.notes || "")
+    };
+  };
+
   // CLICK-ON-MAP LOCATION PICKER CUSTOM EVENT (dispatched by women-nearby-map.js)
   document.addEventListener("gjv-nearby-map-pick", async (ev) => {
     const detail = ev?.detail || {};
     if (!isValidIndiaCoordinate(detail.lat, detail.lng)) return;
     const nb = ensureNb();
+    if (nb.pickingLocationForForm) {
+      nb.editingShopDraft = {
+        ...(nb.editingShopDraft || {}),
+        lat: Number(detail.lat).toFixed(6),
+        lng: Number(detail.lng).toFixed(6)
+      };
+      nb.pickingLocationForForm = false;
+      nb.showSubmitForm = true;
+      renderActiveView();
+      document.querySelector('[data-wf-shop-submit-section="1"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+      showToast(`Shop location captured (${Number(detail.lat).toFixed(5)}, ${Number(detail.lng).toFixed(5)}). Click Save/Update to store in Firestore.`);
+      return;
+    }
     nb.selectedCoords = {
       lat: Number(detail.lat),
       lng: Number(detail.lng),
@@ -197,7 +238,8 @@ export function bindWomenNearbyEvents({
       "[data-farmer-zone-tab], [data-wf-quick-pin], [data-wf-nearby-clear-pin], [data-wf-nearby-view], " +
       "[data-wf-nearby-cat], [data-wf-nearby-radius], [data-wf-select-locality], " +
       "[data-wf-pick-map-location], [data-wf-clear-selected-point], [data-wf-nearby-retry], [data-wf-nearby-refresh], " +
-      "[data-wf-focus-map], [data-wf-toggle-nearby-submit], " +
+      "[data-wf-focus-map], [data-wf-toggle-nearby-submit], [data-wf-edit-shop], [data-wf-cancel-shop-edit], " +
+      "#wfNbUseGpsForShopBtn, #wfNbPickMapForShopBtn, " +
       "#wfNearbyUseGpsBtn, [data-wf-shg-quick-pin], [data-wf-toggle-shg-submit], " +
       "[data-wf-shg-view], [data-wf-focus-shg-map], " +
       "[data-open-wcms-section], #adminRunOsmSyncBtn, [data-wcms-verify-nearby], " +
@@ -240,6 +282,7 @@ export function bindWomenNearbyEvents({
       nb.activePin = "";
       nb.selectedLocality = "";
       nb.selectedCoords = null;
+      nb.districtFilter = "ALL";
       nb.pinError = "";
       nb.apiResult = null;
       nb.selectedMapId = "";
@@ -401,10 +444,100 @@ export function bindWomenNearbyEvents({
       return;
     }
 
-    // 5. Toggle contributor forms
+    // 5. Toggle contributor forms & shop edit / location picker helpers
     if (target.dataset.wfToggleNearbySubmit) {
       nb.showSubmitForm = !nb.showSubmitForm;
+      if (!nb.showSubmitForm) {
+        nb.editingShopId = "";
+        nb.editingShopDraft = null;
+        nb.pickingLocationForForm = false;
+      }
       renderActiveView();
+      if (nb.showSubmitForm) {
+        document.querySelector('[data-wf-shop-submit-section="1"]')?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+      return;
+    }
+    if (target.dataset.wfEditShop) {
+      if (!state.user) {
+        openAuthModal();
+        return;
+      }
+      const shopId = target.dataset.wfEditShop;
+      const rawItem = (state.nearbyServiceListings || []).find((x) => x.id === shopId);
+      if (!rawItem) {
+        showToast("Unable to find this shop record in the directory.", true);
+        return;
+      }
+      const item = resolveEffectiveShop(rawItem);
+      nb.editingShopId = item.id;
+      nb.editingShopDraft = {
+        name: item.name || "",
+        nameBn: item.nameBn || "",
+        category: item.category || (Array.isArray(item.categories) && item.categories[0]) || "MEDICAL_PHARMACY",
+        ownerName: item.ownerName || "",
+        phone: item.phone || "",
+        pinCode: item.pinCode || "",
+        address: item.address || "",
+        area: item.area || item.locality || "",
+        locality: item.locality || item.area || "",
+        district: item.district || "",
+        lat: isValidIndiaCoordinate(item.lat, item.lng) ? Number(item.lat).toFixed(6) : "",
+        lng: isValidIndiaCoordinate(item.lat, item.lng) ? Number(item.lng).toFixed(6) : "",
+        notes: item.notes || ""
+      };
+      nb.pickingLocationForForm = false;
+      nb.showSubmitForm = true;
+      renderActiveView();
+      document.querySelector('[data-wf-shop-submit-section="1"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    if (target.dataset.wfCancelShopEdit) {
+      nb.editingShopId = "";
+      nb.editingShopDraft = null;
+      nb.pickingLocationForForm = false;
+      nb.showSubmitForm = false;
+      renderActiveView();
+      return;
+    }
+    if (target.id === "wfNbUseGpsForShopBtn") {
+      if (typeof navigator === "undefined" || !navigator.geolocation) {
+        showToast("GPS is unavailable on this browser/device. Enter coordinates manually or pick on the map.", true);
+        return;
+      }
+      captureSubmitFormDraft();
+      showToast("Reading current GPS coordinates...");
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = Number(pos.coords.latitude);
+          const lng = Number(pos.coords.longitude);
+          if (!isValidIndiaCoordinate(lat, lng)) {
+            showToast("GPS coordinates are outside India bounds. Please pick on the map or enter manually.", true);
+            return;
+          }
+          const latStr = lat.toFixed(6);
+          const lngStr = lng.toFixed(6);
+          nb.editingShopDraft = { ...(nb.editingShopDraft || {}), lat: latStr, lng: lngStr };
+          const latEl = document.getElementById("wfNbLat");
+          const lngEl = document.getElementById("wfNbLng");
+          if (latEl) latEl.value = latStr;
+          if (lngEl) lngEl.value = lngStr;
+          showToast(`Current GPS location captured (${lat.toFixed(5)}, ${lng.toFixed(5)}).`);
+        },
+        () => {
+          showToast("GPS permission denied or unavailable. You can still submit without GPS or pick on the map.", true);
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
+      );
+      return;
+    }
+    if (target.id === "wfNbPickMapForShopBtn") {
+      captureSubmitFormDraft();
+      nb.pickingLocationForForm = true;
+      nb.viewMode = "MAP";
+      renderActiveView();
+      document.querySelector('[data-wf-nearby-map="1"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+      showToast("Click anywhere on the map to set the shop's exact coordinates.");
       return;
     }
     if (target.dataset.wfToggleShgSubmit) {
@@ -749,6 +882,11 @@ export function bindWomenNearbyEvents({
 
   document.addEventListener("change", (e) => {
     const nb = ensureNb();
+    if (e.target.id === "wfNearbyDistrictFilter") {
+      nb.districtFilter = e.target.value || "ALL";
+      renderActiveView();
+      return;
+    }
     if (e.target.id === "wfShgDistrict") {
       nb.shgDistrict = e.target.value || "ALL";
       renderActiveView();
@@ -784,37 +922,97 @@ export function bindWomenNearbyEvents({
       return;
     }
 
-    // Community Nearby Business Submission (Strictly Private PENDING_REVIEW until Admin approves)
+    // Authenticated Community Nearby Shop Create / Update (Direct Firestore Publish — No Mandatory Admin Approval)
     if (form.id === "wfNearbySubmitForm") {
       e.preventDefault();
       if (!state.user) { openAuthModal(); return; }
+      const rawLat = String(document.getElementById("wfNbLat")?.value ?? "").trim();
+      const rawLng = String(document.getElementById("wfNbLng")?.value ?? "").trim();
+      if ((rawLat && !rawLng) || (!rawLat && rawLng)) {
+        showToast("Please enter both Latitude and Longitude, or leave both blank.", true);
+        return;
+      }
+      if (rawLat && rawLng && !isValidIndiaCoordinate(rawLat, rawLng)) {
+        showToast("Please enter valid India coordinates (Latitude 6–38, Longitude 67–98) or pick on the map.", true);
+        return;
+      }
+
       await withBusySubmit(form, async () => {
         try {
           const catVal = document.getElementById("wfNbCategory")?.value;
-          await firebaseService.saveNearbyServiceListing(
+          const nameVal = document.getElementById("wfNbName")?.value || "";
+          const pinVal = document.getElementById("wfNbPin")?.value || "";
+          const areaVal = document.getElementById("wfNbArea")?.value || "";
+          const rawEditId = document.getElementById("wfNbEditId")?.value?.trim() || nb.editingShopId || "";
+
+          let editId = rawEditId;
+          let existingDoc = editId
+            ? (state.nearbyServiceListings || []).find((x) => x.id === editId) || null
+            : null;
+
+          if (!editId) {
+            const matched = findMatchingExistingShop(state.nearbyServiceListings || [], {
+              name: nameVal,
+              pinCode: pinVal,
+              category: catVal
+            });
+            if (matched && matched.id && (state.isAdmin || !(matched.adminOverrides && Object.keys(matched.adminOverrides).length > 0))) {
+              editId = matched.id;
+              existingDoc = matched;
+            }
+          } else if (!state.isAdmin && existingDoc?.adminOverrides && Object.keys(existingDoc.adminOverrides).length > 0) {
+            showToast("This shop is Admin-protected. Only an Admin can edit Admin-locked fields.", true);
+            return;
+          }
+
+          const res = await firebaseService.saveNearbyServiceListing(
             state.user.uid,
             state.userProfile?.displayName || state.user.displayName || "Contributor",
             {
-              name: document.getElementById("wfNbName")?.value,
+              name: nameVal,
               nameBn: document.getElementById("wfNbNameBn")?.value,
+              ownerName: document.getElementById("wfNbOwnerName")?.value,
               category: catVal,
               categories: catVal ? [catVal] : [],
-              pinCode: document.getElementById("wfNbPin")?.value,
+              pinCode: pinVal,
               address: document.getElementById("wfNbAddress")?.value,
-              area: document.getElementById("wfNbArea")?.value,
+              area: areaVal,
+              locality: areaVal,
               district: document.getElementById("wfNbDistrict")?.value,
               state: "West Bengal",
               phone: document.getElementById("wfNbPhone")?.value,
+              lat: rawLat ? Number(rawLat) : null,
+              lng: rawLng ? Number(rawLng) : null,
               notes: document.getElementById("wfNbNotes")?.value
             },
-            { isAdmin: false }
+            { isAdmin: Boolean(state.isAdmin), editId, existingDoc }
           );
+
+          // Immediately upsert confirmed Firestore record into local state so it appears right away
+          if (res?.savedRecord && res.savedRecord.id) {
+            const list = Array.isArray(state.nearbyServiceListings) ? [...state.nearbyServiceListings] : [];
+            const idx = list.findIndex((x) => x.id === res.savedRecord.id);
+            if (idx >= 0) {
+              list[idx] = { ...list[idx], ...res.savedRecord };
+            } else {
+              list.unshift(res.savedRecord);
+            }
+            state.nearbyServiceListings = list;
+          }
+
           form.reset();
+          nb.editingShopId = "";
+          nb.editingShopDraft = null;
+          nb.pickingLocationForForm = false;
           nb.showSubmitForm = false;
-          showToast("Submitted! Your shop stays private until reviewed & published by an Admin.");
+          showToast(
+            res?.action === "UPDATED"
+              ? "Shop details & location updated in Firestore!"
+              : "Shop saved and published immediately in the Nearby Services directory!"
+          );
           renderActiveView();
         } catch (err) {
-          showToast(err.message || "Unable to submit listing.", true);
+          showToast(err.message || "Unable to save shop listing to Firestore.", true);
         }
       });
       return;

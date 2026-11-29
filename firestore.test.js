@@ -2421,36 +2421,84 @@ test("Phase 5 Women Farmer Nearby Services & SHG Directory: contributor PENDING_
   const guestDb = testEnv.unauthenticatedContext().firestore();
   const ts = pastTime(5000);
 
-  // 1. /nearbyServiceListings — Contributor submits a local business as PENDING_REVIEW (unpublished)
+  // 1. /nearbyServiceListings — Authenticated user submits a local shop directly (COMMUNITY_PUBLISHED, no mandatory Admin approval)
   const nbRef = farmerDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1");
   await assertSucceeds(
     nbRef.set({
       name: "Kalyani Krishak Beej Bhandar",
       nameBn: "কল্যাণী কৃষক বীজ ভাণ্ডার",
+      ownerName: "Sujit Mondal",
       category: "SEED_SHOP",
+      categories: ["SEED_SHOP"],
       pinCode: "741235",
       address: "Station Road, Kalyani, Nadia",
       area: "Kalyani",
+      locality: "Kalyani",
       district: "Nadia",
       state: "West Bengal",
       phone: "9830012345",
       notes: "Certified paddy and vegetable seeds",
-      verificationStatus: "PENDING_REVIEW",
-      published: false,
+      lat: null,
+      lng: null,
+      dataSource: "Community Directory",
+      verificationStatus: "COMMUNITY_PUBLISHED",
+      approvalStatus: "APPROVED",
+      publicationStatus: "PUBLISHED",
+      published: true,
+      isArchived: false,
       submittedBy: FARMER_UID,
       submittedByName: "Rahul Das",
+      updatedBy: FARMER_UID,
+      updatedByName: "Rahul Das",
       verifiedBy: "",
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  // Submitter CAN read their own pending submission; Guest & other users CANNOT
+  // Immediately visible to submitter, other authenticated users, and guests in shared directory
   await assertSucceeds(farmerDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").get());
-  await assertFails(guestDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").get());
-  await assertFails(studentDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").get());
+  await assertSucceeds(studentDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").get());
+  await assertSucceeds(guestDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").get());
 
-  // Contributor CANNOT self-verify or publish directly
+  // Unauthenticated guest CANNOT create or update shops
+  await assertFails(
+    guestDb.collection("nearbyServiceListings").doc("nb_guest_blocked").set({
+      name: "Guest Shop",
+      category: "MEDICAL_PHARMACY",
+      pinCode: "721102",
+      address: "Chandrakona Main Road",
+      district: "Paschim Medinipur",
+      state: "West Bengal",
+      verificationStatus: "COMMUNITY_PUBLISHED",
+      published: true,
+      submittedBy: "guest",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    guestDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").update({
+      address: "Tampered Guest Address",
+      updatedAt: pastTime(1000),
+    })
+  );
+
+  // Another authenticated user CAN update shop details and location (lat/lng, address, locality)
+  await assertSucceeds(
+    studentDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").update({
+      address: "Station Road, Near Bus Stand, Kalyani, Nadia",
+      area: "Kalyani Central",
+      locality: "Kalyani Central",
+      lat: 22.9751,
+      lng: 88.4345,
+      updatedBy: STUDENT_UID,
+      updatedByName: "Alice Sen",
+      updatedAt: pastTime(2000),
+    })
+  );
+
+  // Contributor CANNOT self-mark ADMIN_VERIFIED, tamper with submittedBy, archive, or delete
   await assertFails(
     farmerDb.collection("nearbyServiceListings").doc("nb_self_verified").set({
       name: "Fake Self Verified Shop",
@@ -2470,7 +2518,10 @@ test("Phase 5 Women Farmer Nearby Services & SHG Directory: contributor PENDING_
     })
   );
   await assertFails(
-    nbRef.update({ verificationStatus: "ADMIN_VERIFIED", published: true, updatedAt: pastTime(1000) })
+    nbRef.update({ verificationStatus: "ADMIN_VERIFIED", updatedBy: FARMER_UID, updatedAt: pastTime(1000) })
+  );
+  await assertFails(
+    nbRef.update({ isArchived: true, published: false, updatedBy: FARMER_UID, updatedAt: pastTime(1000) })
   );
   await assertFails(nbRef.delete());
 
@@ -2481,6 +2532,8 @@ test("Phase 5 Women Farmer Nearby Services & SHG Directory: contributor PENDING_
       category: "SEED_SHOP",
       pinCode: "74123",
       address: "Kalyani",
+      district: "Nadia",
+      state: "West Bengal",
       verificationStatus: "ADMIN_VERIFIED",
       published: true,
       submittedBy: ADMIN_UID,
@@ -2494,6 +2547,8 @@ test("Phase 5 Women Farmer Nearby Services & SHG Directory: contributor PENDING_
       category: "INVALID_CATEGORY",
       pinCode: "741235",
       address: "Kalyani",
+      district: "Nadia",
+      state: "West Bengal",
       verificationStatus: "ADMIN_VERIFIED",
       published: true,
       submittedBy: ADMIN_UID,
@@ -2502,11 +2557,12 @@ test("Phase 5 Women Farmer Nearby Services & SHG Directory: contributor PENDING_
     })
   );
 
-  // Admin verifies & publishes -> NOW publicly readable by Guest, Student & Farmer
+  // Admin retains full privileges: verify, unpublish, and republish
   await assertSucceeds(
     adminDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").update({
       verificationStatus: "ADMIN_VERIFIED",
       approvalStatus: "APPROVED",
+      publicationStatus: "PUBLISHED",
       published: true,
       verifiedBy: ADMIN_UID,
       lat: 22.9751,
@@ -2517,10 +2573,11 @@ test("Phase 5 Women Farmer Nearby Services & SHG Directory: contributor PENDING_
   await assertSucceeds(guestDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").get());
   await assertSucceeds(studentDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").get());
 
-  // Admin can unpublish a verified shop -> Guest & other users lose public read immediately
+  // Admin can unpublish a shop -> Guest & other users lose public read immediately
   await assertSucceeds(
     adminDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").update({
       published: false,
+      publicationStatus: "UNPUBLISHED",
       approvalStatus: "APPROVED",
       updatedAt: pastTime(900),
     })
@@ -2529,6 +2586,7 @@ test("Phase 5 Women Farmer Nearby Services & SHG Directory: contributor PENDING_
   await assertSucceeds(
     adminDb.collection("nearbyServiceListings").doc("nb_kalyani_seed_1").update({
       published: true,
+      publicationStatus: "PUBLISHED",
       approvalStatus: "APPROVED",
       updatedAt: pastTime(850),
     })

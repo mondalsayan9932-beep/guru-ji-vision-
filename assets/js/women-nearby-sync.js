@@ -183,6 +183,7 @@ export function resolveEffectiveShop(doc = {}) {
     ...doc,
     name: pickStr("name"),
     nameBn: pickStr("nameBn"),
+    ownerName: pickStr("ownerName"),
     categories,
     category: primaryCategory,
     address: pickStr("address"),
