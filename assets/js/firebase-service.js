@@ -3312,7 +3312,8 @@ class FirebaseService {
   async syncOsmDiscoveredListings(adminUid, actorName, existingDocs = [], incomingOsmItems = [], {
     areaLabel = "West Bengal",
     radiusKm = 5,
-    scopeCenter = null
+    scopeCenter = null,
+    previousMeta = null
   } = {}) {
     if (!this.ready || !adminUid) throw new Error("Admin sign-in required for synchronization.");
     const { collection, doc, addDoc, setDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
@@ -3324,6 +3325,8 @@ class FirebaseService {
       scopeCenter,
       scopeRadiusKm: safeRadius
     });
+
+    let writeCount = 0;
 
     for (const item of plan.toCreate) {
       const safeDocId = item.osmElementId
@@ -3343,6 +3346,7 @@ class FirebaseService {
       } else {
         await addDoc(collection(this.db, "nearbyServiceListings"), payload);
       }
+      writeCount += 1;
     }
 
     for (const upd of plan.toUpdate) {
@@ -3350,6 +3354,7 @@ class FirebaseService {
         ...upd.patch,
         updatedAt: serverTimestamp()
       });
+      writeCount += 1;
     }
 
     for (const miss of plan.toFlagMissing) {
@@ -3357,6 +3362,7 @@ class FirebaseService {
         ...miss.patch,
         updatedAt: serverTimestamp()
       });
+      writeCount += 1;
     }
 
     const summary = plan.summary;
@@ -3373,6 +3379,7 @@ class FirebaseService {
       unchangedCount: summary.unchangedCount,
       duplicateCount: summary.duplicateCount,
       flaggedMissingCount: summary.flaggedMissingCount,
+      writeCount,
       errorMessage: "",
       startedAt: serverTimestamp(),
       completedAt: serverTimestamp(),
@@ -3380,14 +3387,24 @@ class FirebaseService {
     };
 
     const runRef = await addDoc(collection(this.db, "nearbySyncRuns"), runDoc);
+
+    // Update Firestore lastSuccessfulSyncAt ONLY after genuine Firestore listing writes succeed
+    const prevSuccessAt =
+      String(previousMeta?.lastSuccessfulSyncAt || "").trim() ||
+      (previousMeta?.lastStatus !== "FAILED" && previousMeta?.lastSyncedAt && previousMeta.lastSyncedAt !== "NOT_SYNCED_YET"
+        ? String(previousMeta.lastSyncedAt)
+        : "");
+    const effectiveSyncAt = writeCount > 0 ? syncedAtIso : prevSuccessAt;
+
     await setDoc(doc(this.db, "nearbySyncMeta", "latest"), {
-      lastSyncedAt: syncedAtIso,
-      lastSuccessfulSyncAt: syncedAtIso,
+      lastSyncedAt: effectiveSyncAt || "NOT_SYNCED_YET",
+      lastSuccessfulSyncAt: effectiveSyncAt,
       lastStatus: "SUCCESS",
       lastTriggerType: "ADMIN_MANUAL",
       lastAreaLabel: runDoc.areaLabel,
       lastDiscoveredCount: summary.discoveredCount,
       lastNewCount: summary.newCount,
+      lastWriteCount: writeCount,
       lastError: "",
       updatedAt: serverTimestamp()
     });
@@ -3398,10 +3415,10 @@ class FirebaseService {
       entityName: `OSM Sync: ${runDoc.areaLabel}`.slice(0, 160),
       action: "ADMIN_SYNC_RUN",
       pinCode: "",
-      summary: `Discovered ${summary.discoveredCount} (${summary.newCount} new, ${summary.updatedCount} updated, ${summary.duplicateCount} dup skipped, ${summary.flaggedMissingCount} flagged missing).`
+      summary: `Discovered ${summary.discoveredCount} (${summary.newCount} new, ${summary.updatedCount} updated, ${writeCount} Firestore writes, ${summary.duplicateCount} dup skipped, ${summary.flaggedMissingCount} flagged missing).`
     });
 
-    return { ...summary, syncedAtIso, runId: runRef.id };
+    return { ...summary, writeCount, syncedAtIso: effectiveSyncAt, runId: runRef.id };
   }
 
   /**

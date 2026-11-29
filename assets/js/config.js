@@ -15,9 +15,6 @@ export const FIREBASE_CONFIG = {
 
 export const FIRESTORE_DATABASE_ID = "ai-studio-android-gurujivi-641f324c-f73f-4600-a445-e4253ef6fa80";
 export const FOUNDER_EMAIL = "mondalsayan9932@gmail.com";
-// Optional custom HTTPS Discovery Proxy URL override.
-// Leave empty to use the built-in Cloudflare Pages Function at /api/nearby-services/discover.
-export const NEARBY_DISCOVERY_PROXY_URL = "";
 
 export const DEFAULT_APP_SETTINGS = {
   whatsappNumber: "+919000000000",

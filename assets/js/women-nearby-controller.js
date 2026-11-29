@@ -461,7 +461,8 @@ export function bindWomenNearbyEvents({
           {
             areaLabel,
             radiusKm: radiusVal,
-            scopeCenter: data.centerCoords || null
+            scopeCenter: data.centerCoords || null,
+            previousMeta: state.nearbySyncMeta || null
           }
         );
 

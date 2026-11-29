@@ -17,7 +17,7 @@ import { escapeHtml, safeUrl } from "./calculators.js";
 import {
   NEARBY_SERVICE_CATEGORY_MAP,
   buildDirectionsUrl,
-  buildGoogleMapsSearchUrl,
+  buildGoogleMapsDirectionsUrl,
   filterNearbyListings,
   filterShgListings,
   getSurroundingPinSuggestions,
@@ -53,7 +53,7 @@ function buildMarkerPopupHtml(item, { isShg = false, bn = false, originCoords = 
         .join(", ");
 
   const dirUrl = safeUrl(buildDirectionsUrl(item, originCoords));
-  const gmapsUrl = safeUrl(buildGoogleMapsSearchUrl(item));
+  const gmapsUrl = safeUrl(buildGoogleMapsDirectionsUrl(item, originCoords));
   const locLine = isShg
     ? [item.village || item.area, item.gramPanchayat ? `GP: ${item.gramPanchayat}` : "", item.block ? `Block: ${item.block}` : "", item.district, item.pinCode].filter(Boolean).join(", ")
     : [item.address, item.district, item.pinCode].filter(Boolean).join(", ");
@@ -66,10 +66,10 @@ function buildMarkerPopupHtml(item, { isShg = false, bn = false, originCoords = 
 
   const actionLinks = [
     gmapsUrl
-      ? `<a href="${escapeHtml(gmapsUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:5px 9px;border-radius:8px;background:#14532D;color:#fff;font-size:11px;font-weight:700;text-decoration:none;">📍 ${bn ? "Google Maps ↗" : "Google Maps ↗"}</a>`
+      ? `<a href="${escapeHtml(gmapsUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:5px 9px;border-radius:8px;background:#14532D;color:#fff;font-size:11px;font-weight:700;text-decoration:none;">🧭 ${bn ? "Google Maps দিকনির্দেশ ↗" : "Google Maps Directions ↗"}</a>`
       : "",
     dirUrl
-      ? `<a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:5px 9px;border-radius:8px;background:#ECFDF5;border:1px solid #BBF7D0;color:#14532D;font-size:11px;font-weight:700;text-decoration:none;">🧭 ${bn ? "OSM রুট ↗" : "OSM Route ↗"}</a>`
+      ? `<a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:5px 9px;border-radius:8px;background:#ECFDF5;border:1px solid #BBF7D0;color:#14532D;font-size:11px;font-weight:700;text-decoration:none;">🗺️ ${bn ? "OSM রুট ↗" : "OSM Route ↗"}</a>`
       : ""
   ].filter(Boolean);
 

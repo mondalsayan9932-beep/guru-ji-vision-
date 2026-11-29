@@ -1,4 +1,4 @@
-const CACHE_NAME = "guruji-vision-static-v29";
+const CACHE_NAME = "guruji-vision-static-v30";
 const STATIC_ASSETS = [
   "./",
   "./index.html",

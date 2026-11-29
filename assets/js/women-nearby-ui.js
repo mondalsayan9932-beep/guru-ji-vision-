@@ -23,6 +23,8 @@ import {
   SHG_GOVT_SUPPORT_OPTIONS,
   WEST_BENGAL_PIN_HUBS,
   buildDirectionsUrl,
+  buildDistrictFallbackDirectory,
+  buildGoogleMapsDirectionsUrl,
   buildGoogleMapsSearchUrl,
   buildOsmEmbedUrl,
   computePublishedNearbyCategoryCounts,
@@ -45,7 +47,7 @@ import {
   formatSyncTimestamp,
   getRetryCooldownRemainingMs,
   normalizeRadiusKm,
-  resolveLastSuccessfulSyncTimestamp
+  resolveNearbySyncTimestamps
 } from "./women-nearby-sync.js";
 
 // ----------------------------------------------------------------------------
@@ -121,15 +123,27 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
   const activeCategoryMeta = category !== "ALL" ? (NEARBY_SERVICE_CATEGORY_MAP[category] || null) : null;
 
   const directoryCounts = computePublishedNearbyCategoryCounts(state.nearbyServiceListings || []);
+  const districtFallback = buildDistrictFallbackDirectory({
+    verifiedListings: state.nearbyServiceListings || [],
+    pinCode: activePin,
+    district: resolvedDistrict,
+    maxPerCategory: 5
+  });
   const hasAreaFilter = Boolean(activePin || selectedCoords || String(search || "").trim());
 
   const postOffices = Array.isArray(apiRes?.postal?.postOffices) ? apiRes.postal.postOffices : [];
-  const lastSyncedRaw = resolveLastSuccessfulSyncTimestamp(
+  const syncTimestamps = resolveNearbySyncTimestamps(
     state.nearbySyncMeta || null,
     state.nearbyServiceListings || [],
     apiRes
   );
-  const lastSyncedLabel = formatLastSyncLabel(lastSyncedRaw, bn);
+  const lastSyncedLabel = formatLastSyncLabel(syncTimestamps.lastFirestoreSyncAt, bn);
+  const lastOverpassLabel = syncTimestamps.lastOverpassFetchAt
+    ? formatSyncTimestamp(syncTimestamps.lastOverpassFetchAt, bn)
+    : (bn ? "এখনো আনা হয়নি" : "Not fetched yet");
+  const lastCachedLabel = syncTimestamps.lastCachedRetrievalAt
+    ? formatSyncTimestamp(syncTimestamps.lastCachedRetrievalAt, bn)
+    : "";
   const overpassUnavailable = apiRes?.overpassStatus === "UNAVAILABLE" || apiRes?.overpassStatus === "CACHED_FALLBACK";
   const overpassOk = apiRes?.overpassStatus === "OK";
   const retryWaitSec = Math.ceil(getRetryCooldownRemainingMs() / 1000);
@@ -272,22 +286,35 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
                 ? `সরাসরি OpenStreetMap Overpass (${escapeHtml(apiRes.overpassMirror)}) থেকে ${apiRes.liveListings?.length || 0}টি ম্যাপ করা দোকান পাওয়া গেছে`
                 : `Direct OpenStreetMap Overpass (${escapeHtml(apiRes.overpassMirror)}) returned ${apiRes.liveListings?.length || 0} mapped shop(s) within ${radiusKm} km`}
             </span>
-            <span class="text-[10px] font-bold text-[#15803D]">${apiRes.fromCache ? (bn ? "ক্যাশ থেকে" : "Cached") : (bn ? "লাইভ" : "Live")}</span>
+            <span class="text-[10px] font-bold text-[#15803D]">
+              ${apiRes.fromCache
+                ? (bn ? `ক্যাশ থেকে (${escapeHtml(lastCachedLabel)})` : `Cached (${escapeHtml(lastCachedLabel)})`)
+                : (bn ? `লাইভ (${escapeHtml(lastOverpassLabel)})` : `Live (${escapeHtml(lastOverpassLabel)})`)}
+            </span>
           </div>
         ` : ""}
 
         ${overpassUnavailable ? `
           <div data-wf-overpass-fallback="1" class="rounded-xl bg-amber-50 border border-amber-300 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-            <div class="space-y-0.5 text-amber-950">
+            <div class="space-y-1 text-amber-950">
               <div class="font-extrabold">
                 ⚠️ ${bn
                   ? "OpenStreetMap Overpass (Primary ও Fallback) সাময়িকভাবে অনুপলব্ধ — ক্যাশ করা ও প্রকাশিত Firestore ডিরেক্টরির দোকান দেখানো হচ্ছে।"
-                  : "OpenStreetMap Overpass primary & fallback servers are temporarily unavailable — displaying cached & published Firestore directory records."}
+                  : "OpenStreetMap Overpass primary & fallback endpoints are temporarily unavailable — displaying cached & published Firestore directory records."}
               </div>
-              <div class="text-[11px] text-amber-900">
-                ${bn ? "সর্বশেষ সিঙ্ক সময়:" : "Last synchronized:"} <strong>${escapeHtml(lastSyncedLabel)}</strong>
-                ${apiRes?.liveSourceError ? ` • (${escapeHtml(apiRes.liveSourceError)})` : ""}
+              <div class="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-amber-900">
+                <span data-wf-ts-firestore="1">${bn ? "সর্বশেষ Firestore সিঙ্ক:" : "Last Firestore sync:"} <strong>${escapeHtml(lastSyncedLabel)}</strong></span>
+                <span data-wf-ts-overpass="1">${bn ? "সর্বশেষ Overpass ফেচ:" : "Last Overpass fetch:"} <strong>${escapeHtml(lastOverpassLabel)}</strong></span>
+                ${lastCachedLabel ? `<span data-wf-ts-cache="1">${bn ? "ক্যাশ থেকে প্রাপ্ত:" : "Cached data retrieved:"} <strong>${escapeHtml(lastCachedLabel)}</strong></span>` : ""}
               </div>
+              ${districtFallback.totalVerifiedInDistrict > 0 ? `
+                <div class="text-[11px] font-bold text-[#14532D]">
+                  ✓ ${bn
+                    ? `${escapeHtml(districtFallback.district || "জেলা")} ফলব্যাক ডিরেক্টরিতে ${districtFallback.totalVerifiedInDistrict}টি যাচাইকৃত দোকান উপলব্ধ।`
+                    : `${districtFallback.totalVerifiedInDistrict} verified Firestore record(s) available in ${escapeHtml(districtFallback.district || "this area")} fallback directory.`}
+                </div>
+              ` : ""}
+              ${apiRes?.liveSourceError ? `<div class="text-[10px] text-amber-800">${escapeHtml(apiRes.liveSourceError)}</div>` : ""}
             </div>
             <button
               type="button"
@@ -317,9 +344,10 @@ export function renderNearbyServicesView(state, lang = "EN", { dashboardContext 
                 ${apiRes?.postal ? ` • ${escapeHtml(apiRes.postal.district || "")}, ${escapeHtml(apiRes.postal.state || "")}` : ""}
                 ${selectedLocality ? ` • ${bn ? "এলাকা:" : "Locality:"} ${escapeHtml(selectedLocality)}` : ""}
               </div>
-              <div class="text-[11px] text-[#496052]">
-                ${bn ? "সর্বশেষ আপডেট:" : "Last sync:"} <strong>${escapeHtml(lastSyncedLabel)}</strong>
-                ${apiRes?.fromCache ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 text-[#14532D] font-bold">Cached</span>` : ""}
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#496052]">
+                <span data-wf-ts-overpass="1">${bn ? "Overpass ফেচ:" : "Overpass fetch:"} <strong>${escapeHtml(lastOverpassLabel)}</strong></span>
+                <span data-wf-ts-firestore="1">${bn ? "Firestore সিঙ্ক:" : "Firestore sync:"} <strong>${escapeHtml(lastSyncedLabel)}</strong></span>
+                ${lastCachedLabel ? `<span data-wf-ts-cache="1" class="px-1.5 py-0.5 rounded bg-emerald-100 text-[#14532D] font-bold">${bn ? "ক্যাশ:" : "Cached:"} ${escapeHtml(lastCachedLabel)}</span>` : ""}
               </div>
             </div>
 
@@ -628,6 +656,7 @@ function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
     ? item.categories
     : [item.category].filter(Boolean);
   const hasCoords = isValidIndiaCoordinate(item.lat, item.lng);
+  const gmapsDirUrl = safeUrl(buildGoogleMapsDirectionsUrl(item, originCoords));
   const gmapsUrl = safeUrl(buildGoogleMapsSearchUrl(item));
   const dirUrl = hasCoords ? safeUrl(buildDirectionsUrl(item, originCoords)) : "";
   const websiteUrl = item.website ? safeUrl(item.website) : "";
@@ -748,20 +777,22 @@ function renderNearbyBusinessCard(item, bn, viewMode, originCoords) {
       </div>
 
       <div class="flex flex-wrap gap-2 pt-2 border-t border-[#EDF4EE]">
+        ${gmapsDirUrl ? `
+          <a href="${escapeHtml(gmapsDirUrl)}" data-wf-google-maps-dir="1" target="_blank" rel="noopener noreferrer" class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
+            🧭 ${bn ? "Google Maps দিকনির্দেশ ↗" : "Google Maps Directions ↗"}
+          </a>
+        ` : ""}
         ${gmapsUrl ? `
-          <a href="${escapeHtml(gmapsUrl)}" data-wf-google-maps-link="1" target="_blank" rel="noopener noreferrer" class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
-            📍 ${bn ? "Google Maps ↗" : "Google Maps ↗"}
+          <a href="${escapeHtml(gmapsUrl)}" data-wf-google-maps-link="1" target="_blank" rel="noopener noreferrer" class="min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
+            📍 ${bn ? "Maps দেখুন ↗" : "View Map ↗"}
           </a>
         ` : ""}
         ${hasCoords && dirUrl ? `
-          <a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" class="min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
-            🧭 ${bn ? "OSM রুট ↗" : "OSM Route ↗"}
-          </a>
           <button type="button" data-wf-focus-map="${escapeHtml(item.id || "")}" class="min-h-[40px] px-3 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-xs font-extrabold">
             🗺️ ${viewMode === "MAP" ? (bn ? "ম্যাপে দেখুন" : "Focus Map") : (bn ? "ম্যাপ" : "Map")}
           </button>
         ` : ""}
-        ${!gmapsUrl && !dirUrl ? `
+        ${!gmapsDirUrl && !gmapsUrl && !dirUrl ? `
           <span class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-bold">
             🗺️ ${bn ? "ম্যাপ / দিকনির্দেশ: সঠিক স্থানাঙ্ক বা ঠিকানা উপলব্ধ নয়" : "Map &amp; Directions: Not available"}
           </span>

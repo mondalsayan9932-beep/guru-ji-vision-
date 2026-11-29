@@ -734,12 +734,16 @@ export async function discoverNearbyShopsDirect({
           centerCoords: centerCoords || staleCached.centerCoords,
           overpassStatus: "CACHED_FALLBACK",
           fromCache: true,
+          lastOverpassFetchAt: staleCached.lastOverpassFetchAt || staleCached.syncedAt || null,
+          cachedRetrievedAt: staleCached.cachedRetrievedAt || new Date().toISOString(),
           overpassAttempts: overpassRes.attempts,
           liveSourceError: overpassRes.error,
           retryAfterSec: overpassRes.retryAfterSec
         };
       }
     }
+
+    const lastOverpassFetchAt = overpassRes.overpassStatus === "OK" ? overpassRes.syncedAt : null;
 
     const result = {
       ok: true,
@@ -762,7 +766,10 @@ export async function discoverNearbyShopsDirect({
       overpassMirror: overpassRes.endpointUsed || "",
       overpassAttempts: overpassRes.attempts || [],
       fromCache: false,
-      syncedAt: overpassRes.syncedAt,
+      syncedAt: lastOverpassFetchAt,
+      lastOverpassFetchAt,
+      cachedAt: null,
+      cachedRetrievedAt: null,
       retryAfterSec: overpassRes.retryAfterSec || 0,
       liveSourceError: overpassRes.error || ""
     };

@@ -272,14 +272,15 @@ export function formatSyncTimestamp(ts, bn = false) {
 }
 
 /**
- * Resolves the latest VALID successful synchronization timestamp from:
+ * Resolves the latest VALID successful FIRESTORE synchronization timestamp strictly from:
  *  1. `nearbySyncMeta.lastSuccessfulSyncAt` (strictly preserved across failed runs)
  *  2. `nearbySyncMeta.lastSyncedAt` ONLY when `lastStatus !== "FAILED"`
- *  3. `apiResult.syncedAt` ONLY when Overpass returned OK or CACHED_FALLBACK
- *  4. Latest `lastSyncedAt` / `sourceUpdatedAt` across synced Firestore listings
- * Returns an ISO string or `null` if no successful synchronization has ever occurred.
+ *  3. Latest `lastSyncedAt` across real Firestore-stored `nearbyServiceListings`
+ *
+ * NEVER uses cached UI retrieval time or transient browser-only Overpass fetches
+ * as a Firestore synchronization timestamp.
  */
-export function resolveLastSuccessfulSyncTimestamp(nearbySyncMeta = null, nearbyServiceListings = [], apiResult = null) {
+export function resolveLastSuccessfulSyncTimestamp(nearbySyncMeta = null, nearbyServiceListings = []) {
   const candidates = [];
   const pushIfValid = (val) => {
     const d = parseValidSyncDate(val);
@@ -293,14 +294,11 @@ export function resolveLastSuccessfulSyncTimestamp(nearbySyncMeta = null, nearby
     }
   }
 
-  if (apiResult && (apiResult.overpassStatus === "OK" || apiResult.overpassStatus === "CACHED_FALLBACK")) {
-    pushIfValid(apiResult.syncedAt);
-  }
-
   for (const item of nearbyServiceListings || []) {
     if (!item || typeof item !== "object") continue;
+    // Only count records that came from Firestore (exclude transient client-only OSM rows)
+    if (item.sourceTag === "LIVE_OSM" || String(item.id || "").startsWith("osm-")) continue;
     pushIfValid(item.lastSyncedAt);
-    pushIfValid(item.sourceUpdatedAt);
   }
 
   if (!candidates.length) return null;
@@ -308,8 +306,45 @@ export function resolveLastSuccessfulSyncTimestamp(nearbySyncMeta = null, nearby
 }
 
 /**
+ * Distinctly resolves all three operational timestamps for transparent UI display:
+ *  1. `lastFirestoreSyncAt`: Last genuine Firestore write sync (never updated by cache display).
+ *  2. `lastOverpassFetchAt`: Last successful live Overpass API fetch (null if never succeeded).
+ *  3. `lastCachedRetrievalAt`: Timestamp when cached data was retrieved (only when served from cache).
+ */
+export function resolveNearbySyncTimestamps(nearbySyncMeta = null, nearbyServiceListings = [], apiResult = null) {
+  const lastFirestoreSyncAt = resolveLastSuccessfulSyncTimestamp(nearbySyncMeta, nearbyServiceListings);
+
+  let lastOverpassFetchAt = null;
+  if (apiResult) {
+    const overpassCandidate =
+      apiResult.lastOverpassFetchAt ||
+      (apiResult.overpassStatus === "OK" || apiResult.overpassStatus === "CACHED_FALLBACK"
+        ? apiResult.syncedAt
+        : null);
+    const parsedOverpass = parseValidSyncDate(overpassCandidate);
+    if (parsedOverpass) {
+      lastOverpassFetchAt = parsedOverpass.toISOString();
+    }
+  }
+
+  let lastCachedRetrievalAt = null;
+  if (apiResult?.fromCache === true) {
+    const parsedCache = parseValidSyncDate(apiResult.cachedRetrievedAt || apiResult.cachedAt);
+    if (parsedCache) {
+      lastCachedRetrievalAt = parsedCache.toISOString();
+    }
+  }
+
+  return {
+    lastFirestoreSyncAt,
+    lastOverpassFetchAt,
+    lastCachedRetrievalAt
+  };
+}
+
+/**
  * Formats the Last Synchronized label cleanly:
- *  - Shows actual formatted date/time whenever a valid last-sync timestamp exists.
+ *  - Shows actual formatted local date/time whenever a valid last-sync timestamp exists.
  *  - Shows "Not synchronized yet" (NEVER "Not Available") if no successful sync has ever occurred.
  */
 export function formatLastSyncLabel(ts, bn = false) {
@@ -721,9 +756,15 @@ export function buildAreaCacheKey({ pinCode = "", lat = null, lng = null, locali
 
 export function getCachedAreaLookup(key, nowMs = Date.now()) {
   if (!key) return null;
+  const retrievedIso = new Date(nowMs).toISOString();
   const mem = memoryAreaCache.get(key);
   if (mem && nowMs - mem.savedAt <= AREA_CACHE_TTL_MS) {
-    return { ...mem.data, fromCache: true, cachedAt: new Date(mem.savedAt).toISOString() };
+    return {
+      ...mem.data,
+      fromCache: true,
+      cachedAt: new Date(mem.savedAt).toISOString(),
+      cachedRetrievedAt: retrievedIso
+    };
   }
   try {
     if (typeof sessionStorage !== "undefined") {
@@ -732,7 +773,12 @@ export function getCachedAreaLookup(key, nowMs = Date.now()) {
         const parsed = JSON.parse(raw);
         if (parsed && nowMs - Number(parsed.savedAt || 0) <= AREA_CACHE_TTL_MS) {
           memoryAreaCache.set(key, parsed);
-          return { ...parsed.data, fromCache: true, cachedAt: new Date(parsed.savedAt).toISOString() };
+          return {
+            ...parsed.data,
+            fromCache: true,
+            cachedAt: new Date(parsed.savedAt).toISOString(),
+            cachedRetrievedAt: retrievedIso
+          };
         }
       }
     }
@@ -740,11 +786,17 @@ export function getCachedAreaLookup(key, nowMs = Date.now()) {
   return null;
 }
 
-export function getStaleCachedAreaLookup(key) {
+export function getStaleCachedAreaLookup(key, nowMs = Date.now()) {
   if (!key) return null;
+  const retrievedIso = new Date(nowMs).toISOString();
   const mem = memoryAreaCache.get(key);
   if (mem && mem.data) {
-    return { ...mem.data, fromCache: true, cachedAt: new Date(mem.savedAt).toISOString() };
+    return {
+      ...mem.data,
+      fromCache: true,
+      cachedAt: new Date(mem.savedAt).toISOString(),
+      cachedRetrievedAt: retrievedIso
+    };
   }
   try {
     if (typeof sessionStorage !== "undefined") {
@@ -753,7 +805,12 @@ export function getStaleCachedAreaLookup(key) {
         const parsed = JSON.parse(raw);
         if (parsed && parsed.data) {
           memoryAreaCache.set(key, parsed);
-          return { ...parsed.data, fromCache: true, cachedAt: new Date(parsed.savedAt).toISOString() };
+          return {
+            ...parsed.data,
+            fromCache: true,
+            cachedAt: new Date(parsed.savedAt).toISOString(),
+            cachedRetrievedAt: retrievedIso
+          };
         }
       }
     }

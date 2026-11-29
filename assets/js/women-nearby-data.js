@@ -98,6 +98,19 @@ export const WEST_BENGAL_PIN_HUBS = [
   { pin: "711101", areaEn: "Howrah Sadar, Howrah", areaBn: "হাওড়া সদর, হাওড়া", district: "Howrah", nearby: ["711102", "711103", "711302", "711316"] }
 ];
 
+// Additional verified Indian agricultural district postal reference hubs (NO fabricated businesses)
+export const INDIA_DISTRICT_FALLBACK_HUBS = [
+  ...WEST_BENGAL_PIN_HUBS.map((h) => ({ ...h, state: "West Bengal" })),
+  { pin: "800001", areaEn: "Patna, Bihar", areaBn: "পাটনা, বিহার", district: "Patna", state: "Bihar", nearby: ["800002", "800004", "800020"] },
+  { pin: "834001", areaEn: "Ranchi, Jharkhand", areaBn: "রাঁচি, ঝাড়খণ্ড", district: "Ranchi", state: "Jharkhand", nearby: ["834002", "834004", "834008"] },
+  { pin: "751001", areaEn: "Bhubaneswar, Khordha", areaBn: "ভুবনেশ্বর, ওড়িশা", district: "Khordha", state: "Odisha", nearby: ["751002", "751003", "751012"] },
+  { pin: "781001", areaEn: "Guwahati, Kamrup Metro", areaBn: "গুয়াহাটি, আসাম", district: "Kamrup Metro", state: "Assam", nearby: ["781003", "781005", "781007"] },
+  { pin: "226001", areaEn: "Lucknow, Uttar Pradesh", areaBn: "লখনউ, উত্তর প্রদেশ", district: "Lucknow", state: "Uttar Pradesh", nearby: ["226002", "226003", "226010"] },
+  { pin: "422001", areaEn: "Nashik, Maharashtra", areaBn: "নাসিক, মহারাষ্ট্র", district: "Maharashtra", state: "Maharashtra", nearby: ["422002", "422003", "422005"] },
+  { pin: "141001", areaEn: "Ludhiana, Punjab", areaBn: "লুধিয়ানা, পাঞ্জাব", district: "Ludhiana", state: "Punjab", nearby: ["141002", "141003", "141004"] },
+  { pin: "302001", areaEn: "Jaipur, Rajasthan", areaBn: "জয়পুর, রাজস্থান", district: "Jaipur", state: "Rajasthan", nearby: ["302002", "302004", "302015"] }
+];
+
 export const SHG_ACTIVITY_TAGS = [
   { key: "VEGETABLE_HORTICULTURE", en: "Vegetable & Horticulture Farming", bn: "সবজি ও উদ্যান চাষ" },
   { key: "ORGANIC_VERMICOMPOST", en: "Organic Farming & Vermicompost", bn: "জৈব চাষ ও কেঁচো সার" },
@@ -295,6 +308,37 @@ export function buildGoogleMapsSearchUrl(item = {}) {
   const parts = [item.name || item.shgName, validAddr, loc, dist, pin].map((p) => String(p || "").trim()).filter(Boolean);
   if (!parts.length) return "";
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parts.join(", "))}`;
+}
+
+/**
+ * Builds a free Google Maps Directions URL using actual verified coordinates
+ * or verified address (`https://www.google.com/maps/dir/?api=1&destination=...`).
+ * Includes `&origin=...` only when valid origin coordinates exist.
+ * Returns "" when neither coordinates nor verified address exist (never fabricates).
+ */
+export function buildGoogleMapsDirectionsUrl(item = {}, originCoords = null) {
+  if (!item || typeof item !== "object") return "";
+  let destination = "";
+  if (isValidIndiaCoordinate(item.lat, item.lng)) {
+    destination = `${Number(item.lat).toFixed(6)},${Number(item.lng).toFixed(6)}`;
+  } else {
+    const cleanAddr = String(item.address || "").trim();
+    const validAddr = cleanAddr && !/not available/i.test(cleanAddr) ? cleanAddr : "";
+    const loc = String(item.locality || item.village || item.area || "").trim();
+    const dist = String(item.district || "").trim();
+    const pin = /^[1-9][0-9]{5}$/.test(String(item.pinCode || "").trim()) ? String(item.pinCode).trim() : "";
+    if (!validAddr && !loc && !pin) return "";
+    destination = [item.name || item.shgName, validAddr, loc, dist, pin]
+      .map((p) => String(p || "").trim())
+      .filter(Boolean)
+      .join(", ");
+  }
+  if (!destination) return "";
+  const originParam =
+    originCoords && isValidIndiaCoordinate(originCoords.lat, originCoords.lng)
+      ? `&origin=${encodeURIComponent(`${Number(originCoords.lat).toFixed(6)},${Number(originCoords.lng).toFixed(6)}`)}`
+      : "";
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}${originParam}`;
 }
 
 /**
@@ -610,6 +654,78 @@ export function computePublishedNearbyCategoryCounts(allListings = []) {
     totalNewDiscoveries,
     totalArchived,
     totalDirectory
+  };
+}
+
+/**
+ * Builds a structured district-specific fallback directory strictly from REAL,
+ * verified/published Firestore records matching the active PIN, district postal hubs,
+ * or verified district name.
+ *
+ * ZERO FABRICATION:
+ * - Never invents placeholder shops, phone numbers, addresses, coordinates, or hours.
+ * - Returns up to `maxPerCategory` (default 5) real verified shops per category ONLY
+ *   when that many genuine verified records actually exist in Firestore.
+ */
+export function buildDistrictFallbackDirectory({
+  verifiedListings = [],
+  pinCode = "",
+  district = "",
+  maxPerCategory = 5
+} = {}) {
+  const cleanPin = String(pinCode || "").trim();
+  const matchedHub = INDIA_DISTRICT_FALLBACK_HUBS.find(
+    (h) => h.pin === cleanPin || (Array.isArray(h.nearby) && h.nearby.includes(cleanPin))
+  );
+  const resolvedDistrict = String(district || matchedHub?.district || "").trim();
+  const normDistrict = resolvedDistrict.toLowerCase();
+  const hubPins = new Set(
+    matchedHub ? [matchedHub.pin, ...(matchedHub.nearby || [])] : cleanPin ? [cleanPin] : []
+  );
+
+  const byCategory = Object.fromEntries(NEARBY_SERVICE_CATEGORY_KEYS.map((k) => [k, []]));
+  const seenIds = new Set();
+  const seenOsmIds = new Set();
+  let totalVerifiedInDistrict = 0;
+
+  for (const raw of verifiedListings || []) {
+    if (!raw || raw.isArchived === true || raw.publicationStatus === "ARCHIVED") continue;
+    if (raw.published !== true || raw.publicationStatus === "UNPUBLISHED") continue;
+    const status = String(raw.verificationStatus || "").toUpperCase();
+    if (status !== "ADMIN_VERIFIED" && status !== "AUTO_DISCOVERED") continue;
+
+    const itemPin = String(raw.adminOverrides?.pinCode || raw.pinCode || raw.sourceData?.pinCode || "").trim();
+    const itemDist = String(raw.adminOverrides?.district || raw.district || raw.sourceData?.district || "").trim().toLowerCase();
+
+    const pinMatch = Boolean(cleanPin && (itemPin === cleanPin || hubPins.has(itemPin)));
+    const distMatch = Boolean(normDistrict && itemDist && itemDist === normDistrict);
+    if ((cleanPin || normDistrict) && !pinMatch && !distMatch) continue;
+
+    const docId = raw.id ? String(raw.id) : "";
+    if (docId && seenIds.has(docId)) continue;
+    const osmId = raw.osmElementId ? String(raw.osmElementId).trim() : "";
+    if (osmId && seenOsmIds.has(osmId)) continue;
+    if (docId) seenIds.add(docId);
+    if (osmId) seenOsmIds.add(osmId);
+
+    const cats = extractValidCategories(raw);
+    if (!cats.length) continue;
+
+    totalVerifiedInDistrict += 1;
+    for (const catKey of cats) {
+      if (byCategory[catKey] && byCategory[catKey].length < maxPerCategory) {
+        byCategory[catKey].push(raw);
+      }
+    }
+  }
+
+  return {
+    district: resolvedDistrict,
+    pinCode: cleanPin,
+    hub: matchedHub || null,
+    byCategory,
+    countsByCategory: Object.fromEntries(NEARBY_SERVICE_CATEGORY_KEYS.map((k) => [k, byCategory[k].length])),
+    totalVerifiedInDistrict
   };
 }
 
