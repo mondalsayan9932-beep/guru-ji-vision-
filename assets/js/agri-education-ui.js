@@ -1255,14 +1255,24 @@ export function renderAgriEducationView(state) {
   const bookmarks = getBookmarkSets(state);
   const totalSaved = bookmarks.notes.size + bookmarks.mcqs.size + bookmarks.syllabi.size + bookmarks.videos.size + bookmarks.resources.size;
 
+  const EDU_TAB_ICONS = {
+    materials: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>`,
+    videos: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>`,
+    quiz: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
+    pyq: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
+    syllabus: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>`,
+    resources: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`,
+    saved: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>`
+  };
+
   const tabs = [
-    ["materials", bn ? `নোটস (${allMaterials.length})` : `Notes (${allMaterials.length})`],
-    ["videos", bn ? `ভিডিও (${videosCount})` : `Videos (${videosCount})`],
-    ["quiz", bn ? `MCQ ও মক টেস্ট (${allQuizzes.length})` : `MCQs & Tests (${allQuizzes.length})`],
-    ["pyq", bn ? `PYQ পেপার (${pyqsCount})` : `PYQ Papers (${pyqsCount})`],
-    ["syllabus", bn ? `সিলেবাস (${allSyllabi.length})` : `Syllabus (${allSyllabi.length})`],
-    ["resources", bn ? `রিসোর্স (${approvedResourcesCount})` : `Resources (${approvedResourcesCount})`],
-    ["saved", bn ? `সংরক্ষিত (${totalSaved})` : `Saved (${totalSaved})`]
+    { key: "materials", label: bn ? "নোটস" : "Notes", count: allMaterials.length, icon: EDU_TAB_ICONS.materials },
+    { key: "videos", label: bn ? "ভিডিও" : "Videos", count: videosCount, icon: EDU_TAB_ICONS.videos },
+    { key: "quiz", label: bn ? "MCQ ও মক টেস্ট" : "MCQs & Tests", count: allQuizzes.length, icon: EDU_TAB_ICONS.quiz },
+    { key: "pyq", label: bn ? "PYQ পেপার" : "PYQ Papers", count: pyqsCount, icon: EDU_TAB_ICONS.pyq },
+    { key: "syllabus", label: bn ? "সিলেবাস" : "Syllabus", count: allSyllabi.length, icon: EDU_TAB_ICONS.syllabus },
+    { key: "resources", label: bn ? "রিসোর্স" : "Resources", count: approvedResourcesCount, icon: EDU_TAB_ICONS.resources },
+    { key: "saved", label: bn ? "সংরক্ষিত" : "Saved", count: totalSaved, icon: EDU_TAB_ICONS.saved }
   ];
 
   return `
@@ -1299,22 +1309,25 @@ export function renderAgriEducationView(state) {
       <!-- Continue Learning Banner -->
       ${renderContinueLearningBar(bookmarks.progress, bn)}
 
-      <!-- Primary Education Tabs -->
-      <nav class="flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-[#EDF4EE] p-1.5 rounded-2xl border border-[#D9EAE0]" aria-label="Agriculture Education Navigation">
-        ${tabs.map(([key, label]) => `
-          <button type="button" data-student-sub="${key}" class="shrink-0 min-h-[42px] px-4 py-2 rounded-xl text-xs font-extrabold transition-colors ${
-            sub === key ? "bg-[#14532D] text-white shadow-sm" : "text-[#14532D] hover:bg-white/70"
-          }">${escapeHtml(label)}</button>
-        `).join("")}
+      <!-- Primary Education Tabs (Unified Sample 1 Floating Pill Dock) -->
+      <nav class="zn-tab-bar zn-tab-bar-wrap no-scrollbar" aria-label="Agriculture Education Navigation">
+        ${tabs.map((t) => {
+          const isActive = sub === t.key;
+          return `
+            <button type="button" data-student-sub="${t.key}" aria-current="${isActive ? "page" : "false"}" class="zn-tab-btn ${isActive ? "is-active" : ""}">
+              ${t.icon}
+              <span>${escapeHtml(t.label)}</span>
+              <span class="zn-tab-count">${t.count}</span>
+            </button>
+          `;
+        }).join("")}
       </nav>
 
       <!-- Shared Semester Filter Bar (Notes, Videos, MCQ & Syllabus) -->
       ${(sub === "materials" || sub === "videos" || sub === "quiz" || sub === "syllabus") ? `
         <div class="gv-card p-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           ${[0, 1, 2, 3, 4, 5, 6, 7, 8].map((sem) => `
-            <button type="button" data-student-sem="${sem}" class="shrink-0 min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors ${
-              state.studentSemester === sem ? "bg-[#14532D] text-white" : "bg-[#EDF4EE] text-[#14532D] hover:bg-[#D8F3DC]"
-            }">${sem === 0 ? (bn ? "সব সেমিস্টার" : "All Semesters") : `Sem ${sem}`}</button>
+            <button type="button" data-student-sem="${sem}" class="zn-chip-btn ${state.studentSemester === sem ? "is-active" : ""}">${sem === 0 ? (bn ? "সব সেমিস্টার" : "All Semesters") : `Sem ${sem}`}</button>
           `).join("")}
         </div>
       ` : ""}

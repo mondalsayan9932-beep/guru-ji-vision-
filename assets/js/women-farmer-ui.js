@@ -53,6 +53,19 @@ function resolveLang(state) {
   return state.lang === "bn" ? "BN" : "EN";
 }
 
+const WF_NAV_ICONS = {
+  schemes: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/></svg>`,
+  videos: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>`,
+  learning: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>`,
+  nearby: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>`,
+  shg: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+  enterprise: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>`,
+  dashboard: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/></svg>`,
+  discussion: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>`,
+  rights: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
+  chevron: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>`
+};
+
 function renderBilingualBar(lang) {
   return `
     <div class="inline-flex items-center gap-1 bg-white/15 border border-white/25 p-1 rounded-xl shrink-0" role="group" aria-label="Language Switcher">
@@ -117,90 +130,120 @@ function renderDashboardSubView(state, lang, stats) {
 
   return `
     <div class="space-y-6">
-      <!-- Quick KPI Strip -->
+      <!-- Quick KPI Navigation Strip -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <button type="button" data-wf-tab="schemes" class="gv-card p-3.5 text-left hover:border-[#15803D] transition-colors">
-          <div class="text-[11px] font-bold text-[#496052]">${bn ? "নারীদের যোগ্য প্রকল্প" : "Women-Eligible Schemes"}</div>
-          <div class="text-xl font-extrabold text-[#14532D] mt-0.5">${stats.totalEligibleSchemes}</div>
-          <div class="text-[10px] text-[#15803D] font-bold">${bn ? `${stats.dedicatedSchemes}টি বিশেষ নারী প্রকল্প` : `${stats.dedicatedSchemes} Women-Dedicated`}</div>
+        <button type="button" data-wf-tab="schemes" class="zn-area-card min-h-[104px] group">
+          <div class="flex items-center justify-between gap-2">
+            <span class="w-9 h-9 rounded-xl bg-[#ECFDF5] border border-[#CFF3DC] text-[#15803D] flex items-center justify-center">${WF_NAV_ICONS.schemes}</span>
+            <span class="text-xl font-extrabold text-[#14532D]">${stats.totalEligibleSchemes}</span>
+          </div>
+          <div>
+            <div class="text-xs font-extrabold text-[#0F172A] group-hover:text-[#14532D]">${bn ? "নারীদের যোগ্য প্রকল্প" : "Women-Eligible Schemes"}</div>
+            <div class="text-[10px] text-[#15803D] font-bold mt-0.5">${bn ? `${stats.dedicatedSchemes}টি বিশেষ নারী প্রকল্প` : `${stats.dedicatedSchemes} Women-Dedicated`}</div>
+          </div>
         </button>
-        <button type="button" data-wf-tab="discussion" class="gv-card p-3.5 text-left hover:border-[#15803D] transition-colors">
-          <div class="text-[11px] font-bold text-[#496052]">${bn ? "আলোচনা ও প্রশ্নোত্তর" : "Discussion Posts"}</div>
-          <div class="text-xl font-extrabold text-[#14532D] mt-0.5">${stats.discussionCount}</div>
-          <div class="text-[10px] text-[#15803D] font-bold">${bn ? "১১টি কৃষি বিষয়" : "11 Farming Topics"}</div>
+        <button type="button" data-wf-tab="discussion" class="zn-area-card min-h-[104px] group">
+          <div class="flex items-center justify-between gap-2">
+            <span class="w-9 h-9 rounded-xl bg-[#ECFDF5] border border-[#CFF3DC] text-[#15803D] flex items-center justify-center">${WF_NAV_ICONS.discussion}</span>
+            <span class="text-xl font-extrabold text-[#14532D]">${stats.discussionCount}</span>
+          </div>
+          <div>
+            <div class="text-xs font-extrabold text-[#0F172A] group-hover:text-[#14532D]">${bn ? "আলোচনা ও প্রশ্নোত্তর" : "Discussion Posts"}</div>
+            <div class="text-[10px] text-[#15803D] font-bold mt-0.5">${bn ? "১১টি কৃষি বিষয়" : "11 Farming Topics"}</div>
+          </div>
         </button>
-        <button type="button" data-wf-tab="rights" class="gv-card p-3.5 text-left hover:border-[#15803D] transition-colors">
-          <div class="text-[11px] font-bold text-[#496052]">${bn ? "সরকারি হেল্পলাইন" : "Official Helplines"}</div>
-          <div class="text-xl font-extrabold text-[#14532D] mt-0.5">${WOMEN_OFFICIAL_HELPLINES.length}</div>
-          <div class="text-[10px] text-[#15803D] font-bold">1800-180-1551 • 181 • 15100</div>
+        <button type="button" data-wf-tab="rights" class="zn-area-card min-h-[104px] group">
+          <div class="flex items-center justify-between gap-2">
+            <span class="w-9 h-9 rounded-xl bg-[#ECFDF5] border border-[#CFF3DC] text-[#15803D] flex items-center justify-center">${WF_NAV_ICONS.rights}</span>
+            <span class="text-xl font-extrabold text-[#14532D]">${WOMEN_OFFICIAL_HELPLINES.length}</span>
+          </div>
+          <div>
+            <div class="text-xs font-extrabold text-[#0F172A] group-hover:text-[#14532D]">${bn ? "সরকারি হেল্পলাইন" : "Official Helplines"}</div>
+            <div class="text-[10px] text-[#15803D] font-bold mt-0.5">1800-180-1551 • 181 • 15100</div>
+          </div>
         </button>
-        <div class="gv-card p-3.5 text-left">
-          <div class="text-[11px] font-bold text-[#496052]">${bn ? "সাহায্য বিভাগ" : "Support Areas"}</div>
-          <div class="text-xl font-extrabold text-[#14532D] mt-0.5">${WOMEN_FARMER_DASHBOARD_AREAS.length}</div>
-          <div class="text-[10px] text-[#15803D] font-bold">${bn ? "বাংলা ও English" : "Bilingual EN & BN"}</div>
+        <div class="zn-area-card min-h-[104px]">
+          <div class="flex items-center justify-between gap-2">
+            <span class="w-9 h-9 rounded-xl bg-[#ECFDF5] border border-[#CFF3DC] text-[#15803D] flex items-center justify-center">${WF_NAV_ICONS.dashboard}</span>
+            <span class="text-xl font-extrabold text-[#14532D]">${WOMEN_FARMER_DASHBOARD_AREAS.length}</span>
+          </div>
+          <div>
+            <div class="text-xs font-extrabold text-[#0F172A]">${bn ? "সাহায্য বিভাগ" : "Support Areas"}</div>
+            <div class="text-[10px] text-[#15803D] font-bold mt-0.5">${bn ? "বাংলা ও English" : "Bilingual EN & BN"}</div>
+          </div>
         </div>
       </div>
 
       <!-- Direct Quick Access inside Women Farmer Zone: Nearby Services (6 Shop Categories) & SHG Search -->
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        <button type="button" data-wf-tab="nearby" data-wf-quick-entry="nearby" class="gv-card p-4 sm:p-5 text-left border-2 border-emerald-200 hover:border-[#14532D] bg-gradient-to-br from-[#ECFDF5] via-white to-[#F0FDF4] transition-all flex flex-col justify-between gap-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="px-2.5 py-0.5 rounded-full bg-[#14532D] text-white text-[10px] font-extrabold uppercase tracking-wider">
-              ${bn ? "৬টি দোকান বিভাগ • India Post + OpenStreetMap" : "6 Shop Categories • India Post + OpenStreetMap"}
-            </span>
-            <span class="text-[#14532D] text-xs font-extrabold" aria-hidden="true">Open →</span>
+        <button type="button" data-wf-tab="nearby" data-wf-quick-entry="nearby" class="zn-nav-card group border-emerald-200/90 bg-gradient-to-br from-[#F4FCF7] via-white to-[#ECFDF5]/60">
+          <div class="flex items-start gap-3.5 min-w-0">
+            <span class="zn-card-icon is-featured">${WF_NAV_ICONS.nearby}</span>
+            <div class="min-w-0 space-y-1">
+              <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-[10px] font-extrabold uppercase tracking-wider">
+                ${bn ? "৬টি দোকান বিভাগ • India Post + OpenStreetMap" : "6 Shop Categories • India Post + OpenStreetMap"}
+              </span>
+              <h4 class="text-sm sm:text-base font-extrabold text-[#14532D] leading-snug">${bn ? "নিকটবর্তী পরিষেবা (Nearby Services)" : "Nearby Services — PIN Code Shop Finder"}</h4>
+              <p class="text-xs text-[#475569] leading-relaxed line-clamp-2">
+                ${bn
+                  ? "ওষুধের দোকান, সারের দোকান, বীজের দোকান, কীটনাশকের দোকান, মুদিখানা দোকান এবং কৃষি যন্ত্রপাতির দোকান খুঁজুন — পিন কোড ও OpenStreetMap ম্যাপসহ।"
+                  : "Medical Store, Fertilizer Shop, Seed Shop, Pesticide Shop, Grocery Shop & Agricultural Equipment Shop with 6-digit PIN lookup & Leaflet OpenStreetMap."}
+              </p>
+            </div>
           </div>
-          <div>
-            <h4 class="text-base font-extrabold text-[#14532D]">📍 ${bn ? "নিকটবর্তী পরিষেবা (Nearby Services)" : "Nearby Services — PIN Code Shop Finder"}</h4>
-            <p class="text-xs text-[#334155] mt-1 leading-relaxed">
-              ${bn
-                ? "ওষুধের দোকান, সারের দোকান, বীজের দোকান, কীটনাশকের দোকান, মুদিখানা দোকান এবং কৃষি যন্ত্রপাতির দোকান খুঁজুন — পিন কোড ও OpenStreetMap ম্যাপসহ।"
-                : "Medical Store, Fertilizer Shop, Seed Shop, Pesticide Shop, Grocery Shop & Agricultural Equipment Shop with 6-digit PIN lookup & Leaflet OpenStreetMap."}
-            </p>
-          </div>
+          <span class="zn-card-arrow" aria-hidden="true">${WF_NAV_ICONS.chevron}</span>
         </button>
 
-        <button type="button" data-wf-tab="shg" data-wf-quick-entry="shg" class="gv-card p-4 sm:p-5 text-left border-2 border-fuchsia-200 hover:border-fuchsia-700 bg-gradient-to-br from-[#FDF4FF] via-white to-[#ECFDF5] transition-all flex flex-col justify-between gap-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="px-2.5 py-0.5 rounded-full bg-fuchsia-800 text-white text-[10px] font-extrabold uppercase tracking-wider">
-              ${bn ? "স্বতন্ত্র বিভাগ • স্বনির্ভর গোষ্ঠী (SHG)" : "Dedicated Sub-Section • Women SHGs"}
-            </span>
-            <span class="text-fuchsia-900 text-xs font-extrabold" aria-hidden="true">Open →</span>
+        <button type="button" data-wf-tab="shg" data-wf-quick-entry="shg" class="zn-nav-card group border-emerald-200/90 bg-gradient-to-br from-[#F4FCF7] via-white to-[#ECFDF5]/60">
+          <div class="flex items-start gap-3.5 min-w-0">
+            <span class="zn-card-icon is-featured">${WF_NAV_ICONS.shg}</span>
+            <div class="min-w-0 space-y-1">
+              <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-[10px] font-extrabold uppercase tracking-wider">
+                ${bn ? "স্বতন্ত্র বিভাগ • স্বনির্ভর গোষ্ঠী (SHG)" : "Dedicated Sub-Section • Women SHGs"}
+              </span>
+              <h4 class="text-sm sm:text-base font-extrabold text-[#14532D] leading-snug">${bn ? "SHG অনুসন্ধান (SHG Search)" : "SHG Search — Women Self Help Groups"}</h4>
+              <p class="text-xs text-[#475569] leading-relaxed line-clamp-2">
+                ${bn
+                  ? "পিন কোড, গ্রাম, গ্রাম পঞ্চায়েত, ব্লক ও জেলা অনুযায়ী অ্যাডমিন-যাচাইকৃত নারী স্বনির্ভর গোষ্ঠী (SHG) ও তাদের পণ্য/কার্যক্রম খুঁজুন।"
+                  : "Search Admin-verified Women Self Help Groups by PIN Code, Village, Gram Panchayat, Block & District with List and OpenStreetMap Map views."}
+              </p>
+            </div>
           </div>
-          <div>
-            <h4 class="text-base font-extrabold text-[#14532D]">🤝 ${bn ? "SHG অনুসন্ধান (SHG Search)" : "SHG Search — Women Self Help Groups"}</h4>
-            <p class="text-xs text-[#334155] mt-1 leading-relaxed">
-              ${bn
-                ? "পিন কোড, গ্রাম, গ্রাম পঞ্চায়েত, ব্লক ও জেলা অনুযায়ী অ্যাডমিন-যাচাইকৃত নারী স্বনির্ভর গোষ্ঠী (SHG) ও তাদের পণ্য/কার্যক্রম খুঁজুন।"
-                : "Search Admin-verified Women Self Help Groups by PIN Code, Village, Gram Panchayat, Block & District with List and OpenStreetMap Map views."}
-            </p>
-          </div>
+          <span class="zn-card-arrow" aria-hidden="true">${WF_NAV_ICONS.chevron}</span>
         </button>
       </div>
 
       <!-- All 15 Women Farmer Zone Areas Organized Cleanly -->
       ${groups.map((grp) => {
         const items = WOMEN_FARMER_DASHBOARD_AREAS.filter((a) => a.group === grp.key);
+        const grpIcon = grp.key === "SCHEMES_AND_BENEFITS"
+          ? WF_NAV_ICONS.schemes
+          : grp.key === "FARMING_SECTORS"
+            ? WF_NAV_ICONS.learning
+            : grp.key === "SKILLS_AND_ENTERPRISE"
+              ? WF_NAV_ICONS.enterprise
+              : WF_NAV_ICONS.rights;
         return `
           <section class="space-y-3">
             <h3 class="text-sm sm:text-base font-extrabold text-[#14532D] px-1">${escapeHtml(bn ? grp.titleBn : grp.titleEn)}</h3>
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               ${items.map((item) => `
                 <button
                   type="button"
                   data-wf-area-id="${escapeHtml(item.id)}"
                   data-wf-area-action="${escapeHtml(item.actionType)}"
                   data-wf-area-value="${escapeHtml(item.actionValue)}"
-                  class="gv-card p-4 text-left flex flex-col justify-between gap-3 hover:border-[#15803D] hover:shadow-md transition-all min-h-[124px]"
+                  class="zn-area-card group"
                 >
-                  <div class="space-y-1.5">
+                  <div class="space-y-2">
                     <div class="flex items-center justify-between gap-2">
-                      <span class="px-2.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-[10px] font-extrabold">
-                        ${escapeHtml(bn ? item.badgeBn : item.badgeEn)}
+                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-[10px] font-extrabold">
+                        ${grpIcon}
+                        <span>${escapeHtml(bn ? item.badgeBn : item.badgeEn)}</span>
                       </span>
-                      <span class="text-[#15803D] text-xs font-extrabold" aria-hidden="true">→</span>
+                      <span class="zn-card-arrow" aria-hidden="true">${WF_NAV_ICONS.chevron}</span>
                     </div>
-                    <h4 class="text-sm sm:text-base font-extrabold text-[#132219] leading-snug">${escapeHtml(bn ? item.bn : item.en)}</h4>
+                    <h4 class="text-sm sm:text-[15px] font-extrabold text-[#0F172A] group-hover:text-[#14532D] leading-snug transition-colors">${escapeHtml(bn ? item.bn : item.en)}</h4>
                     <p class="text-xs text-[#475569] leading-relaxed">${escapeHtml(bn ? item.descBn : item.descEn)}</p>
                   </div>
                 </button>
@@ -803,14 +846,14 @@ export function renderWomenFarmerZoneView(state) {
   };
 
   const tabs = [
-    { key: "schemes", en: `Govt Schemes (${stats.totalEligibleSchemes})`, bn: `সরকারি প্রকল্প (${stats.totalEligibleSchemes})` },
-    { key: "videos", en: `Video Learning (${stats.totalVideos})`, bn: `ভিডিও লার্নিং (${stats.totalVideos})` },
-    { key: "learning", en: `Learning Centre (${stats.totalLearning})`, bn: `লার্নিং সেন্টার (${stats.totalLearning})` },
-    { key: "nearby", en: "Nearby Services", bn: "নিকটবর্তী পরিষেবা" },
-    { key: "shg", en: "SHG Search", bn: "SHG অনুসন্ধান" },
-    { key: "enterprise", en: "Entrepreneurship & Finance", bn: "উদ্যোক্তা ও আর্থিক সহায়তা" },
-    { key: "dashboard", en: "15 Support Areas", bn: "১৫টি সহায়তা কেন্দ্র" },
-    { key: "discussion", en: `Discussion Board (${stats.discussionCount})`, bn: `আলোচনা বোর্ড (${stats.discussionCount})` }
+    { key: "schemes", en: "Govt Schemes", bn: "সরকারি প্রকল্প", count: stats.totalEligibleSchemes, icon: WF_NAV_ICONS.schemes },
+    { key: "videos", en: "Video Learning", bn: "ভিডিও লার্নিং", count: stats.totalVideos, icon: WF_NAV_ICONS.videos },
+    { key: "learning", en: "Learning Centre", bn: "লার্নিং সেন্টার", count: stats.totalLearning, icon: WF_NAV_ICONS.learning },
+    { key: "nearby", en: "Nearby Services", bn: "নিকটবর্তী পরিষেবা", count: null, icon: WF_NAV_ICONS.nearby },
+    { key: "shg", en: "SHG Search", bn: "SHG অনুসন্ধান", count: null, icon: WF_NAV_ICONS.shg },
+    { key: "enterprise", en: "Entrepreneurship & Finance", bn: "উদ্যোক্তা ও আর্থিক সহায়তা", count: null, icon: WF_NAV_ICONS.enterprise },
+    { key: "dashboard", en: "15 Support Areas", bn: "১৫টি সহায়তা কেন্দ্র", count: null, icon: WF_NAV_ICONS.dashboard },
+    { key: "discussion", en: "Discussion Board", bn: "আলোচনা বোর্ড", count: stats.discussionCount, icon: WF_NAV_ICONS.discussion }
   ];
 
   return `
@@ -848,19 +891,23 @@ export function renderWomenFarmerZoneView(state) {
       <!-- International Year of the Woman Farmer (2026) Banner -->
       ${renderInternationalBanner(lang)}
 
-      <!-- Sub-Navigation Tabs -->
-      <nav class="flex flex-wrap gap-2 bg-[#EDF4EE] p-1.5 rounded-2xl border border-[#D9EAE0]" aria-label="Women Farmer Zone Navigation">
-        ${tabs.map((t) => `
-          <button
-            type="button"
-            data-wf-tab="${t.key}"
-            class="flex-1 sm:flex-none min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors ${
-              activeTab === t.key
-                ? "bg-[#14532D] text-white shadow-sm"
-                : "text-[#14532D] hover:bg-white/70"
-            }"
-          >${escapeHtml(bn ? t.bn : t.en)}</button>
-        `).join("")}
+      <!-- Sub-Navigation Tabs (Unified Sample 1 Floating Pill Dock) -->
+      <nav class="zn-tab-bar zn-tab-bar-wrap no-scrollbar" aria-label="Women Farmer Zone Navigation">
+        ${tabs.map((t) => {
+          const isActive = activeTab === t.key;
+          return `
+            <button
+              type="button"
+              data-wf-tab="${t.key}"
+              aria-current="${isActive ? "page" : "false"}"
+              class="zn-tab-btn ${isActive ? "is-active" : ""}"
+            >
+              ${t.icon}
+              <span>${escapeHtml(bn ? t.bn : t.en)}</span>
+              ${t.count !== null ? `<span class="zn-tab-count">${t.count}</span>` : ""}
+            </button>
+          `;
+        }).join("")}
       </nav>
 
       <!-- Active Sub-View -->

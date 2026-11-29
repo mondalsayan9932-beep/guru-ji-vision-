@@ -511,26 +511,25 @@ export function renderHomeView(state) {
 // ----------------------------------------------------------------------------
 export function renderZoneTopNavBar(activeZone) {
   const zones = [
-    { key: "student-zone", label: "Student Zone" },
-    { key: "farmer-zone", label: "Farmer Zone" },
-    { key: "women-farmer", label: "Women Farmer Zone" },
-    { key: "skill-zone", label: "Skill Zone" }
+    { key: "student-zone", label: "Student Zone", icon: AGRI_ICONS.student },
+    { key: "farmer-zone", label: "Farmer Zone", icon: AGRI_ICONS.farmer },
+    { key: "women-farmer", label: "Women Farmer", icon: AGRI_ICONS.women },
+    { key: "skill-zone", label: "Skill Zone", icon: AGRI_ICONS.skill }
   ];
   return `
-    <div data-zone-top-nav="${escapeHtml(activeZone)}" class="flex flex-wrap items-center justify-between gap-2.5">
-      <button data-nav="home" type="button" class="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-white hover:bg-[#ECFDF5] border border-[#D9EAE0] text-[#14532D] text-xs sm:text-sm font-extrabold shadow-sm transition-colors">
+    <div data-zone-top-nav="${escapeHtml(activeZone)}" class="zn-top-bar">
+      <button data-nav="home" type="button" class="zn-back-btn">
         ${AGRI_ICONS.back}
         <span>Back to Home</span>
       </button>
-      <div class="flex flex-wrap items-center gap-1.5" role="navigation" aria-label="Switch primary zone">
+      <div class="zn-zone-switcher no-scrollbar" role="navigation" aria-label="Switch primary zone">
         ${zones.map((z) => {
           const isCurrent = z.key === activeZone;
           return `
-            <button data-nav="${z.key}" type="button" ${isCurrent ? 'aria-current="page"' : ""} class="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
-              isCurrent
-                ? "bg-[#14532D] text-white shadow-sm"
-                : "bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D]"
-            }">${escapeHtml(z.label)}</button>
+            <button data-nav="${z.key}" type="button" ${isCurrent ? 'aria-current="page"' : ""} class="zn-zone-pill ${isCurrent ? "is-active" : ""}">
+              ${z.icon}
+              <span>${escapeHtml(z.label)}</span>
+            </button>
           `;
         }).join("")}
       </div>
@@ -543,20 +542,20 @@ function renderZoneListRow(item) {
     .map(([k, v]) => ` ${k}="${escapeHtml(String(v))}"`)
     .join("");
   return `
-    <button data-nav="${escapeHtml(item.route)}"${extraAttrs} type="button" class="w-full group text-left rounded-2xl bg-white hover:bg-[#ECFDF5]/60 border border-[#D9EAE0] hover:border-[#15803D] p-4 sm:p-4.5 shadow-[0_2px_10px_-6px_rgba(20,83,45,0.12)] transition-colors flex items-center justify-between gap-3.5 min-h-[72px]">
-      <div class="flex items-center gap-3.5 min-w-0">
-        <span class="w-11 h-11 rounded-2xl ${item.featured ? "bg-gradient-to-br from-[#14532D] to-[#15803D] text-white shadow-sm" : "gv-icon-box"} flex items-center justify-center shrink-0">
+    <button data-nav="${escapeHtml(item.route)}"${extraAttrs} type="button" class="zn-nav-card group">
+      <div class="flex items-start sm:items-center gap-3.5 min-w-0">
+        <span class="zn-card-icon ${item.featured ? "is-featured" : ""}">
           ${item.icon}
         </span>
-        <div class="min-w-0 space-y-0.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-sm sm:text-base font-extrabold text-[#0F172A] group-hover:text-[#14532D] transition-colors">${escapeHtml(item.title)}</span>
-            ${item.badge ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${item.badgeClass || "bg-[#DCFCE7] text-[#14532D]"}">${escapeHtml(item.badge)}</span>` : ""}
+        <div class="min-w-0 space-y-1">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-sm sm:text-[15px] font-extrabold text-[#0F172A] group-hover:text-[#14532D] transition-colors leading-snug">${escapeHtml(item.title)}</span>
+            ${item.badge ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${item.badgeClass || "bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D]"}">${escapeHtml(item.badge)}</span>` : ""}
           </div>
-          <p class="text-xs sm:text-[13px] text-[#475569] leading-relaxed">${escapeHtml(item.subtitle)}</p>
+          <p class="text-xs text-[#475569] leading-relaxed line-clamp-2">${escapeHtml(item.subtitle)}</p>
         </div>
       </div>
-      <span class="w-8 h-8 rounded-xl bg-[#F8FAFC] group-hover:bg-[#DCFCE7] border border-[#E2E8F0] group-hover:border-[#BBF7D0] text-[#475569] group-hover:text-[#14532D] flex items-center justify-center shrink-0 transition-colors">
+      <span class="zn-card-arrow" aria-hidden="true">
         ${AGRI_ICONS.chevron}
       </span>
     </button>
@@ -639,7 +638,7 @@ export function renderSharedCommonModulesSection(state, zoneKey) {
         </div>
         <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">5 Common Services</span>
       </div>
-      <div class="space-y-2.5">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         ${commonItems.map(renderZoneListRow).join("")}
       </div>
     </section>
@@ -802,7 +801,40 @@ export function renderStudentZoneView(state) {
         </div>
       </section>
 
-      <!-- Student-Specific Modules Vertical List -->
+      <!-- Student Zone Quick Section Navigation Dock (Existing Student Routes) -->
+      <nav data-student-zone-quick-nav="1" class="zn-tab-bar zn-tab-bar-wrap no-scrollbar" aria-label="Student Zone Quick Navigation">
+        <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="materials" data-open-student-cat="ALL" class="zn-tab-btn is-active">
+          ${AGRI_ICONS.notes}
+          <span>Notes &amp; PDFs</span>
+          <span class="zn-tab-count">${notesCount}</span>
+        </button>
+        <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="videos" class="zn-tab-btn">
+          ${AGRI_ICONS.meeting}
+          <span>Videos</span>
+          <span class="zn-tab-count">${videoCount}</span>
+        </button>
+        <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="quiz" class="zn-tab-btn">
+          ${AGRI_ICONS.quiz}
+          <span>MCQs &amp; Tests</span>
+          <span class="zn-tab-count">${quizCount}</span>
+        </button>
+        <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="pyq" class="zn-tab-btn">
+          ${AGRI_ICONS.pyq}
+          <span>Official PYQs</span>
+          <span class="zn-tab-count">${pyqCount}</span>
+        </button>
+        <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="syllabus" class="zn-tab-btn">
+          ${AGRI_ICONS.syllabus}
+          <span>Syllabus</span>
+          <span class="zn-tab-count">${syllabusCount}</span>
+        </button>
+        <button type="button" data-nav="career-guidance" data-from-zone="student-zone" class="zn-tab-btn">
+          ${AGRI_ICONS.career}
+          <span>Career Guidance</span>
+        </button>
+      </nav>
+
+      <!-- Student-Specific Modules Navigation Cards -->
       <section class="space-y-3">
         <div class="flex flex-wrap items-end justify-between gap-2 px-1">
           <div>
@@ -811,7 +843,7 @@ export function renderStudentZoneView(state) {
           </div>
           <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">${studentItems.length} Modules</span>
         </div>
-        <div class="space-y-2.5">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
           ${studentItems.map(renderZoneListRow).join("")}
         </div>
       </section>
@@ -940,38 +972,45 @@ export function renderFarmerZoneView(state) {
       </section>
 
       <!-- Farmer Zone Sub-Section Switcher (Services vs Shared Nearby Services) -->
-      <div data-farmer-zone-tabs="1" class="flex flex-wrap items-center gap-2">
+      <nav data-farmer-zone-tabs="1" class="zn-tab-bar zn-tab-bar-wrap no-scrollbar" aria-label="Farmer Zone Navigation">
         <button
           type="button"
           data-farmer-zone-tab="overview"
           aria-pressed="${activeFarmerTab === "overview" ? "true" : "false"}"
-          class="min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors ${
-            activeFarmerTab === "overview"
-              ? "bg-[#14532D] text-white shadow-sm"
-              : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
-          }"
+          class="zn-tab-btn ${activeFarmerTab === "overview" ? "is-active" : ""}"
         >
-          🌾 Farmer Services (${farmerItems.length})
+          ${AGRI_ICONS.farmer}
+          <span>Farmer Services</span>
+          <span class="zn-tab-count">${farmerItems.length}</span>
         </button>
         <button
           type="button"
           data-farmer-zone-tab="nearby"
           aria-pressed="${activeFarmerTab === "nearby" ? "true" : "false"}"
-          class="min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors ${
-            activeFarmerTab === "nearby"
-              ? "bg-[#14532D] text-white shadow-sm"
-              : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
-          }"
+          class="zn-tab-btn ${activeFarmerTab === "nearby" ? "is-active" : ""}"
         >
-          📍 Nearby Services (6 Shop Categories)
+          ${AGRI_ICONS.marketplace}
+          <span>Nearby Services (6 Shop Categories)</span>
         </button>
-      </div>
+        <button type="button" data-nav="market" data-from-zone="farmer-zone" class="zn-tab-btn">
+          ${AGRI_ICONS.market}
+          <span>Mandi Price</span>
+        </button>
+        <button type="button" data-nav="weather" data-from-zone="farmer-zone" class="zn-tab-btn">
+          ${AGRI_ICONS.weather}
+          <span>Weather</span>
+        </button>
+        <button type="button" data-nav="farmer-finance" data-from-zone="farmer-zone" data-open-ff-sub="schemes" class="zn-tab-btn">
+          ${AGRI_ICONS.scheme}
+          <span>Govt Schemes</span>
+        </button>
+      </nav>
 
       ${activeFarmerTab === "nearby" ? `
         <!-- Shared Nearby Services Component (Identical Direct OSM Discovery Engine as Women Farmer Dashboard) -->
         ${renderNearbyServicesView(state, langCode, { dashboardContext: "FARMER" })}
       ` : `
-        <!-- Farmer-Specific Modules Vertical List -->
+        <!-- Farmer-Specific Modules Navigation Cards -->
         <section class="space-y-3">
           <div class="flex flex-wrap items-end justify-between gap-2 px-1">
             <div>
@@ -980,7 +1019,7 @@ export function renderFarmerZoneView(state) {
             </div>
             <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">${farmerItems.length} Services</span>
           </div>
-          <div class="space-y-2.5">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             ${farmerItems.map(renderZoneListRow).join("")}
           </div>
         </section>
@@ -1066,7 +1105,7 @@ export function renderSkillZoneView(state) {
         </div>
         <span class="px-2.5 py-1 rounded-full bg-teal-50 border border-teal-200 text-[11px] font-bold text-teal-900">${connectedSkillModules.length} Live Modules</span>
       </div>
-      <div class="space-y-2.5">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         ${connectedSkillModules.map(renderZoneListRow).join("")}
       </div>
     </section>

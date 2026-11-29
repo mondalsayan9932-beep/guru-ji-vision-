@@ -77,11 +77,19 @@ export function renderSkillZoneWorkspace(state, {
   const completedCount = enrolledEntries.filter((e) => e.evalRes.isCompleted).length;
   const inProgressCount = enrolledEntries.length - completedCount;
 
+  const SKILL_TAB_ICONS = {
+    programs: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>`,
+    careers: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>`,
+    "my-learning": `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
+    connected: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>`,
+    cms: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`
+  };
+
   const subTabs = [
-    ["programs", isBn ? `প্রশিক্ষণ ও কোর্স (${programs.length})` : `Skill Courses (${programs.length})`],
-    ["careers", isBn ? `চাকরি ও ক্যারিয়ার (${careers.length})` : `Job & Career Prep (${careers.length})`],
-    ["my-learning", isBn ? `আমার অগ্রগতি (${enrolledEntries.length})` : `My Progress (${enrolledEntries.length})`],
-    ["connected", isBn ? "মেন্টরশিপ ও ওয়ার্কশপ" : "Mentorship & Tools"]
+    { key: "programs", label: isBn ? "প্রশিক্ষণ ও কোর্স" : "Skill Courses", count: programs.length, icon: SKILL_TAB_ICONS.programs },
+    { key: "careers", label: isBn ? "চাকরি ও ক্যারিয়ার" : "Job & Career Prep", count: careers.length, icon: SKILL_TAB_ICONS.careers },
+    { key: "my-learning", label: isBn ? "আমার অগ্রগতি" : "My Progress", count: enrolledEntries.length, icon: SKILL_TAB_ICONS["my-learning"] },
+    { key: "connected", label: isBn ? "মেন্টরশিপ ও ওয়ার্কশপ" : "Mentorship & Tools", count: null, icon: SKILL_TAB_ICONS.connected }
   ];
 
   return `
@@ -141,29 +149,36 @@ export function renderSkillZoneWorkspace(state, {
         </div>
       </section>
 
-      <!-- Skill Zone Sub-Navigation Tabs -->
-      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1" role="tablist">
-        ${subTabs.map(([key, label]) => `
-          <button
-            type="button"
-            role="tab"
-            data-skill-sub="${key}"
-            class="shrink-0 min-h-[42px] px-4 py-2 rounded-2xl text-xs sm:text-sm font-extrabold transition-colors ${
-              subTab === key
-                ? "bg-[#14532D] text-white shadow-sm"
-                : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
-            }"
-          >${escapeHtml(label)}</button>
-        `).join("")}
+      <!-- Skill Zone Sub-Navigation Tabs (Unified Sample 1 Floating Pill Dock) -->
+      <nav class="zn-tab-bar zn-tab-bar-wrap no-scrollbar" role="tablist" aria-label="Skill Zone Navigation">
+        ${subTabs.map((t) => {
+          const isActive = subTab === t.key;
+          return `
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${isActive ? "true" : "false"}"
+              data-skill-sub="${t.key}"
+              class="zn-tab-btn ${isActive ? "is-active" : ""}"
+            >
+              ${t.icon}
+              <span>${escapeHtml(t.label)}</span>
+              ${t.count !== null ? `<span class="zn-tab-count">${t.count}</span>` : ""}
+            </button>
+          `;
+        }).join("")}
         ${state.isAdmin ? `
           <button
             type="button"
             data-nav="admin"
             data-open-admin-sub="skill-cms"
-            class="shrink-0 min-h-[42px] px-3.5 py-2 rounded-2xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-xs font-extrabold"
-          >⚙ Manage Skill CMS</button>
+            class="zn-tab-btn !bg-amber-50 !border-amber-200 !text-amber-950 hover:!bg-amber-100"
+          >
+            ${SKILL_TAB_ICONS.cms}
+            <span>Manage Skill CMS</span>
+          </button>
         ` : ""}
-      </div>
+      </nav>
 
       <!-- Active Sub-View -->
       ${subTab === "programs" ? renderSkillProgramsSection(state, programs, progressMap, isBn) : ""}
@@ -246,18 +261,14 @@ function renderSkillProgramsSection(state, allPrograms, progressMap, isBn) {
           <button
             type="button"
             data-skill-cat="ALL"
-            class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition-colors ${
-              activeCat === "ALL" ? "bg-[#14532D] text-white border-[#14532D]" : "bg-[#F8FBF8] text-[#14532D] border-[#CDE0D3] hover:bg-[#ECFDF5]"
-            }"
+            class="zn-chip-btn ${activeCat === "ALL" ? "is-active" : ""}"
           >${isBn ? "সকল বিভাগ" : "All 15 Categories"}</button>
           ${SKILL_CATEGORIES.map((c) => `
             <button
               type="button"
               data-skill-cat="${c.key}"
-              class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors ${
-                activeCat === c.key ? "bg-[#14532D] text-white border-[#14532D]" : "bg-white text-[#1E3A2F] border-[#D9EAE0] hover:bg-[#ECFDF5]"
-              }"
-            >${escapeHtml(isBn ? c.bn : c.en)} <span class="opacity-70">(${catCounts.get(c.key) || 0})</span></button>
+              class="zn-chip-btn ${activeCat === c.key ? "is-active" : ""}"
+            ><span>${escapeHtml(isBn ? c.bn : c.en)}</span> <span class="opacity-75">(${catCounts.get(c.key) || 0})</span></button>
           `).join("")}
         </div>
       </div>
