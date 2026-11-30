@@ -14,6 +14,7 @@
 
 import { escapeHtml, safeUrl } from "./calculators.js";
 import { extractYouTubeInfo } from "./edu-cms-utils.js";
+import { renderFeatureNavCard } from "./zone-nav-card.js";
 import {
   CAREER_PREP_CATEGORIES,
   CAREER_PREP_CATEGORY_MAP,
@@ -77,19 +78,39 @@ export function renderSkillZoneWorkspace(state, {
   const completedCount = enrolledEntries.filter((e) => e.evalRes.isCompleted).length;
   const inProgressCount = enrolledEntries.length - completedCount;
 
-  const SKILL_TAB_ICONS = {
-    programs: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>`,
-    careers: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>`,
-    "my-learning": `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
-    connected: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>`,
-    cms: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`
-  };
-
   const subTabs = [
-    { key: "programs", label: isBn ? "প্রশিক্ষণ ও কোর্স" : "Skill Courses", count: programs.length, icon: SKILL_TAB_ICONS.programs },
-    { key: "careers", label: isBn ? "চাকরি ও ক্যারিয়ার" : "Job & Career Prep", count: careers.length, icon: SKILL_TAB_ICONS.careers },
-    { key: "my-learning", label: isBn ? "আমার অগ্রগতি" : "My Progress", count: enrolledEntries.length, icon: SKILL_TAB_ICONS["my-learning"] },
-    { key: "connected", label: isBn ? "মেন্টরশিপ ও ওয়ার্কশপ" : "Mentorship & Tools", count: null, icon: SKILL_TAB_ICONS.connected }
+    {
+      key: "programs",
+      label: isBn ? "প্রশিক্ষণ ও কোর্স" : "Skill Courses",
+      desc: isBn ? "১৫টি বিভাগে সরকারি ও আধুনিক দক্ষতা প্রশিক্ষণ" : "15 skill categories, verified training & videos",
+      badge: `${programs.length} ${isBn ? "কোর্স" : "Programs"}`,
+      icon: "layers",
+      accent: "teal"
+    },
+    {
+      key: "careers",
+      label: isBn ? "চাকরি ও ক্যারিয়ার" : "Job & Career Prep",
+      desc: isBn ? "সরকারি নিয়োগ বিজ্ঞপ্তি, পরীক্ষা ও ক্যারিয়ার গাইড" : "Official exam alerts, internships & career guides",
+      badge: `${careers.length} ${isBn ? "আপডেট" : "Guides"}`,
+      icon: "briefcase",
+      accent: "emerald"
+    },
+    {
+      key: "my-learning",
+      label: isBn ? "আমার অগ্রগতি" : "My Progress",
+      desc: isBn ? "এনরোল করা কোর্স, পাঠের অগ্রগতি ও সার্টিফিকেট" : "Enrolled lessons, progress tracker & certificates",
+      badge: `${enrolledEntries.length} ${isBn ? "এনরোল্ড" : "Enrolled"}`,
+      icon: "checkCircle2",
+      accent: "indigo"
+    },
+    {
+      key: "connected",
+      label: isBn ? "মেন্টরশিপ ও ওয়ার্কশপ" : "Mentorship & Tools",
+      desc: isBn ? "ফ্যাকাল্টি মেন্টর, প্র্যাকটিক্যাল ম্যানুয়াল ও ক্যালকুলেটর" : "Faculty mentors, mock tests, tools & live meets",
+      badge: isBn ? "৬টি মডিউল" : "6 Modules",
+      icon: "compass",
+      accent: "sky"
+    }
   ];
 
   return `
@@ -149,35 +170,44 @@ export function renderSkillZoneWorkspace(state, {
         </div>
       </section>
 
-      <!-- Skill Zone Sub-Navigation Tabs (Unified Sample 1 Floating Pill Dock) -->
-      <nav class="zn-tab-bar zn-tab-bar-wrap no-scrollbar" role="tablist" aria-label="Skill Zone Navigation">
+      <!-- Skill Zone Section Menu Navigation Cards (Unified Modern Card System) -->
+      <nav
+        data-feature-card-grid="skill-sections"
+        class="grid grid-cols-2 ${state.isAdmin ? "lg:grid-cols-5" : "lg:grid-cols-4"} gap-2.5 sm:gap-3.5"
+        role="tablist"
+        aria-label="Skill Zone Navigation"
+      >
         ${subTabs.map((t) => {
           const isActive = subTab === t.key;
-          return `
-            <button
-              type="button"
-              role="tab"
-              aria-selected="${isActive ? "true" : "false"}"
-              data-skill-sub="${t.key}"
-              class="zn-tab-btn ${isActive ? "is-active" : ""}"
-            >
-              ${t.icon}
-              <span>${escapeHtml(t.label)}</span>
-              ${t.count !== null ? `<span class="zn-tab-count">${t.count}</span>` : ""}
-            </button>
-          `;
+          return renderFeatureNavCard({
+            zone: "skill",
+            variant: "tab-card",
+            accent: t.accent,
+            icon: t.icon,
+            title: t.label,
+            subtitle: t.desc,
+            badge: t.badge,
+            active: isActive,
+            attrs: {
+              role: "tab",
+              "aria-selected": isActive ? "true" : "false",
+              "data-skill-sub": t.key
+            }
+          });
         }).join("")}
-        ${state.isAdmin ? `
-          <button
-            type="button"
-            data-nav="admin"
-            data-open-admin-sub="skill-cms"
-            class="zn-tab-btn !bg-amber-50 !border-amber-200 !text-amber-950 hover:!bg-amber-100"
-          >
-            ${SKILL_TAB_ICONS.cms}
-            <span>Manage Skill CMS</span>
-          </button>
-        ` : ""}
+        ${state.isAdmin ? renderFeatureNavCard({
+          zone: "skill",
+          variant: "tab-card",
+          accent: "amber",
+          icon: "slidersHorizontal",
+          route: "admin",
+          title: "Manage Skill CMS",
+          subtitle: "Add & manage skill programs, categories and verified career resources",
+          badge: "Admin CMS",
+          badgeClass: "!bg-amber-400 !border-amber-400 !text-[#0C3B20]",
+          featured: true,
+          attrs: { "data-open-admin-sub": "skill-cms" }
+        }) : ""}
       </nav>
 
       <!-- Active Sub-View -->

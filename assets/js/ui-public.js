@@ -48,6 +48,10 @@ import {
   normalizeHomePromoBanner,
   renderHomePromoBanner
 } from "./iywf-banner.js";
+import {
+  renderFeatureNavCard,
+  renderFeatureNavGrid
+} from "./zone-nav-card.js";
 
 const GREEN_HEAVEN_LOGO_SVG = `
   <span class="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-[#14532D] to-[#15803D] text-[#DCFCE7] shadow-sm shrink-0" aria-hidden="true">
@@ -537,29 +541,19 @@ export function renderZoneTopNavBar(activeZone) {
   `;
 }
 
-function renderZoneListRow(item) {
-  const extraAttrs = Object.entries(item.attrs || {})
-    .map(([k, v]) => ` ${k}="${escapeHtml(String(v))}"`)
-    .join("");
-  return `
-    <button data-nav="${escapeHtml(item.route)}"${extraAttrs} type="button" class="zn-nav-card group">
-      <div class="flex items-start sm:items-center gap-3.5 min-w-0">
-        <span class="zn-card-icon ${item.featured ? "is-featured" : ""}">
-          ${item.icon}
-        </span>
-        <div class="min-w-0 space-y-1">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span class="text-sm sm:text-[15px] font-extrabold text-[#0F172A] group-hover:text-[#14532D] transition-colors leading-snug">${escapeHtml(item.title)}</span>
-            ${item.badge ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${item.badgeClass || "bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D]"}">${escapeHtml(item.badge)}</span>` : ""}
-          </div>
-          <p class="text-xs text-[#475569] leading-relaxed line-clamp-2">${escapeHtml(item.subtitle)}</p>
-        </div>
-      </div>
-      <span class="zn-card-arrow" aria-hidden="true">
-        ${AGRI_ICONS.chevron}
-      </span>
-    </button>
-  `;
+function renderZoneListRow(item, defaultZone = "common") {
+  return renderFeatureNavCard({
+    zone: item.zone || defaultZone,
+    accent: item.accent || "emerald",
+    route: item.route,
+    title: item.title,
+    subtitle: item.subtitle,
+    badge: item.badge || "",
+    badgeClass: item.badgeClass || "",
+    icon: item.icon,
+    featured: Boolean(item.featured),
+    attrs: item.attrs || {}
+  });
 }
 
 export function renderSharedCommonModulesSection(state, zoneKey) {
@@ -584,7 +578,8 @@ export function renderSharedCommonModulesSection(state, zoneKey) {
       subtitle: upcomingMeetings > 0
         ? `${upcomingMeetings} upcoming Google Meet live sessions, training classes & workshops`
         : "Join live Google Meet classes, agricultural webinars & training sessions",
-      icon: AGRI_ICONS.meeting,
+      icon: "video",
+      accent: "sky",
       badge: upcomingMeetings > 0 ? `${upcomingMeetings} Upcoming` : "Live Meet",
       attrs: { "data-from-zone": zoneKey }
     },
@@ -596,7 +591,8 @@ export function renderSharedCommonModulesSection(state, zoneKey) {
         : isSkillZone
           ? "100% private Money Management using your authorized Student or Farmer financial profile (strictly isolated ledgers)"
           : "100% private Student financial profile — education, scholarship, books, hostel & savings (strictly isolated from Farmer profile)",
-      icon: AGRI_ICONS.money,
+      icon: "coins",
+      accent: "emerald",
       badge: isFarmerLikeZone ? "Farmer Profile" : (isSkillZone ? "Isolated Profiles" : "Student Profile"),
       attrs: moneyAttrs
     },
@@ -606,7 +602,8 @@ export function renderSharedCommonModulesSection(state, zoneKey) {
       subtitle: activePosts > 0
         ? `Student, Farmer & International Agriculture Discussions (${activePosts} active posts)`
         : "Junior Student • Senior Student • International • Farmer Discussion Circles",
-      icon: AGRI_ICONS.community,
+      icon: "messageSquare",
+      accent: "indigo",
       badge: "4 Circles",
       attrs: { "data-from-zone": zoneKey, "data-open-comm-sub": "forum" }
     },
@@ -614,7 +611,8 @@ export function renderSharedCommonModulesSection(state, zoneKey) {
       route: "ai",
       title: "AI Guru Knowledge Base",
       subtitle: "Instant search across verified B.Sc Agriculture notes, ICAR crop disease guides & official references",
-      icon: AGRI_ICONS.ai,
+      icon: "sparkles",
+      accent: "violet",
       badge: "Source Cited",
       attrs: { "data-from-zone": zoneKey }
     },
@@ -622,7 +620,8 @@ export function renderSharedCommonModulesSection(state, zoneKey) {
       route: "marketplace",
       title: "Green Heaven Store",
       subtitle: "Official Agricultural Marketplace — Indoor, Flowering, Outdoor plants, Gladiolus bulbs & Vermi Compost",
-      icon: AGRI_ICONS.marketplace,
+      icon: "store",
+      accent: "forest",
       badge: "Official Store",
       featured: true,
       attrs: { "data-from-zone": zoneKey }
@@ -638,9 +637,10 @@ export function renderSharedCommonModulesSection(state, zoneKey) {
         </div>
         <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">5 Common Services</span>
       </div>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-        ${commonItems.map(renderZoneListRow).join("")}
-      </div>
+      ${renderFeatureNavGrid(commonItems, {
+        zone: "common",
+        columnsClass: "grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2.5 sm:gap-3"
+      })}
     </section>
   `;
 }
@@ -666,7 +666,8 @@ export function renderStudentZoneView(state) {
       route: "student",
       title: "Student Academic Dashboard",
       subtitle: `Complete B.Sc (Hons.) Agriculture portal — all ${publicMaterials.length} published notes, videos, syllabus, PYQs & MCQs (Semesters 1–8)`,
-      icon: AGRI_ICONS.student,
+      icon: "graduationCap",
+      accent: "forest",
       badge: `${publicMaterials.length} Resources`,
       featured: true,
       attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "materials", "data-open-student-cat": "ALL" }
@@ -675,7 +676,8 @@ export function renderStudentZoneView(state) {
       route: "student",
       title: "Agriculture Study Notes & Documents",
       subtitle: `Subject-wise & semester-wise B.Sc Agriculture notes, PDFs, docs, formulas & chapter summaries (${notesCount} notes)`,
-      icon: AGRI_ICONS.notes,
+      icon: "bookOpen",
+      accent: "emerald",
       badge: "Notes & PDFs",
       attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "materials", "data-open-student-cat": "NOTES_PDF" }
     },
@@ -683,7 +685,8 @@ export function renderStudentZoneView(state) {
       route: "student",
       title: "Video Learning (YouTube Lectures)",
       subtitle: `Curated agriculture YouTube lectures by subject, topic & language with safe inline player (${videoCount} lectures)`,
-      icon: AGRI_ICONS.resources,
+      icon: "playCircle",
+      accent: "rose",
       badge: `${videoCount} Videos`,
       attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "videos" }
     },
@@ -691,7 +694,8 @@ export function renderStudentZoneView(state) {
       route: "student",
       title: "Agriculture MCQ Practice & Mock Tests",
       subtitle: `Interactive MCQ bank with explanations, score tracking & ${mockTestCount} Admin Practice/Mock Tests (${quizCount} questions)`,
-      icon: AGRI_ICONS.quiz,
+      icon: "clipboardCheck",
+      accent: "indigo",
       badge: mockTestCount > 0 ? `${quizCount} MCQs • ${mockTestCount} Tests` : `${quizCount} MCQs`,
       attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "quiz" }
     },
@@ -699,7 +703,8 @@ export function renderStudentZoneView(state) {
       route: "student",
       title: "Official Previous Year Questions (PYQs)",
       subtitle: `Exam-wise & year-wise official question papers with official answer keys — strictly separated from practice sets (${pyqCount} papers)`,
-      icon: AGRI_ICONS.pyq,
+      icon: "fileClock",
+      accent: "amber",
       badge: "Official PYQs",
       attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "pyq" }
     },
@@ -707,7 +712,8 @@ export function renderStudentZoneView(state) {
       route: "student",
       title: "Agriculture Syllabus (ICAR & University-Wise)",
       subtitle: `ICAR 5th Deans' Committee (Sem 1–8) + University-wise syllabi with academic sessions & PDFs (${syllabusCount} entries)`,
-      icon: AGRI_ICONS.syllabus,
+      icon: "scrollText",
+      accent: "teal",
       badge: `${syllabusCount} Syllabi`,
       attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "syllabus" }
     },
@@ -715,7 +721,8 @@ export function renderStudentZoneView(state) {
       route: "student",
       title: "Agricultural Learning Resources",
       subtitle: `ICAR resources, university materials, research papers, govt publications, YouTube playlists, books & notices (${resourceCount} published)`,
-      icon: AGRI_ICONS.resources,
+      icon: "library",
+      accent: "sky",
       badge: "7 Categories",
       attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "resources" }
     },
@@ -723,16 +730,18 @@ export function renderStudentZoneView(state) {
       route: "career-guidance",
       title: "Student Career Guidance & Faculty Advisors",
       subtitle: "1-on-1 mentorship for M.Sc, ICAR JRF/SRF, IBPS AFO, NABARD & academic doubts with 9 verified faculty advisors",
-      icon: AGRI_ICONS.career,
+      icon: "compass",
+      accent: "violet",
       badge: unreadDoubts > 0 ? `${unreadDoubts} New` : "9 Advisors",
-      badgeClass: unreadDoubts > 0 ? "bg-rose-600 text-white" : "bg-[#DCFCE7] text-[#14532D]",
+      badgeClass: unreadDoubts > 0 ? "!bg-rose-600 !border-rose-600 !text-white" : "",
       attrs: { "data-from-zone": "student-zone" }
     },
     {
       route: "community",
       title: "Agri Jobs, Internships & Scholarships",
       subtitle: `Track Government Agriculture Jobs, ICAR scholarships, RAWE internships & competitive exams (${careerCount} active listings)`,
-      icon: AGRI_ICONS.briefcase,
+      icon: "briefcase",
+      accent: "orange",
       badge: `${careerCount} Active`,
       attrs: { "data-from-zone": "student-zone", "data-open-comm-sub": "careers" }
     },
@@ -740,7 +749,8 @@ export function renderStudentZoneView(state) {
       route: "tools",
       title: "Student Agri Learning Calculators",
       subtitle: "Practice ICAR NPK fertilizer dosing (DAP/SSP/Urea/MOP), seed rate & plant population calculations",
-      icon: AGRI_ICONS.tools,
+      icon: "calculator",
+      accent: "lime",
       badge: "ICAR Tools",
       attrs: { "data-from-zone": "student-zone" }
     }
@@ -751,9 +761,10 @@ export function renderStudentZoneView(state) {
       route: "admin",
       title: "Manage Student Education CMS (Admin)",
       subtitle: "Upload notes & documents, add YouTube videos, build Mock Tests, upload PYQs & syllabi, and review auto-discovered resources",
-      icon: AGRI_ICONS.notes,
+      icon: "slidersHorizontal",
+      accent: "amber",
       badge: "Admin CMS",
-      badgeClass: "bg-amber-400 text-[#0C3B20]",
+      badgeClass: "!bg-amber-400 !border-amber-400 !text-[#0C3B20]",
       featured: true,
       attrs: { "data-from-zone": "student-zone", "data-open-admin-sub": "edu-cms" }
     });
@@ -764,7 +775,8 @@ export function renderStudentZoneView(state) {
       route: "professor",
       title: "Professor Dashboard (Faculty Desk)",
       subtitle: `Respond to assigned student & farmer consultations (${state.professorDoubtThreads.length} threads) and host meetings`,
-      icon: AGRI_ICONS.professor,
+      icon: "award",
+      accent: "indigo",
       badge: "Verified Faculty",
       featured: true,
       attrs: { "data-from-zone": "student-zone" }
@@ -843,9 +855,10 @@ export function renderStudentZoneView(state) {
           </div>
           <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">${studentItems.length} Modules</span>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          ${studentItems.map(renderZoneListRow).join("")}
-        </div>
+        ${renderFeatureNavGrid(studentItems, {
+          zone: "student",
+          columnsClass: "grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3.5"
+        })}
       </section>
 
       <!-- 5 Shared Common Features -->
@@ -875,7 +888,8 @@ export function renderFarmerZoneView(state) {
       subtitle: marketCount > 0
         ? `${marketCount} live & verified mandi rates loaded • All 28 Indian States & 8 UTs APMC Directory`
         : "Live official AGMARKNET crop rates & cascading State → District → APMC Mandi directory across India",
-      icon: AGRI_ICONS.market,
+      icon: "trendingUp",
+      accent: "emerald",
       badge: "28 States + 8 UTs",
       featured: true,
       attrs: { "data-from-zone": "farmer-zone" }
@@ -884,7 +898,8 @@ export function renderFarmerZoneView(state) {
       route: "weather",
       title: "Weather Report & Forecasting (আবহাওয়া পূর্বাভাস)",
       subtitle: "Real-time hourly & 7-day village/PIN-code weather forecasts with rain, spray & irrigation alerts",
-      icon: AGRI_ICONS.weather,
+      icon: "cloudSun",
+      accent: "sky",
       badge: "Live Forecast",
       attrs: { "data-from-zone": "farmer-zone" }
     },
@@ -892,7 +907,8 @@ export function renderFarmerZoneView(state) {
       route: "farmer-zone",
       title: "Nearby Services – নিকটবর্তী দোকান ও কৃষি কেন্দ্র (6 Categories)",
       subtitle: "Find Medical Stores, Fertilizer, Seed, Pesticide, Grocery & Agricultural Equipment shops by PIN Code or map using direct OpenStreetMap Overpass & Firestore",
-      icon: AGRI_ICONS.marketplace,
+      icon: "mapPin",
+      accent: "teal",
       badge: nearbyBadgeText,
       featured: true,
       attrs: { "data-farmer-zone-tab": "nearby" }
@@ -901,7 +917,8 @@ export function renderFarmerZoneView(state) {
       route: "farmer",
       title: "Crop Information, Disease & Pest Management",
       subtitle: "ICAR crop production guides (Paddy, Wheat, Potato, Mustard, Tomato, Jute), disease/pest IPM & crop photo query desk",
-      icon: AGRI_ICONS.farmer,
+      icon: "sprout",
+      accent: "forest",
       badge: "ICAR IPM Guide",
       attrs: { "data-from-zone": "farmer-zone" }
     },
@@ -909,7 +926,8 @@ export function renderFarmerZoneView(state) {
       route: "farmer-advisor",
       title: "Agriculture Advisory (Farmer Advisor Expert)",
       subtitle: "কৃষক পরামর্শ বিশেষজ্ঞ • Private 1-on-1 crop consultation with 9 verified agricultural experts & photo upload",
-      icon: AGRI_ICONS.advisor,
+      icon: "userCheck",
+      accent: "amber",
       badge: `${state.professors.length} Experts`,
       attrs: { "data-from-zone": "farmer-zone" }
     },
@@ -917,7 +935,8 @@ export function renderFarmerZoneView(state) {
       route: "tools",
       title: "Farming Resources & Precision Calculators",
       subtitle: "Calculate exact DAP/SSP/Urea/MOP fertilizer doses, seed rates & plant population for Hectare, Acre & Bigha",
-      icon: AGRI_ICONS.tools,
+      icon: "calculator",
+      accent: "lime",
       badge: "NPK & Seed",
       attrs: { "data-from-zone": "farmer-zone" }
     },
@@ -925,7 +944,8 @@ export function renderFarmerZoneView(state) {
       route: "farmer-finance",
       title: "Agriculture Government Schemes & Farmer Benefits (কৃষি সরকারি প্রকল্প ও কৃষক সহায়তা কেন্দ্র)",
       subtitle: `Bilingual (বাংলা & English) verified Central, West Bengal, State & District schemes across all ${SCHEME_CATEGORIES.length} categories — eligibility, document checklists & official portals`,
-      icon: AGRI_ICONS.scheme,
+      icon: "landmark",
+      accent: "orange",
       badge: `${mergeAgricultureSchemes(state.agricultureSchemes || [], false).length} Schemes • ${SCHEME_CATEGORIES.length} Categories`,
       featured: true,
       attrs: { "data-from-zone": "farmer-zone", "data-open-ff-sub": "schemes" }
@@ -934,7 +954,8 @@ export function renderFarmerZoneView(state) {
       route: "farmer-finance",
       title: "Farmer Financial Support, Bank Rate Comparison & Helplines (কৃষক আর্থিক সহায়তা ও হেল্পলাইন)",
       subtitle: "Verified Bank vs Private Lender interest rate comparison (KCC/SBI/RRB), toll-free Kisan Call Centre (1800-180-1551), Crop Insurance 14447 & legal rights",
-      icon: AGRI_ICONS.rights,
+      icon: "shieldCheck",
+      accent: "indigo",
       badge: "Financial Support & Rights",
       attrs: { "data-from-zone": "farmer-zone", "data-open-ff-sub": "helplines" }
     }
@@ -1019,9 +1040,10 @@ export function renderFarmerZoneView(state) {
             </div>
             <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">${farmerItems.length} Services</span>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            ${farmerItems.map(renderZoneListRow).join("")}
-          </div>
+          ${renderFeatureNavGrid(farmerItems, {
+            zone: "farmer",
+            columnsClass: "grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3.5"
+          })}
         </section>
 
         <!-- 5 Common Services -->
@@ -1047,7 +1069,8 @@ export function renderSkillZoneView(state) {
       route: "career-guidance",
       title: "Career Preparation & Faculty Mentorship",
       subtitle: "1-on-1 guidance for ICAR JRF/SRF, IBPS AFO, NABARD, State AO exams, M.Sc admissions & agriculture career pathways",
-      icon: AGRI_ICONS.career,
+      icon: "compass",
+      accent: "teal",
       badge: `${state.professors.length} Mentors`,
       featured: true,
       attrs: { "data-from-zone": "skill-zone" }
@@ -1056,7 +1079,8 @@ export function renderSkillZoneView(state) {
       route: "community",
       title: "Agri Careers, Internships, Scholarships & Training Alerts",
       subtitle: `Explore verified government agriculture job notifications, RAWE internships, fellowships & exam updates (${careerCount} active listings)`,
-      icon: AGRI_ICONS.briefcase,
+      icon: "briefcase",
+      accent: "emerald",
       badge: `${careerCount} Active`,
       attrs: { "data-from-zone": "skill-zone", "data-open-comm-sub": "careers" }
     },
@@ -1064,7 +1088,8 @@ export function renderSkillZoneView(state) {
       route: "student",
       title: "Practical Manuals, Field Guides & Skill Lectures",
       subtitle: `Hands-on laboratory manuals, crop & soil field identification guides & practical learning resources (${practicalCount} items)`,
-      icon: AGRI_ICONS.resources,
+      icon: "bookOpen",
+      accent: "indigo",
       badge: "Hands-On Learning",
       attrs: { "data-from-zone": "skill-zone", "data-open-student-sub": "materials", "data-open-student-cat": "PRACTICAL" }
     },
@@ -1072,7 +1097,8 @@ export function renderSkillZoneView(state) {
       route: "student",
       title: "Competitive Exam MCQ & Mock Practice",
       subtitle: `Timed mock tests and subject-wise agriculture practice sets with instant explanations (${quizCount} verified questions)`,
-      icon: AGRI_ICONS.quiz,
+      icon: "clipboardCheck",
+      accent: "amber",
       badge: `${quizCount} MCQs`,
       attrs: { "data-from-zone": "skill-zone", "data-open-student-sub": "quiz" }
     },
@@ -1080,7 +1106,8 @@ export function renderSkillZoneView(state) {
       route: "tools",
       title: "Applied Precision Farming & Agri Input Calculators",
       subtitle: "Build practical calculation skills for balanced NPK fertilizer dosing (DAP/SSP/Urea/MOP), seed rate & crop spacing across Hectare, Acre & Bigha",
-      icon: AGRI_ICONS.tools,
+      icon: "calculator",
+      accent: "lime",
       badge: "Applied Tools",
       attrs: { "data-from-zone": "skill-zone" }
     },
@@ -1090,7 +1117,8 @@ export function renderSkillZoneView(state) {
       subtitle: upcomingMeetings > 0
         ? `${upcomingMeetings} upcoming live Google Meet workshops and interactive skill training sessions`
         : "Join scheduled Google Meet training workshops, guest faculty seminars & practical Q&A sessions",
-      icon: AGRI_ICONS.meeting,
+      icon: "video",
+      accent: "sky",
       badge: upcomingMeetings > 0 ? `${upcomingMeetings} Live` : "Workshops",
       attrs: { "data-from-zone": "skill-zone" }
     }
@@ -1105,9 +1133,10 @@ export function renderSkillZoneView(state) {
         </div>
         <span class="px-2.5 py-1 rounded-full bg-teal-50 border border-teal-200 text-[11px] font-bold text-teal-900">${connectedSkillModules.length} Live Modules</span>
       </div>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-        ${connectedSkillModules.map(renderZoneListRow).join("")}
-      </div>
+      ${renderFeatureNavGrid(connectedSkillModules, {
+        zone: "skill",
+        columnsClass: "grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3.5"
+      })}
     </section>
   `;
 
