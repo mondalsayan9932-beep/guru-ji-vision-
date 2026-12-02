@@ -26,7 +26,10 @@ export function createInitialEduState() {
     previewPdfUrl: "",
     previewPdfTitle: "",
     previewVideoUrl: "",
+    previewVideoWatchUrl: "",
     previewVideoTitle: "",
+    previewVideoAltEmbed: false,
+    previewVideoError: "",
     videoSubject: "ALL",
     videoLanguage: "ALL",
     videoSearch: "",
@@ -139,6 +142,7 @@ export function bindAgriEducationEvents({
       "[data-edu-preview-pdf]",
       "[data-edu-close-pdf]",
       "[data-edu-play-video]",
+      "[data-edu-video-alt-embed]",
       "[data-edu-close-video]",
       "[data-edu-jump-pyq-mcqs]",
       "[data-edu-start-test]",
@@ -206,16 +210,28 @@ export function bindAgriEducationEvents({
       return;
     }
 
-    if (target.dataset.eduPlayVideo) {
-      edu.previewVideoUrl = target.dataset.eduPlayVideo;
+    if (target.dataset.eduPlayVideo !== undefined) {
+      edu.previewVideoUrl = target.dataset.eduPlayVideo || "";
+      edu.previewVideoWatchUrl = target.dataset.eduPlayWatchUrl || target.dataset.eduPlayVideo || "";
       edu.previewVideoTitle = target.dataset.eduPlayTitle || "Video Lecture";
+      edu.previewVideoAltEmbed = false;
+      edu.previewVideoError = "";
+      renderActiveView();
+      return;
+    }
+
+    if (target.dataset.eduVideoAltEmbed) {
+      edu.previewVideoAltEmbed = !edu.previewVideoAltEmbed;
       renderActiveView();
       return;
     }
 
     if (target.dataset.eduCloseVideo) {
       edu.previewVideoUrl = "";
+      edu.previewVideoWatchUrl = "";
       edu.previewVideoTitle = "";
+      edu.previewVideoAltEmbed = false;
+      edu.previewVideoError = "";
       renderActiveView();
       return;
     }
@@ -614,9 +630,12 @@ export function bindAgriEducationEvents({
       state.edu.previewPdfUrl = "";
       state.edu.previewPdfTitle = "";
       renderActiveView();
-    } else if (state.edu?.previewVideoUrl) {
+    } else if (state.edu?.previewVideoUrl || state.edu?.previewVideoWatchUrl) {
       state.edu.previewVideoUrl = "";
+      state.edu.previewVideoWatchUrl = "";
       state.edu.previewVideoTitle = "";
+      state.edu.previewVideoAltEmbed = false;
+      state.edu.previewVideoError = "";
       renderActiveView();
     }
   });

@@ -117,6 +117,11 @@ import {
   validateStudyDocumentFile
 } from "./edu-cms-utils.js";
 import {
+  bindStudentCalculatorEvents,
+  createInitialStudentCalculatorState,
+  renderStudentCalculatorView
+} from "./student-calculator-ui.js";
+import {
   getAllowedFinancialProfiles,
   normalizeProfileType,
   profileTypeToLedgerScope,
@@ -134,6 +139,7 @@ const VALID_ROUTES = new Set([
   "market",
   "marketplace",
   "student",
+  "student-calculator",
   "farmer",
   "farmer-finance",
   "tools",
@@ -267,6 +273,7 @@ const state = {
   studyBookmarks: loadGuestBookmarks(),
   edu: createInitialEduState(),
   eduCms: createInitialEduCmsState(),
+  studentCalculator: createInitialStudentCalculatorState(),
 
   // Student Career Guidance / Farmer Advisor / Professor Dashboard Threads
   studentDoubtThreads: [],
@@ -562,8 +569,8 @@ const ROUTE_DATA_DEPS = {
     "agricultureSchemes", "communityPosts", "careerOpportunities", "skillPrograms"
   ]),
   "student-zone": new Set([
-    "studyMaterials", "quizzes", "mockTests", "universitySyllabi", "discoveredStudyResources",
-    "careerOpportunities", "meetings", "communityPosts", "professors",
+    "studyMaterials", "quizzes", "mockTests", "quizAttempts", "universitySyllabi", "discoveredStudyResources",
+    "studyBookmarks", "careerOpportunities", "meetings", "communityPosts", "professors",
     "studentDoubtThreads", "professorDoubtThreads"
   ]),
   "farmer-zone": new Set([
@@ -590,6 +597,7 @@ const ROUTE_DATA_DEPS = {
     "studyMaterials", "quizzes", "mockTests", "quizAttempts",
     "universitySyllabi", "discoveredStudyResources", "studyBookmarks", "womenVideos"
   ]),
+  "student-calculator": new Set([]),
   farmer: new Set(["appSettings", "farmerQueries"]),
   "farmer-finance": new Set(["firestoreMarketPrices", "agricultureSchemes"]),
   tools: new Set([]),
@@ -716,7 +724,7 @@ function renderShellChrome() {
     const isDrawer = btn.classList.contains("drawer-nav-item");
     const navTarget = btn.dataset.nav;
     const active = navTarget === state.route ||
-      (isBottom && state.route === "student-zone" && navTarget === "student") ||
+      (isBottom && (state.route === "student-zone" || state.route === "student-calculator") && navTarget === "student") ||
       (isBottom && state.route === "farmer-zone" && navTarget === "farmer");
 
     let nextClass = "";
@@ -769,8 +777,9 @@ function renderSubpageBackBar(route, lastZone) {
     "skill-zone": "Back to Skill Zone",
     "agri-entrepreneurship": "Back to Agri-Entrepreneurship Zone"
   };
-  const zoneLabel = zoneLabelMap[lastZone] || "";
-  const safeLastZone = zoneLabel ? lastZone : "";
+  const effectiveZone = lastZone || ((route === "student" || route === "student-calculator") ? "student-zone" : "");
+  const zoneLabel = zoneLabelMap[effectiveZone] || "";
+  const safeLastZone = zoneLabel ? effectiveZone : "";
   return `
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-wrap items-center gap-2">
@@ -823,6 +832,7 @@ function renderActiveView({ fromLiveUpdate = false } = {}) {
     case "market": html = renderMarketPriceView(state); break;
     case "marketplace": html = renderMarketplaceView(state); break;
     case "student": html = renderStudentView(state); break;
+    case "student-calculator": html = renderStudentCalculatorView(state); break;
     case "farmer": html = renderFarmerView(state); break;
     case "farmer-finance": html = renderFarmerFinanceView(state); break;
     case "tools": html = renderToolsView(state); break;
@@ -3446,6 +3456,10 @@ bindAgriEducationEvents({
   showToast,
   withBusySubmit,
   openAuthModal
+});
+bindStudentCalculatorEvents({
+  state,
+  renderActiveView
 });
 bindEduCmsEvents({
   state,

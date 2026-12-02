@@ -715,31 +715,29 @@ export function renderStudentZoneView(state) {
   const careerCount = state.careerOpportunities.filter((c) => c.published !== false).length;
   const unreadDoubts = state.totalUnreadDoubts || 0;
   const isProf = state.facultyIdentity?.isAuthorizedProfessor;
+  const bookmarksList = Array.isArray(state.studyBookmarks) ? state.studyBookmarks : [];
+  const savedCount = bookmarksList.filter((b) => b && b.itemType && b.itemType !== "PROGRESS").length;
+  const quizAttempts = Array.isArray(state.quizAttempts) ? state.quizAttempts : [];
+  const bestQuizPct = quizAttempts.reduce((acc, a) => {
+    const pct = a.total > 0 ? Math.round((Number(a.score || 0) / Number(a.total)) * 100) : 0;
+    return Math.max(acc, pct);
+  }, 0);
 
+  // Exact 8 Student Zone Feature Navigation Cards in mandated order (1 -> 8)
   const studentItems = [
     {
       route: "student",
-      title: "Student Academic Dashboard",
-      subtitle: `Complete B.Sc (Hons.) Agriculture portal — all ${publicMaterials.length} published notes, videos, syllabus, PYQs & MCQs (Semesters 1–8)`,
-      icon: "graduationCap",
-      accent: "forest",
-      badge: `${publicMaterials.length} Resources`,
-      featured: true,
-      attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "materials", "data-open-student-cat": "ALL" }
-    },
-    {
-      route: "student",
       title: "Agriculture Study Notes & Documents",
-      subtitle: `Subject-wise & semester-wise B.Sc Agriculture notes, PDFs, docs, formulas & chapter summaries (${notesCount} notes)`,
+      subtitle: `Semester-wise B.Sc. Agriculture notes, PDFs, integrated ICAR/University Syllabus & Learning Resources (${notesCount} notes)`,
       icon: "bookOpen",
       accent: "emerald",
-      badge: "Notes & PDFs",
+      badge: `${notesCount} Notes`,
       attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "materials", "data-open-student-cat": "NOTES_PDF" }
     },
     {
       route: "student",
-      title: "Video Learning (YouTube Lectures)",
-      subtitle: `Curated agriculture YouTube lectures by subject, topic & language with safe inline player (${videoCount} lectures)`,
+      title: "Video Learning",
+      subtitle: `Curated agriculture YouTube lectures, classroom sessions & field demonstrations with inline player (${videoCount} lectures)`,
       icon: "playCircle",
       accent: "rose",
       badge: `${videoCount} Videos`,
@@ -747,8 +745,8 @@ export function renderStudentZoneView(state) {
     },
     {
       route: "student",
-      title: "Agriculture MCQ Practice & Mock Tests",
-      subtitle: `Interactive MCQ bank with explanations, score tracking & ${mockTestCount} Admin Practice/Mock Tests (${quizCount} questions)`,
+      title: "Agriculture MCQ Practice & Mock Test",
+      subtitle: `Interactive MCQ bank with explanations, score tracking & ${mockTestCount} Practice/Mock Tests (${quizCount} questions)`,
       icon: "clipboardCheck",
       accent: "indigo",
       badge: mockTestCount > 0 ? `${quizCount} MCQs • ${mockTestCount} Tests` : `${quizCount} MCQs`,
@@ -756,99 +754,63 @@ export function renderStudentZoneView(state) {
     },
     {
       route: "student",
-      title: "Official Previous Year Questions (PYQs)",
-      subtitle: `Exam-wise & year-wise official question papers with official answer keys — strictly separated from practice sets (${pyqCount} papers)`,
+      title: "B.Sc. Agriculture & Competitive Exam Previous Year Questions",
+      subtitle: `Semester & competitive exam PYQ papers with official answer keys (${pyqCount} papers)`,
       icon: "fileClock",
       accent: "amber",
-      badge: "Official PYQs",
+      badge: `${pyqCount} PYQs`,
       attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "pyq" }
     },
     {
-      route: "student",
-      title: "Agriculture Syllabus (ICAR & University-Wise)",
-      subtitle: `ICAR 5th Deans' Committee (Sem 1–8) + University-wise syllabi with academic sessions & PDFs (${syllabusCount} entries)`,
-      icon: "scrollText",
-      accent: "teal",
-      badge: `${syllabusCount} Syllabi`,
-      attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "syllabus" }
-    },
-    {
-      route: "student",
-      title: "Agricultural Learning Resources",
-      subtitle: `ICAR resources, university materials, research papers, govt publications, YouTube playlists, books & notices (${resourceCount} published)`,
-      icon: "library",
-      accent: "sky",
-      badge: "7 Categories",
-      attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "resources" }
-    },
-    {
       route: "career-guidance",
-      title: "Student Career Guidance & Faculty Advisors",
-      subtitle: "1-on-1 mentorship for M.Sc, ICAR JRF/SRF, IBPS AFO, NABARD & academic doubts with 9 verified faculty advisors",
+      title: "Student Career Guidance",
+      subtitle: "1-on-1 mentorship for M.Sc., ICAR JRF/SRF, IBPS AFO, NABARD & academic doubts with verified faculty advisors",
       icon: "compass",
       accent: "violet",
-      badge: unreadDoubts > 0 ? `${unreadDoubts} New` : "9 Advisors",
+      badge: unreadDoubts > 0 ? `${unreadDoubts} New` : `${state.professors.length} Advisors`,
       badgeClass: unreadDoubts > 0 ? "!bg-rose-600 !border-rose-600 !text-white" : "",
       attrs: { "data-from-zone": "student-zone" }
     },
     {
       route: "community",
-      title: "Agri Jobs, Internships & Scholarships",
-      subtitle: `Track Government Agriculture Jobs, ICAR scholarships, RAWE internships & competitive exams (${careerCount} active listings)`,
+      title: "Community & Agri Career",
+      subtitle: `Government agriculture jobs, ICAR scholarships, RAWE internships & student community discussions (${careerCount} active)`,
       icon: "briefcase",
       accent: "orange",
       badge: `${careerCount} Active`,
       attrs: { "data-from-zone": "student-zone", "data-open-comm-sub": "careers" }
     },
     {
-      route: "tools",
-      title: "Student Agri Learning Calculators",
-      subtitle: "Practice ICAR NPK fertilizer dosing (DAP/SSP/Urea/MOP), seed rate & plant population calculations",
+      route: "student-calculator",
+      title: "Student Agri-Learning Calculator",
+      subtitle: "Academic Agronomic Calculator (Seed, Fertilizer, Irrigation, NUE) & Genetic Calculator (CRD/RBD ANOVA)",
       icon: "calculator",
       accent: "lime",
-      badge: "ICAR Tools",
+      badge: "Agronomic & ANOVA",
       attrs: { "data-from-zone": "student-zone" }
+    },
+    {
+      route: "student",
+      title: "Student Academic Dashboard",
+      subtitle: `Track study progress, saved items (${savedCount}), quiz scores, ICAR syllabi (${syllabusCount}) & learning resources (${resourceCount})`,
+      icon: "graduationCap",
+      accent: "forest",
+      badge: savedCount > 0 ? `${savedCount} Saved` : "Overview",
+      attrs: { "data-from-zone": "student-zone", "data-open-student-sub": "dashboard" }
     }
   ];
 
-  if (state.isAdmin) {
-    studentItems.unshift({
-      route: "admin",
-      title: "Manage Student Education CMS (Admin)",
-      subtitle: "Upload notes & documents, add YouTube videos, build Mock Tests, upload PYQs & syllabi, and review auto-discovered resources",
-      icon: "slidersHorizontal",
-      accent: "amber",
-      badge: "Admin CMS",
-      badgeClass: "!bg-amber-400 !border-amber-400 !text-[#0C3B20]",
-      featured: true,
-      attrs: { "data-from-zone": "student-zone", "data-open-admin-sub": "edu-cms" }
-    });
-  }
-
-  if (isProf) {
-    studentItems.unshift({
-      route: "professor",
-      title: "Professor Dashboard (Faculty Desk)",
-      subtitle: `Respond to assigned student & farmer consultations (${state.professorDoubtThreads.length} threads) and host meetings`,
-      icon: "award",
-      accent: "indigo",
-      badge: "Verified Faculty",
-      featured: true,
-      attrs: { "data-from-zone": "student-zone" }
-    });
-  }
-
   return `
-    <div data-zone-dashboard="student-zone" class="space-y-6">
+    <div data-zone-dashboard="student-zone" class="space-y-5">
       <!-- Top Zone Navigation Bar -->
       ${renderZoneTopNavBar("student-zone")}
 
       <!-- Student Zone Header Card -->
-      <section class="relative overflow-hidden rounded-3xl gv-hero-agritech text-white p-5 sm:p-7">
+      <section class="relative overflow-hidden rounded-3xl gv-hero-agritech text-white p-5 sm:p-6">
         <div class="absolute inset-0 gv-hero-grid pointer-events-none"></div>
         <div class="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div class="flex items-start gap-4">
-            <div class="w-14 h-14 rounded-2xl bg-white/15 border border-white/25 backdrop-blur-sm flex items-center justify-center shrink-0">
+            <div class="w-13 h-13 rounded-2xl bg-white/15 border border-white/25 backdrop-blur-sm flex items-center justify-center shrink-0">
               <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
                 <path d="M6 12v5c3 3 9 3 12 0v-5"/>
@@ -860,53 +822,55 @@ export function renderStudentZoneView(state) {
               <p class="text-xs sm:text-sm text-[#DCFCE7]/90">Everything an Agriculture Student Needs in One Place.</p>
             </div>
           </div>
-          <div class="flex flex-wrap gap-2 shrink-0">
-            <span class="px-3 py-1.5 rounded-xl bg-white/12 border border-white/20 text-xs font-bold text-[#DCFCE7]">${publicMaterials.length} Notes</span>
-            <span class="px-3 py-1.5 rounded-xl bg-white/12 border border-white/20 text-xs font-bold text-[#DCFCE7]">${quizCount} MCQs</span>
-            <span class="px-3 py-1.5 rounded-xl bg-white/12 border border-white/20 text-xs font-bold text-[#DCFCE7]">${state.professors.length} Advisors</span>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            ${isProf ? `
+              <button type="button" data-nav="professor" data-from-zone="student-zone" class="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-extrabold shadow-xs">
+                Professor Desk ↗
+              </button>
+            ` : ""}
+            ${state.isAdmin ? `
+              <button type="button" data-nav="admin" data-from-zone="student-zone" data-open-admin-sub="edu-cms" class="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0C3B20] text-xs font-extrabold shadow-xs">
+                Manage Education CMS ↗
+              </button>
+            ` : ""}
           </div>
         </div>
       </section>
 
-      <!-- Student Zone Quick Section Navigation Dock (Existing Student Routes) -->
-      <nav data-student-zone-quick-nav="1" class="zn-tab-bar zn-tab-bar-wrap no-scrollbar" aria-label="Student Zone Quick Navigation">
-        <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="materials" data-open-student-cat="ALL" class="zn-tab-btn is-active">
-          ${AGRI_ICONS.notes}
-          <span>Notes &amp; PDFs</span>
-          <span class="zn-tab-count">${notesCount}</span>
-        </button>
-        <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="videos" class="zn-tab-btn">
-          ${AGRI_ICONS.meeting}
-          <span>Videos</span>
-          <span class="zn-tab-count">${videoCount}</span>
-        </button>
-        <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="quiz" class="zn-tab-btn">
-          ${AGRI_ICONS.quiz}
-          <span>MCQs &amp; Tests</span>
-          <span class="zn-tab-count">${quizCount}</span>
-        </button>
-        <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="pyq" class="zn-tab-btn">
-          ${AGRI_ICONS.pyq}
-          <span>Official PYQs</span>
-          <span class="zn-tab-count">${pyqCount}</span>
-        </button>
-        <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="syllabus" class="zn-tab-btn">
-          ${AGRI_ICONS.syllabus}
-          <span>Syllabus</span>
-          <span class="zn-tab-count">${syllabusCount}</span>
-        </button>
-        <button type="button" data-nav="career-guidance" data-from-zone="student-zone" class="zn-tab-btn">
-          ${AGRI_ICONS.career}
-          <span>Career Guidance</span>
-        </button>
-      </nav>
+      <!-- Compact Student Academic Dashboard Overview Strip -->
+      <section data-student-academic-compact="1" class="gv-card p-3.5 sm:p-4 bg-gradient-to-r from-[#F4FBF6] via-white to-[#F7FBF8] border border-[#CDE0D3]">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#14532D] px-2.5 py-1 rounded-lg bg-[#DCFCE7]">Academic Overview</span>
+            <div class="flex flex-wrap items-center gap-2 text-xs font-bold text-[#334155]">
+              <span class="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0]"><strong class="text-[#14532D]">${notesCount}</strong> Notes</span>
+              <span class="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0]"><strong class="text-rose-700">${videoCount}</strong> Videos</span>
+              <span class="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0]"><strong class="text-indigo-700">${quizCount}</strong> MCQs</span>
+              <span class="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0]"><strong class="text-amber-700">${pyqCount}</strong> PYQs</span>
+              <span class="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0]"><strong class="text-emerald-700">${savedCount}</strong> Saved</span>
+              ${quizAttempts.length > 0 ? `<span class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">Best Quiz: <strong>${bestQuizPct}%</strong></span>` : ""}
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="syllabus" class="min-h-[34px] px-3 py-1 rounded-lg bg-white hover:bg-[#EDF4EE] border border-[#CDE0D3] text-[#14532D] text-[11px] font-extrabold">
+              ICAR Syllabus (${syllabusCount})
+            </button>
+            <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="resources" class="min-h-[34px] px-3 py-1 rounded-lg bg-white hover:bg-[#EDF4EE] border border-[#CDE0D3] text-[#14532D] text-[11px] font-extrabold">
+              Learning Resources (${resourceCount})
+            </button>
+            <button type="button" data-nav="student" data-from-zone="student-zone" data-open-student-sub="dashboard" class="min-h-[34px] px-3 py-1 rounded-lg bg-[#14532D] hover:bg-[#0C3B20] text-white text-[11px] font-extrabold">
+              Full Dashboard →
+            </button>
+          </div>
+        </div>
+      </section>
 
-      <!-- Student-Specific Modules Navigation Cards -->
-      <section class="space-y-3">
+      <!-- Student-Specific Modules Navigation Cards (Exact 8 Features in Order) -->
+      <section class="space-y-3" data-student-zone-cards="1">
         <div class="flex flex-wrap items-end justify-between gap-2 px-1">
           <div>
             <h3 class="text-base sm:text-lg font-extrabold text-[#14532D] tracking-tight">Student Academic &amp; Career Modules</h3>
-            <p class="text-xs text-[#475569]">Notes, MCQs, ICAR Syllabus, PYQs, Practicals, Career Mentorship &amp; Agri Calculators</p>
+            <p class="text-xs text-[#475569]">Notes, Video Learning, MCQ &amp; Mock Tests, PYQs, Career Guidance, Community, Calculators &amp; Academic Dashboard</p>
           </div>
           <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">${studentItems.length} Modules</span>
         </div>
@@ -1372,7 +1336,6 @@ export function renderStudentView(state) {
   return `
     <div class="space-y-4 animate-fade-up">
       ${renderAgriEducationView(state)}
-      ${renderGreenHeavenCompactCard()}
     </div>
   `;
 }

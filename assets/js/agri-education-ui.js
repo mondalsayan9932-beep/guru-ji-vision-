@@ -38,7 +38,8 @@ import {
   LEARNING_RESOURCE_CATEGORY_MAP,
   PYQ_ORIGIN_META,
   extractYouTubeInfo,
-  resolveMockTestQuestions
+  resolveMockTestQuestions,
+  resolveVideoYouTubeInfo
 } from "./edu-cms-utils.js";
 import {
   WOMEN_VIDEO_CATEGORY_MAP,
@@ -122,34 +123,82 @@ function renderInlinePdfModal(edu, bn) {
 }
 
 function renderInlineVideoModal(edu, bn) {
-  if (!edu?.previewVideoUrl) return "";
-  const yt = extractYouTubeInfo(edu.previewVideoUrl);
-  if (!yt.ok || !yt.embedUrl) return "";
+  if (!edu?.previewVideoUrl && !edu?.previewVideoWatchUrl) return "";
+  const rawInput = edu.previewVideoUrl || edu.previewVideoWatchUrl || "";
+  const yt = extractYouTubeInfo(rawInput);
+  const watchHref = safeUrl((yt.ok && (yt.watchUrl || yt.canonicalUrl)) || edu.previewVideoWatchUrl || rawInput);
+  const useStandardEmbed = Boolean(edu.previewVideoAltEmbed);
+  const embedSrc = yt.ok ? (useStandardEmbed ? (yt.standardEmbedUrl || yt.embedUrl) : yt.embedUrl) : "";
+  const safeTitle = edu.previewVideoTitle || (bn ? "ভিডিও লেকচার" : "Video Lecture");
+
   return `
-    <div class="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
+    <div class="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6" data-edu-video-modal="1">
       <div class="bg-white rounded-3xl shadow-2xl w-full max-w-4xl overflow-hidden border border-[#CDE0D3]">
         <div class="px-4 sm:px-5 py-3.5 bg-[#14532D] text-white flex items-center justify-between gap-3">
           <div class="min-w-0">
             <div class="text-xs text-[#DCFCE7] font-bold">${bn ? "ভিডিও ক্লাস প্লেয়ার" : "YouTube Video Player"}</div>
-            <div class="text-sm font-extrabold truncate">${escapeHtml(edu.previewVideoTitle || "Video Lecture")}</div>
+            <div class="text-sm font-extrabold truncate">${escapeHtml(safeTitle)}</div>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <a href="${escapeHtml(yt.watchUrl)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold">
-              YouTube ↗
-            </a>
-            <button type="button" data-edu-close-video="1" class="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-extrabold">✕</button>
+            ${watchHref ? `
+              <a href="${escapeHtml(watchHref)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold">
+                YouTube ↗
+              </a>
+            ` : ""}
+            <button type="button" data-edu-close-video="1" aria-label="Close video player" class="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-extrabold">✕</button>
           </div>
         </div>
-        <div class="aspect-video w-full bg-black">
-          <iframe
-            src="${escapeHtml(yt.embedUrl)}"
-            title="${escapeHtml(edu.previewVideoTitle || "YouTube Lecture")}"
-            class="w-full h-full border-0"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            referrerpolicy="strict-origin-when-cross-origin"
-            allowfullscreen
-          ></iframe>
-        </div>
+        ${yt.ok && embedSrc ? `
+          <div class="aspect-video w-full bg-black">
+            <iframe
+              src="${escapeHtml(embedSrc)}"
+              title="${escapeHtml(safeTitle)}"
+              class="w-full h-full border-0"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerpolicy="strict-origin-when-cross-origin"
+              allowfullscreen
+            ></iframe>
+          </div>
+          <div class="px-4 sm:px-5 py-3 bg-[#F4F8F5] border-t border-[#D9EAE0] flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <span class="text-[#496052]">
+              ${bn
+                ? "ভিডিও প্লে না হলে বা এমবেড বন্ধ থাকলে স্ট্যান্ডার্ড প্লেয়ার চেষ্টা করুন অথবা সরাসরি YouTube-এ খুলুন।"
+                : "Video restricted, unavailable, or embedding disabled by uploader? Switch player or open directly on YouTube."}
+            </span>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" data-edu-video-alt-embed="1" class="min-h-[34px] px-3 py-1.5 rounded-lg bg-white border border-[#CDE0D3] hover:bg-[#ECFDF5] text-[#14532D] font-extrabold">
+                ${useStandardEmbed
+                  ? (bn ? "প্রাইভেসি প্লেয়ার ব্যবহার করুন" : "Use Privacy Player")
+                  : (bn ? "স্ট্যান্ডার্ড প্লেয়ার চেষ্টা করুন" : "Try Standard Player")}
+              </button>
+              ${watchHref ? `
+                <a href="${escapeHtml(watchHref)}" target="_blank" rel="noopener noreferrer" class="min-h-[34px] inline-flex items-center px-3 py-1.5 rounded-lg bg-[#14532D] hover:bg-[#0C3B20] text-white font-extrabold">
+                  ${bn ? "YouTube-এ দেখুন ↗" : "Open on YouTube ↗"}
+                </a>
+              ` : ""}
+            </div>
+          </div>
+        ` : `
+          <div class="p-6 sm:p-8 text-center space-y-3 bg-[#F8FAF8]" data-edu-video-error="1">
+            <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-rose-100 text-rose-700 text-xl font-black">!</div>
+            <h4 class="text-base font-extrabold text-[#14532D]">
+              ${bn ? "এই ভিডিওটি এমবেড করা সম্ভব নয়" : "Video Unavailable for Embedded Playback"}
+            </h4>
+            <p class="text-xs sm:text-sm text-[#496052] max-w-md mx-auto">
+              ${escapeHtml(yt.reason || (bn ? "YouTube লিংকটি সঠিক নয় বা ভিডিওটি ব্যক্তিগত/মুছে ফেলা হয়েছে।" : "This video link is invalid, private, deleted, or cannot be embedded."))}
+            </p>
+            <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+              ${watchHref ? `
+                <a href="${escapeHtml(watchHref)}" target="_blank" rel="noopener noreferrer" class="min-h-[40px] inline-flex items-center px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
+                  ${bn ? "সরাসরি YouTube-এ খুলুন ↗" : "Open Original Link on YouTube ↗"}
+                </a>
+              ` : ""}
+              <button type="button" data-edu-close-video="1" class="min-h-[40px] px-4 py-2 rounded-xl bg-white border border-[#CDE0D3] text-[#14532D] text-xs font-extrabold">
+                ${bn ? "বন্ধ করুন" : "Close"}
+              </button>
+            </div>
+          </div>
+        `}
       </div>
     </div>
   `;
@@ -179,14 +228,14 @@ function renderVideoLearningSubView(state, lang, allMaterials, savedVideoIds) {
   });
 
   return `
-    <div class="space-y-4">
+    <div class="space-y-4" data-student-section="videos">
       <div class="gv-card p-3.5 sm:p-4 space-y-3">
         <div>
           <h3 class="text-sm sm:text-base font-extrabold text-[#14532D]">
             ${bn ? "কৃষি ভিডিও লার্নিং (YouTube ক্লাস ও লেকচার)" : "Agriculture Video Learning (Curated YouTube Lectures)"}
           </h3>
           <p class="text-[11px] text-[#496052]">
-            ${bn ? "অ্যাডমিন কর্তৃক প্রকাশিত যাচাইকৃত কৃষি ভিডিও লেকচার — বিষয়, টপিক ও ভাষা অনুযায়ী খুঁজুন।" : "Admin-curated agriculture lectures, field demos & exam prep videos with safe inline playback."}
+            ${bn ? "অ্যাডমিন কর্তৃক প্রকাশিত যাচাইকৃত কৃষি ভিডিও লেকচার — বিষয়, টপিক ও ভাষা অনুযায়ী খুঁজুন।" : "Admin-curated agriculture lectures, field demos & exam prep videos with responsive inline YouTube playback and direct fallback links."}
           </p>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -210,25 +259,44 @@ function renderVideoLearningSubView(state, lang, allMaterials, savedVideoIds) {
       ` : `
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           ${filtered.map((v) => {
-            const rawYt = v.youtubeUrl || v.resourceUrl || "";
-            const yt = extractYouTubeInfo(rawYt);
+            const yt = resolveVideoYouTubeInfo(v);
+            const rawFallback = v.youtubeUrl || v.resourceUrl || v.sourceUrl || "";
+            const canonicalWatch = yt.ok ? (yt.watchUrl || yt.canonicalUrl) : "";
             const thumb = safeUrl(v.thumbnailUrl || (yt.ok ? yt.thumbnailUrl : ""));
-            const watchHref = safeUrl(yt.ok ? yt.watchUrl : rawYt);
+            const watchHref = safeUrl(canonicalWatch || rawFallback);
             const langLabel = EDU_LANGUAGE_MAP[v.language]?.label || "English";
             const isSaved = savedVideoIds.has(v.id);
             const title = bn && v.titleBn ? v.titleBn : v.title;
             return `
               <article class="gv-card overflow-hidden flex flex-col justify-between hover:shadow-md transition-shadow">
                 <div>
-                  <div class="relative aspect-video bg-slate-900 overflow-hidden">
-                    ${thumb ? `
-                      <img src="${escapeHtml(thumb)}" alt="${escapeHtml(title)}" class="w-full h-full object-cover" loading="lazy" />
-                    ` : `
-                      <div class="w-full h-full flex items-center justify-center text-white text-xs font-extrabold">YouTube Video Lecture</div>
-                    `}
-                    <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-extrabold">${escapeHtml(langLabel)}</span>
-                    <span class="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-[#14532D]/90 text-white text-[10px] font-extrabold">Sem ${escapeHtml(v.semester || 1)}</span>
-                  </div>
+                  ${yt.ok ? `
+                    <button
+                      type="button"
+                      data-edu-play-video="${escapeHtml(canonicalWatch)}"
+                      data-edu-play-watch-url="${escapeHtml(watchHref)}"
+                      data-edu-play-title="${escapeHtml(title)}"
+                      class="group relative block w-full aspect-video bg-slate-900 overflow-hidden text-left"
+                      aria-label="Play ${escapeHtml(title)}"
+                    >
+                      ${thumb ? `
+                        <img src="${escapeHtml(thumb)}" alt="${escapeHtml(title)}" class="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" loading="lazy" />
+                      ` : `
+                        <div class="w-full h-full flex items-center justify-center text-white text-xs font-extrabold">YouTube Video Lecture</div>
+                      `}
+                      <div class="absolute inset-0 bg-black/20 group-hover:bg-black/35 transition-colors flex items-center justify-center">
+                        <span class="w-12 h-12 rounded-full bg-red-600/95 group-hover:bg-red-600 text-white shadow-lg flex items-center justify-center text-lg pl-0.5">▶</span>
+                      </div>
+                      <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-extrabold">${escapeHtml(langLabel)}</span>
+                      <span class="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-[#14532D]/90 text-white text-[10px] font-extrabold">Sem ${escapeHtml(v.semester || 1)}</span>
+                    </button>
+                  ` : `
+                    <div class="relative aspect-video bg-slate-900 overflow-hidden">
+                      ${thumb ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(title)}" class="w-full h-full object-cover opacity-60" loading="lazy" />` : `<div class="w-full h-full flex items-center justify-center text-slate-300 text-xs font-bold px-3 text-center">${bn ? "ভিডিও লিংক উপলব্ধ নয়" : "Video link unavailable"}</div>`}
+                      <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-extrabold">${escapeHtml(langLabel)}</span>
+                      <span class="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-[#14532D]/90 text-white text-[10px] font-extrabold">Sem ${escapeHtml(v.semester || 1)}</span>
+                    </div>
+                  `}
                   <div class="p-4 space-y-2">
                     <div class="flex items-center justify-between gap-2">
                       <span class="text-[11px] font-extrabold text-[#1E7E45] truncate">${escapeHtml(v.subject)}${v.topic ? ` • ${escapeHtml(v.topic)}` : ""}</span>
@@ -249,10 +317,14 @@ function renderVideoLearningSubView(state, lang, allMaterials, savedVideoIds) {
                 </div>
                 <div class="px-4 pb-4 flex flex-wrap gap-2">
                   ${yt.ok ? `
-                    <button type="button" data-edu-play-video="${escapeHtml(yt.watchUrl)}" data-edu-play-title="${escapeHtml(title)}" class="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
+                    <button type="button" data-edu-play-video="${escapeHtml(canonicalWatch)}" data-edu-play-watch-url="${escapeHtml(watchHref)}" data-edu-play-title="${escapeHtml(title)}" class="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
                       ▶ ${bn ? "ভিডিও দেখুন" : "Watch Lecture"}
                     </button>
-                  ` : ""}
+                  ` : `
+                    <span class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold">
+                      ${bn ? "অকার্যকর ভিডিও লিংক" : "Invalid video link"}
+                    </span>
+                  `}
                   ${watchHref ? `
                     <a href="${escapeHtml(watchHref)}" target="_blank" rel="noopener noreferrer" class="min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-xs font-extrabold">
                       YouTube ↗
@@ -292,18 +364,36 @@ function renderVideoLearningSubView(state, lang, allMaterials, savedVideoIds) {
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               ${sharedWomenVideos.map((v) => {
-                const yt = extractYouTubeInfo(v.youtubeUrl);
+                const yt = resolveVideoYouTubeInfo(v);
+                const canonicalWatch = yt.ok ? (yt.watchUrl || yt.canonicalUrl) : "";
                 const thumb = safeUrl(v.thumbnailUrl || (yt.ok ? yt.thumbnailUrl : ""));
-                const watchHref = safeUrl(yt.ok ? yt.watchUrl : v.youtubeUrl);
+                const watchHref = safeUrl(canonicalWatch || v.youtubeUrl || "");
                 const catMeta = WOMEN_VIDEO_CATEGORY_MAP[v.category] || { en: v.category, bn: v.category };
                 const title = bn && v.titleBn ? v.titleBn : v.title;
                 return `
                   <article class="gv-card overflow-hidden flex flex-col justify-between hover:shadow-md transition-shadow">
                     <div>
-                      <div class="relative aspect-video bg-slate-900 overflow-hidden">
-                        ${thumb ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(title)}" class="w-full h-full object-cover" loading="lazy" />` : ""}
-                        <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-fuchsia-900/90 text-white text-[10px] font-extrabold">${escapeHtml(bn ? catMeta.bn : catMeta.en)}</span>
-                      </div>
+                      ${yt.ok ? `
+                        <button
+                          type="button"
+                          data-edu-play-video="${escapeHtml(canonicalWatch)}"
+                          data-edu-play-watch-url="${escapeHtml(watchHref)}"
+                          data-edu-play-title="${escapeHtml(title)}"
+                          class="group relative block w-full aspect-video bg-slate-900 overflow-hidden text-left"
+                          aria-label="Play ${escapeHtml(title)}"
+                        >
+                          ${thumb ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(title)}" class="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" loading="lazy" />` : ""}
+                          <div class="absolute inset-0 bg-black/20 group-hover:bg-black/35 transition-colors flex items-center justify-center">
+                            <span class="w-12 h-12 rounded-full bg-red-600/95 group-hover:bg-red-600 text-white shadow-lg flex items-center justify-center text-lg pl-0.5">▶</span>
+                          </div>
+                          <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-fuchsia-900/90 text-white text-[10px] font-extrabold">${escapeHtml(bn ? catMeta.bn : catMeta.en)}</span>
+                        </button>
+                      ` : `
+                        <div class="relative aspect-video bg-slate-900 overflow-hidden">
+                          ${thumb ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(title)}" class="w-full h-full object-cover opacity-60" loading="lazy" />` : ""}
+                          <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-fuchsia-900/90 text-white text-[10px] font-extrabold">${escapeHtml(bn ? catMeta.bn : catMeta.en)}</span>
+                        </div>
+                      `}
                       <div class="p-4 space-y-1.5">
                         <h5 class="text-sm font-extrabold text-[#132219] leading-snug line-clamp-2">${escapeHtml(title)}</h5>
                         ${v.description ? `<p class="text-xs text-[#496052] line-clamp-2">${escapeHtml(bn && v.descriptionBn ? v.descriptionBn : v.description)}</p>` : ""}
@@ -311,10 +401,14 @@ function renderVideoLearningSubView(state, lang, allMaterials, savedVideoIds) {
                     </div>
                     <div class="px-4 pb-4 flex flex-wrap gap-2">
                       ${yt.ok ? `
-                        <button type="button" data-edu-play-video="${escapeHtml(yt.watchUrl)}" data-edu-play-title="${escapeHtml(title)}" class="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
+                        <button type="button" data-edu-play-video="${escapeHtml(canonicalWatch)}" data-edu-play-watch-url="${escapeHtml(watchHref)}" data-edu-play-title="${escapeHtml(title)}" class="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
                           ▶ ${bn ? "ভিডিও দেখুন" : "Watch Video"}
                         </button>
-                      ` : ""}
+                      ` : `
+                        <span class="flex-1 min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold">
+                          ${bn ? "অকার্যকর ভিডিও লিংক" : "Invalid video link"}
+                        </span>
+                      `}
                       ${watchHref ? `
                         <a href="${escapeHtml(watchHref)}" target="_blank" rel="noopener noreferrer" class="min-h-[40px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#EDF4EE] text-[#14532D] text-xs font-extrabold">YouTube ↗</a>
                       ` : ""}
@@ -1204,12 +1298,16 @@ function renderSavedDeskSubView(state, lang, allMaterials, allQuizzes, allSyllab
         <div class="gv-card p-4 space-y-3">
           <div class="space-y-2">
             <h3 class="text-sm font-extrabold text-[#14532D]">★ ${bn ? "সংরক্ষিত ভিডিও" : "Saved Videos"} (${savedVideos.length})</h3>
-            ${savedVideos.length === 0 ? `<p class="text-xs text-[#64748B]">${bn ? "কোনো ভিডিও সংরক্ষিত নেই।" : "No saved videos yet."}</p>` : savedVideos.map((v) => `
-              <div class="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 flex items-center justify-between gap-2 text-xs">
-                <span class="font-bold text-[#132219] truncate">${escapeHtml(v.title)}</span>
-                <button type="button" data-edu-play-video="${escapeHtml(v.youtubeUrl || v.resourceUrl || "")}" data-edu-play-title="${escapeHtml(v.title)}" class="px-2.5 py-1 rounded-lg bg-[#14532D] text-white text-[11px] font-bold shrink-0">▶</button>
-              </div>
-            `).join("")}
+            ${savedVideos.length === 0 ? `<p class="text-xs text-[#64748B]">${bn ? "কোনো ভিডিও সংরক্ষিত নেই।" : "No saved videos yet."}</p>` : savedVideos.map((v) => {
+              const yt = resolveVideoYouTubeInfo(v);
+              const playUrl = yt.ok ? (yt.watchUrl || yt.canonicalUrl) : (v.youtubeUrl || v.resourceUrl || v.sourceUrl || "");
+              return `
+                <div class="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 flex items-center justify-between gap-2 text-xs">
+                  <span class="font-bold text-[#132219] truncate">${escapeHtml(v.title)}</span>
+                  <button type="button" data-edu-play-video="${escapeHtml(playUrl)}" data-edu-play-watch-url="${escapeHtml(playUrl)}" data-edu-play-title="${escapeHtml(v.title)}" class="px-2.5 py-1 rounded-lg bg-[#14532D] text-white text-[11px] font-bold shrink-0">▶</button>
+                </div>
+              `;
+            }).join("")}
           </div>
 
           <div class="space-y-2 pt-2 border-t border-emerald-50">
@@ -1239,12 +1337,124 @@ function renderSavedDeskSubView(state, lang, allMaterials, allQuizzes, allSyllab
 }
 
 // ----------------------------------------------------------------------------
-// MAIN EXPORT: UPGRADED STUDENT ACADEMIC PORTAL VIEW
+// 5B. STUDENT ACADEMIC DASHBOARD SUB-VIEW (PROGRESS, SAVED, ATTEMPTS, LINKS)
+// ----------------------------------------------------------------------------
+function renderAcademicDashboardSubView(state, lang, allMaterials, allQuizzes, allSyllabi, bookmarks) {
+  const bn = lang === "BN";
+  const videosCount = allMaterials.filter((m) => m.category === "VIDEO_LECTURE").length;
+  const pyqsCount = allMaterials.filter((m) => m.category === "PYQ").length;
+  const notesCount = allMaterials.filter((m) => m.category !== "VIDEO_LECTURE" && m.category !== "PYQ").length;
+  const approvedResourcesCount = (state.discoveredStudyResources || []).filter((r) => r.reviewStatus === "APPROVED_PUBLISHED").length;
+  const totalSaved = bookmarks.notes.size + bookmarks.mcqs.size + bookmarks.syllabi.size + bookmarks.videos.size + bookmarks.resources.size;
+  const attempts = Array.isArray(state.quizAttempts) ? state.quizAttempts : [];
+  const bestPct = attempts.reduce((acc, a) => {
+    const pct = a.total > 0 ? Math.round((Number(a.score || 0) / Number(a.total)) * 100) : 0;
+    return Math.max(acc, pct);
+  }, 0);
+
+  return `
+    <div class="space-y-4" data-student-section="dashboard">
+      <!-- Compact Academic Stats Summary -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <div class="gv-card p-3.5 text-center">
+          <div class="text-lg font-extrabold text-[#14532D]">${notesCount}</div>
+          <div class="text-[11px] font-bold text-[#496052]">${bn ? "স্টাডি নোটস" : "Study Notes"}</div>
+        </div>
+        <div class="gv-card p-3.5 text-center">
+          <div class="text-lg font-extrabold text-rose-700">${videosCount}</div>
+          <div class="text-[11px] font-bold text-[#496052]">${bn ? "ভিডিও ক্লাস" : "Video Lectures"}</div>
+        </div>
+        <div class="gv-card p-3.5 text-center">
+          <div class="text-lg font-extrabold text-indigo-700">${allQuizzes.length}</div>
+          <div class="text-[11px] font-bold text-[#496052]">${bn ? "MCQ প্রশ্ন" : "MCQ Bank"}</div>
+        </div>
+        <div class="gv-card p-3.5 text-center">
+          <div class="text-lg font-extrabold text-amber-700">${pyqsCount}</div>
+          <div class="text-[11px] font-bold text-[#496052]">${bn ? "PYQ পেপার" : "PYQ Papers"}</div>
+        </div>
+        <div class="gv-card p-3.5 text-center">
+          <div class="text-lg font-extrabold text-emerald-700">${totalSaved}</div>
+          <div class="text-[11px] font-bold text-[#496052]">${bn ? "সংরক্ষিত" : "Saved Items"}</div>
+        </div>
+        <div class="gv-card p-3.5 text-center">
+          <div class="text-lg font-extrabold text-teal-700">${attempts.length > 0 ? `${bestPct}%` : "—"}</div>
+          <div class="text-[11px] font-bold text-[#496052]">${bn ? `সেরা স্কোর (${attempts.length})` : `Best Quiz (${attempts.length})`}</div>
+        </div>
+      </div>
+
+      <!-- Continue Learning Banner -->
+      ${renderContinueLearningBar(bookmarks.progress, bn)}
+
+      <!-- Integrated Syllabus & Agriculture Learning Resources Access -->
+      <div class="gv-card p-4 space-y-3" data-student-dashboard-references="1">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-extrabold text-[#14532D]">
+              ${bn ? "কৃষি সিলেবাস ও অফিসিয়াল লার্নিং রিসোর্স" : "Agriculture Syllabus & Official Learning Resources"}
+            </h3>
+            <p class="text-[11px] text-[#496052]">
+              ${bn ? "ICAR 5th Deans' সিলেবাস, বিশ্ববিদ্যালয় সিলেবাস এবং অনুমোদিত কৃষি রিসোর্স সরাসরি খুলুন।" : "Direct access to ICAR 5th Deans' & University Syllabi and Admin-approved Agricultural Learning Resources."}
+            </p>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <button type="button" data-student-sub="syllabus" class="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-xs font-extrabold text-left flex items-center justify-between gap-2">
+            <span>${bn ? "ICAR ও বিশ্ববিদ্যালয় সিলেবাস" : "ICAR & University Syllabus"}</span>
+            <span class="px-2 py-0.5 rounded-full bg-white text-[10px]">${allSyllabi.length} →</span>
+          </button>
+          <button type="button" data-student-sub="resources" class="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-900 text-xs font-extrabold text-left flex items-center justify-between gap-2">
+            <span>${bn ? "কৃষি লার্নিং রিসোর্স" : "Agriculture Learning Resources"}</span>
+            <span class="px-2 py-0.5 rounded-full bg-white text-[10px]">${approvedResourcesCount} →</span>
+          </button>
+          <button type="button" data-student-sub="materials" class="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white hover:bg-[#F8FAF8] border border-[#CDE0D3] text-[#14532D] text-xs font-extrabold text-left flex items-center justify-between gap-2">
+            <span>${bn ? "স্টাডি নোটস ও ডকুমেন্টস" : "Study Notes & Documents"}</span>
+            <span>→</span>
+          </button>
+          <button type="button" data-nav="student-calculator" class="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white hover:bg-[#F8FAF8] border border-[#CDE0D3] text-[#14532D] text-xs font-extrabold text-left flex items-center justify-between gap-2">
+            <span>${bn ? "স্টুডেন্ট ক্যালকুলেটর" : "Student Agri Calculator"}</span>
+            <span>→</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Recent Quiz & Mock Test Attempts -->
+      ${attempts.length > 0 ? `
+        <div class="gv-card p-4 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold text-[#14532D]">${bn ? "সাম্প্রতিক MCQ ও মক টেস্ট ফলাফল" : "Recent MCQ & Mock Test Attempts"}</h3>
+            <button type="button" data-student-sub="quiz" class="text-xs font-extrabold text-[#15803D] hover:underline">${bn ? "নতুন টেস্ট দিন →" : "Practice Again →"}</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            ${attempts.slice(0, 6).map((a) => {
+              const pct = a.total > 0 ? Math.round((Number(a.score || 0) / Number(a.total)) * 100) : 0;
+              return `
+                <div class="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-xs font-extrabold text-[#132219] truncate">${escapeHtml(a.quizTitle || a.subject || "Agriculture Quiz")}</div>
+                    <div class="text-[11px] text-[#496052]">${escapeHtml(a.score)}/${escapeHtml(a.total)} • ${a.createdAt ? escapeHtml(formatDateShort(a.createdAt)) : ""}</div>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-lg text-xs font-extrabold ${pct >= 70 ? "bg-emerald-100 text-emerald-900" : "bg-amber-100 text-amber-900"}">${pct}%</span>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      <!-- Full Saved Study Desk -->
+      ${renderSavedDeskSubView(state, lang, allMaterials, allQuizzes, allSyllabi, bookmarks)}
+    </div>
+  `;
+}
+
+// ----------------------------------------------------------------------------
+// MAIN EXPORT: ISOLATED STUDENT ACADEMIC SECTION VIEW
 // ----------------------------------------------------------------------------
 export function renderAgriEducationView(state) {
   const lang = resolveEduLang(state);
   const bn = lang === "BN";
-  const sub = state.studentSubTab || "materials";
+  const rawSub = state.studentSubTab || "materials";
+  const sub = rawSub === "saved" ? "dashboard" : rawSub;
 
   const allMaterials = mergeStudyMaterials(state.studyMaterials || [], false);
   const videosCount = allMaterials.filter((m) => m.category === "VIDEO_LECTURE").length;
@@ -1253,40 +1463,65 @@ export function renderAgriEducationView(state) {
   const allSyllabi = mergeSyllabi(state.universitySyllabi || [], false);
   const approvedResourcesCount = (state.discoveredStudyResources || []).filter((r) => r.reviewStatus === "APPROVED_PUBLISHED").length;
   const bookmarks = getBookmarkSets(state);
-  const totalSaved = bookmarks.notes.size + bookmarks.mcqs.size + bookmarks.syllabi.size + bookmarks.videos.size + bookmarks.resources.size;
 
-  const EDU_TAB_ICONS = {
-    materials: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>`,
-    videos: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>`,
-    quiz: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
-    pyq: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
-    syllabus: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>`,
-    resources: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`,
-    saved: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>`
+  const SECTION_META = {
+    materials: {
+      title: bn ? "কৃষি স্টাডি নোটস ও ডকুমেন্টস" : "Agriculture Study Notes & Documents",
+      subtitle: bn
+        ? "B.Sc. Agriculture সেমিস্টার ১–৮ নোটস, PDF ডকুমেন্টস, সিলেবাস ও অফিসিয়াল কৃষি রিসোর্স"
+        : "Semester-wise B.Sc. Agriculture study notes, PDFs, integrated syllabi & verified learning resources"
+    },
+    videos: {
+      title: bn ? "ভিডিও লার্নিং" : "Video Learning",
+      subtitle: bn
+        ? "বিষয়ভিত্তিক কৃষি YouTube ক্লাস, লেকচার ও ফিল্ড ডেমো ভিডিও"
+        : "Curated agriculture YouTube lectures, classroom sessions & field demonstrations"
+    },
+    quiz: {
+      title: bn ? "কৃষি MCQ অনুশীলন ও মক টেস্ট" : "Agriculture MCQ Practice & Mock Test",
+      subtitle: bn
+        ? "ICAR JRF, CUET-PG, IBPS AFO, NABARD ও State AO পরীক্ষার অনুশীলন ও মক টেস্ট"
+        : "Topic-wise practice questions and timed mock tests for ICAR JRF, CUET-PG, IBPS AFO & State AO"
+    },
+    pyq: {
+      title: bn ? "B.Sc. Agriculture ও প্রতিযোগিতামূলক পরীক্ষার পূর্ববর্তী প্রশ্নপত্র" : "B.Sc. Agriculture & Competitive Exam Previous Year Questions",
+      subtitle: bn
+        ? "পূর্ববর্তী বছরের প্রশ্নপত্র, উত্তরপত্র ও পরীক্ষার ধরণ বিশ্লেষণ"
+        : "Previous year question papers, answer keys & exam-wise paper archive"
+    },
+    syllabus: {
+      title: bn ? "ICAR ও বিশ্ববিদ্যালয় সিলেবাস" : "ICAR & University Syllabus",
+      subtitle: bn
+        ? "ICAR 5th Deans' ৮ সেমিস্টার সিলেবাস ও কৃষি বিশ্ববিদ্যালয়ের অফিসিয়াল সিলেবাস"
+        : "ICAR 5th Deans' 8-semester curriculum and official university syllabi"
+    },
+    resources: {
+      title: bn ? "কৃষি লার্নিং রিসোর্স" : "Agriculture Learning Resources",
+      subtitle: bn
+        ? "অ্যাডমিন যাচাইকৃত সরকারি কৃষি পোর্টাল, গবেষণা ও উন্মুক্ত শিক্ষামূলক রিসোর্স"
+        : "Admin-verified official agriculture portals, open-access papers & reference resources"
+    },
+    dashboard: {
+      title: bn ? "স্টুডেন্ট একাডেমিক ড্যাশবোর্ড" : "Student Academic Dashboard",
+      subtitle: bn
+        ? "আপনার অগ্রগতি, সংরক্ষিত নোটস, মক টেস্ট স্কোর, সিলেবাস ও লার্নিং রিসোর্স"
+        : "Your academic overview, saved study items, quiz attempts, syllabi & learning resources"
+    }
   };
 
-  const tabs = [
-    { key: "materials", label: bn ? "নোটস" : "Notes", count: allMaterials.length, icon: EDU_TAB_ICONS.materials },
-    { key: "videos", label: bn ? "ভিডিও" : "Videos", count: videosCount, icon: EDU_TAB_ICONS.videos },
-    { key: "quiz", label: bn ? "MCQ ও মক টেস্ট" : "MCQs & Tests", count: allQuizzes.length, icon: EDU_TAB_ICONS.quiz },
-    { key: "pyq", label: bn ? "PYQ পেপার" : "PYQ Papers", count: pyqsCount, icon: EDU_TAB_ICONS.pyq },
-    { key: "syllabus", label: bn ? "সিলেবাস" : "Syllabus", count: allSyllabi.length, icon: EDU_TAB_ICONS.syllabus },
-    { key: "resources", label: bn ? "রিসোর্স" : "Resources", count: approvedResourcesCount, icon: EDU_TAB_ICONS.resources },
-    { key: "saved", label: bn ? "সংরক্ষিত" : "Saved", count: totalSaved, icon: EDU_TAB_ICONS.saved }
-  ];
+  const activeMeta = SECTION_META[sub] || SECTION_META.materials;
+  const isDocsFamily = sub === "materials" || sub === "syllabus" || sub === "resources";
 
   return `
-    <div data-module="agri-education-hub" class="space-y-4">
-      <!-- Header + Bilingual Toggle -->
+    <div data-module="agri-education-hub" data-active-student-section="${escapeHtml(sub)}" class="space-y-4">
+      <!-- Isolated Section Header + Bilingual Toggle -->
       <div class="gv-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 class="font-display text-xl sm:text-2xl font-bold text-[#14532D]">
-            ${bn ? "কৃষি শিক্ষা কেন্দ্র — নোটস, ভিডিও, MCQ, PYQ ও সিলেবাস" : "Agriculture Education Hub — Notes, Videos, MCQs, PYQs & Syllabus"}
+            ${escapeHtml(activeMeta.title)}
           </h2>
           <p class="text-xs sm:text-sm text-[#496052]">
-            ${bn
-              ? "B.Sc. Agriculture সেমিস্টার ১–৮, ICAR JRF, CUET-PG, IBPS AFO, NABARD ও State AO পরীক্ষার সম্পূর্ণ প্রস্তুতি"
-              : "13 Subjects • Semesters 1–8 • Videos • Mock Tests • Official PYQs • University Syllabi"}
+            ${escapeHtml(activeMeta.subtitle)}
           </p>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -1306,24 +1541,28 @@ export function renderAgriEducationView(state) {
         </div>
       </div>
 
-      <!-- Continue Learning Banner -->
-      ${renderContinueLearningBar(bookmarks.progress, bn)}
+      <!-- Integrated Document Reference Switcher (ONLY inside Study Notes, Syllabus & Learning Resources) -->
+      ${isDocsFamily ? `
+        <nav class="zn-tab-bar zn-tab-bar-wrap no-scrollbar" aria-label="Study Documents & References" data-student-docs-switcher="1">
+          <button type="button" data-student-sub="materials" aria-current="${sub === "materials" ? "page" : "false"}" class="zn-tab-btn ${sub === "materials" ? "is-active" : ""}">
+            <span>${bn ? "স্টাডি নোটস ও PDF" : "Study Notes & PDFs"}</span>
+            <span class="zn-tab-count">${allMaterials.length}</span>
+          </button>
+          <button type="button" data-student-sub="syllabus" aria-current="${sub === "syllabus" ? "page" : "false"}" class="zn-tab-btn ${sub === "syllabus" ? "is-active" : ""}">
+            <span>${bn ? "ICAR ও বিশ্ববিদ্যালয় সিলেবাস" : "ICAR & University Syllabus"}</span>
+            <span class="zn-tab-count">${allSyllabi.length}</span>
+          </button>
+          <button type="button" data-student-sub="resources" aria-current="${sub === "resources" ? "page" : "false"}" class="zn-tab-btn ${sub === "resources" ? "is-active" : ""}">
+            <span>${bn ? "কৃষি লার্নিং রিসোর্স" : "Agriculture Learning Resources"}</span>
+            <span class="zn-tab-count">${approvedResourcesCount}</span>
+          </button>
+        </nav>
+      ` : ""}
 
-      <!-- Primary Education Tabs (Unified Sample 1 Floating Pill Dock) -->
-      <nav class="zn-tab-bar zn-tab-bar-wrap no-scrollbar" aria-label="Agriculture Education Navigation">
-        ${tabs.map((t) => {
-          const isActive = sub === t.key;
-          return `
-            <button type="button" data-student-sub="${t.key}" aria-current="${isActive ? "page" : "false"}" class="zn-tab-btn ${isActive ? "is-active" : ""}">
-              ${t.icon}
-              <span>${escapeHtml(t.label)}</span>
-              <span class="zn-tab-count">${t.count}</span>
-            </button>
-          `;
-        }).join("")}
-      </nav>
+      <!-- Continue Learning Banner (ONLY inside Study Notes) -->
+      ${sub === "materials" ? renderContinueLearningBar(bookmarks.progress, bn) : ""}
 
-      <!-- Shared Semester Filter Bar (Notes, Videos, MCQ & Syllabus) -->
+      <!-- Section-Specific Semester Filter Bar (Notes, Videos, MCQ & Syllabus) -->
       ${(sub === "materials" || sub === "videos" || sub === "quiz" || sub === "syllabus") ? `
         <div class="gv-card p-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           ${[0, 1, 2, 3, 4, 5, 6, 7, 8].map((sem) => `
@@ -1332,14 +1571,14 @@ export function renderAgriEducationView(state) {
         </div>
       ` : ""}
 
-      <!-- Active Sub-View -->
+      <!-- Active Isolated Sub-View -->
       ${sub === "materials" ? renderMaterialsSubView(state, lang, allMaterials, bookmarks.notes) : ""}
       ${sub === "videos" ? renderVideoLearningSubView(state, lang, allMaterials, bookmarks.videos) : ""}
       ${sub === "quiz" ? renderMcqBankSubView(state, lang, allQuizzes, bookmarks.mcqs) : ""}
       ${sub === "pyq" ? renderPyqPapersSubView(state, lang, allMaterials, bookmarks.notes) : ""}
       ${sub === "syllabus" ? renderSyllabusSubView(state, lang, allSyllabi, bookmarks.syllabi) : ""}
       ${sub === "resources" ? renderDiscoveredResourcesSubView(state, lang, bookmarks.resources) : ""}
-      ${sub === "saved" ? renderSavedDeskSubView(state, lang, allMaterials, allQuizzes, allSyllabi, bookmarks) : ""}
+      ${sub === "dashboard" ? renderAcademicDashboardSubView(state, lang, allMaterials, allQuizzes, allSyllabi, bookmarks) : ""}
 
       <!-- Inline PDF Viewer Modal -->
       ${renderInlinePdfModal(state.edu, bn)}

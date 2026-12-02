@@ -99,6 +99,7 @@ const YOUTUBE_ALLOWED_HOSTS = new Set([
   "youtube.com",
   "www.youtube.com",
   "m.youtube.com",
+  "music.youtube.com",
   "youtu.be",
   "www.youtu.be",
   "youtube-nocookie.com",
@@ -107,11 +108,25 @@ const YOUTUBE_ALLOWED_HOSTS = new Set([
 
 /**
  * Strictly parses and validates YouTube video or playlist URLs.
+ * Supports:
+ *   - youtube.com/watch?v=VIDEO_ID
+ *   - youtu.be/VIDEO_ID
+ *   - youtube.com/embed/VIDEO_ID (and youtube-nocookie.com/embed/VIDEO_ID)
+ *   - youtube.com/shorts/VIDEO_ID
+ *   - youtube.com/live/VIDEO_ID
+ *   - m.youtube.com & protocol-less www.youtube.com / youtu.be links
  * Rejects non-YouTube domains and non-HTTPS/HTTP schemes to prevent unsafe iframes.
  */
 export function extractYouTubeInfo(rawUrl = "") {
-  const input = String(rawUrl || "").trim();
+  let input = String(rawUrl || "").trim();
   if (!input) return { ok: false, error: "YouTube URL is required." };
+
+  // Support bare 11-char video IDs or protocol-less YouTube links gracefully
+  if (/^[a-zA-Z0-9_-]{11}$/.test(input)) {
+    input = `https://www.youtube.com/watch?v=${input}`;
+  } else if (/^(www\.|m\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(input)) {
+    input = `https://${input}`;
+  }
 
   let parsed;
   try {
@@ -136,11 +151,13 @@ export function extractYouTubeInfo(rawUrl = "") {
   if (host === "youtu.be" || host === "www.youtu.be") {
     videoId = parsed.pathname.replace(/^\/+/, "").split("/")[0] || "";
   } else {
-    const pathParts = parsed.pathname.replace(/^\/+/, "").split("/");
-    if (pathParts[0] === "watch") {
+    const pathParts = parsed.pathname.replace(/^\/+/, "").split("/").filter(Boolean);
+    if (pathParts[0] === "watch" || pathParts.length === 0) {
       videoId = parsed.searchParams.get("v") || "";
     } else if (["embed", "shorts", "live", "v"].includes(pathParts[0]) && pathParts[1]) {
       videoId = pathParts[1];
+    } else if (parsed.searchParams.get("v")) {
+      videoId = parsed.searchParams.get("v") || "";
     }
   }
 
@@ -149,30 +166,62 @@ export function extractYouTubeInfo(rawUrl = "") {
   }
 
   if (videoId) {
+    const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
     return {
       ok: true,
       isPlaylist: false,
       videoId,
       playlistId,
-      canonicalUrl: `https://www.youtube.com/watch?v=${videoId}`,
-      embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?rel=0`,
+      watchUrl,
+      canonicalUrl: watchUrl,
+      embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?rel=0&modestbranding=1&playsinline=1`,
+      standardEmbedUrl: `https://www.youtube.com/embed/${videoId}?rel=0&modestbranding=1&playsinline=1`,
       thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
     };
   }
 
   if (playlistId) {
+    const playlistUrl = `https://www.youtube.com/playlist?list=${playlistId}`;
     return {
       ok: true,
       isPlaylist: true,
       videoId: "",
       playlistId,
-      canonicalUrl: `https://www.youtube.com/playlist?list=${playlistId}`,
+      watchUrl: playlistUrl,
+      canonicalUrl: playlistUrl,
       embedUrl: `https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(playlistId)}`,
+      standardEmbedUrl: `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(playlistId)}`,
       thumbnailUrl: ""
     };
   }
 
   return { ok: false, error: "Could not detect a valid YouTube video or playlist ID in this URL." };
+}
+
+/**
+ * Resolves YouTube metadata for any stored video record, safely checking
+ * youtubeUrl, resourceUrl, sourceUrl, url, AND legacy youtubeVideoId/videoId
+ * (crucial for existing Admin-saved records where youtubeUrl was missing).
+ */
+export function resolveVideoYouTubeInfo(record = {}) {
+  if (!record || typeof record !== "object") {
+    return { ok: false, error: "Video record is missing." };
+  }
+  const candidates = [
+    record.youtubeUrl,
+    record.resourceUrl,
+    record.sourceUrl,
+    record.url,
+    record.youtubeVideoId,
+    record.videoId
+  ];
+  for (const cand of candidates) {
+    const s = String(cand || "").trim();
+    if (!s) continue;
+    const parsed = extractYouTubeInfo(s);
+    if (parsed.ok) return parsed;
+  }
+  return { ok: false, error: "This video does not have a valid YouTube link or video ID." };
 }
 
 export function formatCmsDate(tsMs, fallback = "") {
