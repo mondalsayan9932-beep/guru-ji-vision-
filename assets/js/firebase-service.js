@@ -3407,6 +3407,32 @@ class FirebaseService {
     };
   }
 
+  /**
+   * Direct Firestore exact PIN Code query against `/nearbyServiceListings`.
+   * Uses equality-only filters (`published == true` and `pinCode == cleanPin`)
+   * so it complies with existing security rules without needing extra indexes
+   * and returns exact PIN records even if the full directory exceeds 500 docs.
+   */
+  async fetchNearbyShopsByPinCode(pinCode) {
+    const cleanPin = String(pinCode || "").replace(/\s+/g, "").trim();
+    if (!/^[1-9][0-9]{5}$/.test(cleanPin)) return [];
+    if (!this.ready || !this.db || !this.mods?.fsMod) return [];
+    const { collection, query, where, limit, getDocs } = this.mods.fsMod;
+    const pinQ = query(
+      collection(this.db, "nearbyServiceListings"),
+      where("published", "==", true),
+      where("pinCode", "==", cleanPin),
+      limit(200)
+    );
+    const snap = await getDocs(pinQ);
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...d.data(),
+      createdAtMs: getTimestampMs(d.data().createdAt),
+      updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
+    }));
+  }
+
   async verifyNearbyServiceListing(adminUid, id, { verificationStatus = "ADMIN_VERIFIED", published = true, actorName = "Admin", entityName = "", pinCode = "" } = {}) {
     if (!this.ready || !adminUid || !id) throw new Error("Admin sign-in required.");
     const { doc, updateDoc, serverTimestamp } = this.mods.fsMod;

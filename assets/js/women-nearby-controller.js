@@ -16,10 +16,18 @@
 // ============================================================================
 
 import { firebaseService } from "./firebase-service.js";
-import { discoverNearbyShopsDirect } from "./nearby-discovery-service.js";
-import { findMatchingExistingShop, isValidIndiaCoordinate, validatePinCode } from "./women-nearby-data.js";
 import {
-  getRetryCooldownRemainingMs,
+  discoverNearbyShopsDirect,
+  lookupPinMetadataDirect,
+  reverseGeocodeCoordinatesDirect
+} from "./nearby-discovery-service.js";
+import {
+  findMatchingExistingShop,
+  isValidIndiaCoordinate,
+  normalizePinCode,
+  validatePinCode
+} from "./women-nearby-data.js";
+import {
   normalizeRadiusKm,
   resolveEffectiveShop
 } from "./women-nearby-sync.js";
@@ -40,6 +48,8 @@ export function createInitialWomenNearbyState() {
     loading: false,
     apiResult: null,
     gpsCoords: null,
+    gpsLoading: false,
+    gpsResolvedInfo: null,
     gpsStatus: "",
     showSubmitForm: false,
     editingShopId: "",
@@ -96,82 +106,100 @@ export function bindWomenNearbyEvents({
     }
   };
 
-  /**
-   * Executes shared direct client-side Nearby Services discovery by PIN, locality,
-   * or explicit map coordinates with configurable radius (5 / 10 / 20 km).
-   * Calls OpenStreetMap Overpass Primary -> Fallback directly from the browser.
-   */
-  const runNearbyDiscovery = async ({
-    pin = "",
-    locality = "",
-    lat = null,
-    lng = null,
-    radiusKm = null,
-    fresh = false
-  } = {}) => {
-    const nb = ensureNb();
-    const bn = (state.womenFarmer?.lang || (state.lang === "bn" ? "BN" : "EN")) === "BN";
-    const safeRadius = normalizeRadiusKm(radiusKm ?? nb.radiusKm ?? 5);
-    nb.radiusKm = safeRadius;
+  // Monotonic sequence counters prevent stale async responses from overwriting newer searches
+  let activePinLookupSeq = 0;
+  let activeGpsLookupSeq = 0;
 
-    const hasGeo = isValidIndiaCoordinate(lat, lng);
-    const cleanPin = String(pin || "").trim();
-
-    if (!hasGeo) {
-      const check = validatePinCode(cleanPin);
-      nb.pinInput = cleanPin;
-      if (!check.valid) {
-        nb.pinError = bn ? check.errorBn : check.errorEn;
-        nb.activePin = "";
-        nb.selectedLocality = "";
-        nb.apiResult = null;
-        renderActiveView();
-        return;
-      }
-      nb.pinError = "";
-      nb.activePin = check.pin;
-    } else {
-      nb.pinError = "";
-      if (cleanPin && /^[1-9][0-9]{5}$/.test(cleanPin)) {
-        nb.activePin = cleanPin;
+  const upsertListingsIntoState = (docs = []) => {
+    if (!Array.isArray(docs) || !docs.length) return;
+    const list = Array.isArray(state.nearbyServiceListings) ? [...state.nearbyServiceListings] : [];
+    const indexById = new Map(list.map((item, idx) => [item?.id, idx]));
+    for (const docItem of docs) {
+      if (!docItem?.id) continue;
+      const existingIdx = indexById.get(docItem.id);
+      if (existingIdx !== undefined) {
+        list[existingIdx] = { ...list[existingIdx], ...docItem };
+      } else {
+        indexById.set(docItem.id, list.length);
+        list.push(docItem);
       }
     }
+    state.nearbyServiceListings = list;
+  };
 
-    const activePin = nb.activePin || "";
-    const activeLocality = hasGeo ? "" : String(locality ?? nb.selectedLocality ?? "").trim();
+  /**
+   * Race-safe, Overpass-free exact 6-digit PIN Code search against the Firestore
+   * Nearby Services directory. Immediately clears previous search state, queries
+   * exact PIN records from Firestore, and optionally enriches District/State/Post
+   * Office header metadata via free India Post API.
+   */
+  const runPinCodeSearch = async ({ pin = "", locality = "" } = {}) => {
+    const nb = ensureNb();
+    const bn = (state.womenFarmer?.lang || (state.lang === "bn" ? "BN" : "EN")) === "BN";
+    const cleanPin = normalizePinCode(pin);
+    const check = validatePinCode(cleanPin);
+    nb.pinInput = cleanPin;
 
-    nb.loading = true;
+    if (!check.valid) {
+      activePinLookupSeq += 1;
+      nb.pinError = bn ? check.errorBn : check.errorEn;
+      nb.activePin = "";
+      nb.selectedLocality = "";
+      nb.selectedCoords = null;
+      nb.apiResult = null;
+      nb.selectedMapId = "";
+      nb.loading = false;
+      renderActiveView();
+      return;
+    }
+
+    const seq = ++activePinLookupSeq;
+    const targetPin = check.pin;
+    const activeLocality = String(locality || "").trim();
+
+    // Immediately replace previous PIN state so stale results never linger
+    nb.pinError = "";
+    nb.activePin = targetPin;
+    nb.pinInput = targetPin;
+    nb.selectedLocality = activeLocality;
+    nb.selectedCoords = null;
+    nb.districtFilter = "ALL";
     nb.selectedMapId = "";
+    nb.apiResult = null;
+    nb.loading = true;
     renderActiveView();
 
     try {
-      const result = await discoverNearbyShopsDirect({
-        pin: activePin,
-        locality: activeLocality,
-        lat: hasGeo ? Number(lat) : null,
-        lng: hasGeo ? Number(lng) : null,
-        radiusKm: safeRadius,
-        fresh
-      });
-      nb.apiResult = result;
-    } catch (err) {
-      nb.apiResult = {
+      // 1. Direct server-side exact PIN Code query against /nearbyServiceListings
+      // 2. Free India Post metadata + optional map center (NO Overpass call!)
+      const [pinDocs, metaRes] = await Promise.all([
+        typeof firebaseService.fetchNearbyShopsByPinCode === "function"
+          ? firebaseService.fetchNearbyShopsByPinCode(targetPin).catch(() => [])
+          : Promise.resolve([]),
+        lookupPinMetadataDirect(targetPin, { locality: activeLocality }).catch(() => null)
+      ]);
+
+      // Discard stale response if user already searched another PIN Code or cleared
+      if (seq !== activePinLookupSeq || nb.activePin !== targetPin) return;
+
+      upsertListingsIntoState(pinDocs);
+      nb.apiResult = metaRes || {
         ok: true,
-        discoveryMode: "DIRECT_BROWSER_OVERPASS",
-        pinCode: activePin,
+        discoveryMode: "FIRESTORE_PIN_DIRECTORY",
+        pinCode: targetPin,
         locality: activeLocality,
-        radiusKm: safeRadius,
-        centerCoords: hasGeo
-          ? { lat: Number(lat), lng: Number(lng), displayName: "Selected Map Point", basis: "SELECTED_LOCATION" }
-          : null,
+        postal: null,
+        postalFound: false,
+        postalNotFound: false,
+        centerCoords: null,
         liveListings: [],
-        liveSourceOk: false,
-        overpassStatus: "UNAVAILABLE",
-        liveSourceError: err?.message || "Direct OpenStreetMap Overpass request failed."
+        overpassStatus: "DISABLED"
       };
     } finally {
-      nb.loading = false;
-      renderActiveView();
+      if (seq === activePinLookupSeq) {
+        nb.loading = false;
+        renderActiveView();
+      }
     }
   };
 
@@ -193,6 +221,7 @@ export function bindWomenNearbyEvents({
       area: readVal("wfNbArea", prev.area || ""),
       locality: readVal("wfNbArea", prev.locality || ""),
       district: readVal("wfNbDistrict", prev.district || ""),
+      state: readVal("wfNbState", prev.state || ""),
       lat: readVal("wfNbLat", prev.lat ?? ""),
       lng: readVal("wfNbLng", prev.lng ?? ""),
       notes: readVal("wfNbNotes", prev.notes || "")
@@ -223,13 +252,8 @@ export function bindWomenNearbyEvents({
       label: `Map Point (${Number(detail.lat).toFixed(4)}, ${Number(detail.lng).toFixed(4)})`,
       basis: "SELECTED_LOCATION"
     };
-    showToast(`Map location selected (${Number(detail.lat).toFixed(4)}, ${Number(detail.lng).toFixed(4)}). Searching within ${nb.radiusKm || 5} km...`);
-    await runNearbyDiscovery({
-      pin: nb.activePin,
-      lat: nb.selectedCoords.lat,
-      lng: nb.selectedCoords.lng,
-      radiusKm: nb.radiusKm
-    });
+    renderActiveView();
+    showToast(`Map point selected (${Number(detail.lat).toFixed(4)}, ${Number(detail.lng).toFixed(4)}). Distances updated for shops with coordinates.`);
   });
 
   // CLICK EVENTS
@@ -269,15 +293,10 @@ export function bindWomenNearbyEvents({
       if (state.womenCms) state.womenCms.section = target.dataset.openWcmsSection;
     }
 
-    // 1. Quick PIN / Same-District PIN click
-    if (target.dataset.wfQuickPin) {
-      nb.selectedLocality = "";
-      nb.selectedCoords = null;
-      await runNearbyDiscovery({ pin: target.dataset.wfQuickPin, radiusKm: nb.radiusKm });
-      return;
-    }
-
+    // 1. Clear / Reset PIN Code search
     if (target.dataset.wfNearbyClearPin) {
+      activePinLookupSeq += 1;
+      activeGpsLookupSeq += 1;
       nb.pinInput = "";
       nb.activePin = "";
       nb.selectedLocality = "";
@@ -286,94 +305,48 @@ export function bindWomenNearbyEvents({
       nb.pinError = "";
       nb.apiResult = null;
       nb.selectedMapId = "";
+      nb.loading = false;
+      nb.gpsLoading = false;
       renderActiveView();
       return;
     }
 
-    // 1b. Radius selector (5 km / 10 km / 20 km)
-    if (target.dataset.wfNearbyRadius) {
-      const nextR = normalizeRadiusKm(target.dataset.wfNearbyRadius);
-      nb.radiusKm = nextR;
-      if (nb.selectedCoords && isValidIndiaCoordinate(nb.selectedCoords.lat, nb.selectedCoords.lng)) {
-        await runNearbyDiscovery({
-          pin: nb.activePin,
-          lat: nb.selectedCoords.lat,
-          lng: nb.selectedCoords.lng,
-          radiusKm: nextR
-        });
-      } else if (nb.activePin) {
-        await runNearbyDiscovery({
-          pin: nb.activePin,
-          locality: nb.selectedLocality,
-          radiusKm: nextR
-        });
-      } else {
-        renderActiveView();
-      }
-      return;
-    }
-
-    // 1c. Village / Post Office locality chip selector (solves inaccurate PIN centroids!)
+    // 1b. Village / Post Office locality chip selector (refines map center within active PIN)
     if (target.dataset.wfSelectLocality) {
       const chosen = String(target.dataset.wfSelectLocality || "").trim();
       nb.selectedLocality = nb.selectedLocality === chosen ? "" : chosen;
       nb.selectedCoords = null;
       if (nb.activePin) {
-        await runNearbyDiscovery({
-          pin: nb.activePin,
-          locality: nb.selectedLocality,
-          radiusKm: nb.radiusKm
-        });
+        await runPinCodeSearch({ pin: nb.activePin, locality: nb.selectedLocality });
       } else {
         renderActiveView();
       }
       return;
     }
 
-    // 1d. Pick location on interactive Leaflet map
+    // 1c. Pick location on interactive Leaflet map
     if (target.dataset.wfPickMapLocation) {
       nb.viewMode = "MAP";
       renderActiveView();
       document.querySelector('[data-wf-nearby-map="1"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
-      showToast("Click anywhere on the OpenStreetMap map to search shops around that exact location.");
+      showToast("Click anywhere on the OpenStreetMap map to measure distances from that point.");
       return;
     }
 
     if (target.dataset.wfClearSelectedPoint) {
       nb.selectedCoords = null;
-      if (nb.activePin) {
-        await runNearbyDiscovery({ pin: nb.activePin, locality: nb.selectedLocality, radiusKm: nb.radiusKm });
-      } else {
-        nb.apiResult = null;
-        renderActiveView();
-      }
+      renderActiveView();
       return;
     }
 
-    // 1e. Manual Refresh / Overpass Failure Retry with cooldown guard
-    if (target.dataset.wfNearbyRetry || target.dataset.wfNearbyRefresh) {
-      const waitMs = getRetryCooldownRemainingMs();
-      if (waitMs > 0 && target.dataset.wfNearbyRetry) {
-        showToast(`Please wait ${Math.ceil(waitMs / 1000)}s before retrying Overpass lookup.`, true);
-        return;
-      }
-      if (nb.selectedCoords && isValidIndiaCoordinate(nb.selectedCoords.lat, nb.selectedCoords.lng)) {
-        await runNearbyDiscovery({
-          pin: nb.activePin,
-          lat: nb.selectedCoords.lat,
-          lng: nb.selectedCoords.lng,
-          radiusKm: nb.radiusKm,
-          fresh: true
-        });
-      } else if (nb.activePin) {
-        await runNearbyDiscovery({
-          pin: nb.activePin,
-          locality: nb.selectedLocality,
-          radiusKm: nb.radiusKm,
-          fresh: true
-        });
+    // 1d. Manual Refresh (re-syncs Firestore directory & exact PIN Code results)
+    if (target.dataset.wfNearbyRefresh) {
+      firebaseService.refreshNearbyServiceListings({ isAdmin: Boolean(state.isAdmin) });
+      if (nb.activePin) {
+        await runPinCodeSearch({ pin: nb.activePin, locality: nb.selectedLocality });
       } else {
-        showToast("Enter a 6-digit PIN Code or pick a location on the map first.", true);
+        showToast("Refreshing Nearby Services directory from Firestore...");
+        renderActiveView();
       }
       return;
     }
@@ -411,35 +384,81 @@ export function bindWomenNearbyEvents({
       return;
     }
 
-    // 4. Optional GPS button (strictly optional — never blocks PIN Code search!)
+    // 4. My Location button — requests GPS ONLY when clicked, reverse-geocodes via Nominatim,
+    //    NEVER guesses a PIN Code from city-level data, and prompts manual entry if unavailable.
     if (target.id === "wfNearbyUseGpsBtn") {
+      const bn = (state.womenFarmer?.lang || (state.lang === "bn" ? "BN" : "EN")) === "BN";
       if (typeof navigator === "undefined" || !navigator.geolocation) {
-        nb.gpsStatus = "GPS is unavailable on this browser/device. PIN Code & map search work fully without GPS.";
+        nb.gpsLoading = false;
+        nb.gpsCoords = null;
+        nb.gpsResolvedInfo = null;
+        nb.gpsStatus = bn
+          ? "এই ডিভাইস বা ব্রাউজারে GPS উপলব্ধ নয়। অনুগ্রহ করে আপনার ৬ সংখ্যার পিন কোড নিজে লিখুন।"
+          : "GPS location is unavailable on this browser/device. Please enter your 6-digit PIN Code manually.";
         renderActiveView();
         return;
       }
-      nb.gpsStatus = "Checking optional GPS location...";
+
+      const gpsSeq = ++activeGpsLookupSeq;
+      nb.gpsLoading = true;
+      nb.pinError = "";
+      nb.gpsResolvedInfo = null;
+      nb.gpsStatus = bn
+        ? "আপনার GPS অবস্থান এবং পিন কোড শনাক্ত করা হচ্ছে..."
+        : "Detecting your GPS location and resolving exact PIN Code...";
       renderActiveView();
+
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
-          nb.gpsCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-          nb.gpsStatus = `Optional GPS active (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}) — reliable distances shown where verified coordinates exist.`;
-          if (!nb.activePin && !nb.selectedCoords && isValidIndiaCoordinate(pos.coords.latitude, pos.coords.longitude)) {
-            await runNearbyDiscovery({
-              lat: pos.coords.latitude,
-              lng: pos.coords.longitude,
-              radiusKm: nb.radiusKm
-            });
+          if (gpsSeq !== activeGpsLookupSeq) return;
+          const lat = Number(pos.coords.latitude);
+          const lng = Number(pos.coords.longitude);
+          if (!isValidIndiaCoordinate(lat, lng)) {
+            nb.gpsLoading = false;
+            nb.gpsCoords = null;
+            nb.gpsStatus = bn
+              ? "GPS স্থানাঙ্ক ভারতের বাইরে শনাক্ত হয়েছে। অনুগ্রহ করে ৬ সংখ্যার পিন কোড নিজে লিখুন।"
+              : "Detected GPS coordinates are outside India. Please enter your 6-digit PIN Code manually.";
+            renderActiveView();
+            return;
+          }
+
+          nb.gpsCoords = { lat, lng, accuracy: Number(pos.coords.accuracy) || null };
+          const rev = await reverseGeocodeCoordinatesDirect(lat, lng);
+          if (gpsSeq !== activeGpsLookupSeq) return;
+
+          nb.gpsLoading = false;
+          nb.gpsResolvedInfo = { ...rev, lat, lng };
+          const placeParts = [rev.locality, rev.district, rev.state].filter(Boolean).join(", ");
+
+          if (rev.ok && rev.pinResolved && rev.pinCode) {
+            nb.gpsStatus = bn
+              ? `📍 অবস্থান শনাক্ত: ${placeParts ? `${placeParts} • ` : ""}পিন কোড ${rev.pinCode} (${lat.toFixed(4)}, ${lng.toFixed(4)})`
+              : `📍 Location detected: ${placeParts ? `${placeParts} • ` : ""}PIN Code ${rev.pinCode} (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+            await runPinCodeSearch({ pin: rev.pinCode, locality: rev.locality || "" });
           } else {
+            nb.gpsStatus = bn
+              ? `📍 অবস্থান শনাক্ত হয়েছে${placeParts ? ` (${placeParts})` : ""} (${lat.toFixed(4)}, ${lng.toFixed(4)}), তবে সঠিক ৬ সংখ্যার পিন কোড স্বয়ংক্রিয়ভাবে নির্ধারণ করা যায়নি। অনুগ্রহ করে উপরের ঘরে আপনার ৬ সংখ্যার পিন কোড লিখুন।`
+              : `📍 Location detected${placeParts ? ` (${placeParts})` : ""} (${lat.toFixed(4)}, ${lng.toFixed(4)}), but an exact 6-digit PIN Code could not be determined automatically. Please enter your 6-digit PIN Code manually above.`;
             renderActiveView();
           }
         },
-        () => {
+        (err) => {
+          if (gpsSeq !== activeGpsLookupSeq) return;
+          nb.gpsLoading = false;
           nb.gpsCoords = null;
-          nb.gpsStatus = "GPS disabled or permission denied — no problem! Enter your 6-digit PIN Code or pick a point on the map.";
+          nb.gpsResolvedInfo = null;
+          const denied = err?.code === 1;
+          nb.gpsStatus = denied
+            ? (bn
+                ? "অবস্থানের অনুমতি প্রত্যাখ্যান করা হয়েছে। কোনো সমস্যা নেই — আপনি সরাসরি আপনার ৬ সংখ্যার পিন কোড লিখে দোকান খুঁজতে পারবেন।"
+                : "Location permission was denied. No problem — you can enter your 6-digit PIN Code manually to search shops.")
+            : (bn
+                ? "বর্তমান GPS অবস্থান শনাক্ত করা যায়নি। অনুগ্রহ করে আপনার ৬ সংখ্যার পিন কোড লিখে অনুসন্ধান করুন।"
+                : "Could not detect current GPS location. Please enter your 6-digit PIN Code manually to search shops.");
           renderActiveView();
         },
-        { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
       );
       return;
     }
@@ -491,6 +510,7 @@ export function bindWomenNearbyEvents({
         area: item.area || item.locality || "",
         locality: item.locality || item.area || "",
         district: item.district || "",
+        state: item.state || "",
         lat: isValidIndiaCoordinate(item.lat, item.lng) ? Number(item.lat).toFixed(6) : "",
         lng: isValidIndiaCoordinate(item.lat, item.lng) ? Number(item.lng).toFixed(6) : "",
         notes: item.notes || ""
@@ -925,13 +945,11 @@ export function bindWomenNearbyEvents({
     if (form.id === "wfNearbyPinForm") {
       e.preventDefault();
       const raw = document.getElementById("wfNearbyPinInput")?.value || "";
-      nb.selectedLocality = "";
-      nb.selectedCoords = null;
-      await runNearbyDiscovery({ pin: raw, radiusKm: nb.radiusKm });
+      await runPinCodeSearch({ pin: raw, locality: "" });
       return;
     }
 
-    // Authenticated Community Nearby Shop Create / Update (Direct Firestore Publish — No Mandatory Admin Approval)
+    // Authenticated Community Nearby Shop Create / Update (Direct Firestore Publish)
     if (form.id === "wfNearbySubmitForm") {
       e.preventDefault();
       if (state.authInitializing) {
@@ -939,6 +957,22 @@ export function bindWomenNearbyEvents({
         return;
       }
       if (!state.user) { openAuthModal(); return; }
+
+      const rawPinInput = normalizePinCode(document.getElementById("wfNbPin")?.value || "");
+      const pinValidation = validatePinCode(rawPinInput);
+      if (!pinValidation.valid) {
+        showToast(pinValidation.errorEn || "Please enter a valid 6-digit Indian PIN Code before saving.", true);
+        document.getElementById("wfNbPin")?.focus();
+        return;
+      }
+
+      const stateVal = String(document.getElementById("wfNbState")?.value || "").trim();
+      if (stateVal.length < 2) {
+        showToast("Please enter the State name (e.g., West Bengal) before saving.", true);
+        document.getElementById("wfNbState")?.focus();
+        return;
+      }
+
       const rawLat = String(document.getElementById("wfNbLat")?.value ?? "").trim();
       const rawLng = String(document.getElementById("wfNbLng")?.value ?? "").trim();
       if ((rawLat && !rawLng) || (!rawLat && rawLng)) {
@@ -954,7 +988,7 @@ export function bindWomenNearbyEvents({
         try {
           const catVal = document.getElementById("wfNbCategory")?.value;
           const nameVal = document.getElementById("wfNbName")?.value || "";
-          const pinVal = document.getElementById("wfNbPin")?.value || "";
+          const pinVal = pinValidation.pin;
           const areaVal = document.getElementById("wfNbArea")?.value || "";
           const rawEditId = document.getElementById("wfNbEditId")?.value?.trim() || nb.editingShopId || "";
 
@@ -992,7 +1026,7 @@ export function bindWomenNearbyEvents({
               area: areaVal,
               locality: areaVal,
               district: document.getElementById("wfNbDistrict")?.value,
-              state: "West Bengal",
+              state: stateVal,
               phone: document.getElementById("wfNbPhone")?.value,
               lat: rawLat ? Number(rawLat) : null,
               lng: rawLng ? Number(rawLng) : null,
@@ -1001,16 +1035,9 @@ export function bindWomenNearbyEvents({
             { isAdmin: Boolean(state.isAdmin), editId, existingDoc }
           );
 
-          // Immediately upsert confirmed Firestore record into local state so it appears right away
+          // Immediately upsert confirmed Firestore record into local state so it appears right away under its exact PIN Code
           if (res?.savedRecord && res.savedRecord.id) {
-            const list = Array.isArray(state.nearbyServiceListings) ? [...state.nearbyServiceListings] : [];
-            const idx = list.findIndex((x) => x.id === res.savedRecord.id);
-            if (idx >= 0) {
-              list[idx] = { ...list[idx], ...res.savedRecord };
-            } else {
-              list.unshift(res.savedRecord);
-            }
-            state.nearbyServiceListings = list;
+            upsertListingsIntoState([res.savedRecord]);
           }
 
           form.reset();
@@ -1018,10 +1045,14 @@ export function bindWomenNearbyEvents({
           nb.editingShopDraft = null;
           nb.pickingLocationForForm = false;
           nb.showSubmitForm = false;
+
+          const viewingDifferentPin = Boolean(nb.activePin && nb.activePin !== pinVal);
           showToast(
             res?.action === "UPDATED"
-              ? "Shop details & location updated in Firestore!"
-              : "Shop saved and published immediately in the Nearby Services directory!"
+              ? `Shop details & location updated for PIN ${pinVal}!`
+              : viewingDifferentPin
+                ? `Shop saved under PIN ${pinVal}! Search PIN ${pinVal} to view it.`
+                : `Shop saved and published under PIN ${pinVal}!`
           );
           renderActiveView();
         } catch (err) {

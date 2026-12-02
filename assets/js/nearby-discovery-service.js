@@ -459,6 +459,153 @@ export async function geocodeLocalityDirect(queryStr, { fetchImpl = fetch } = {}
 }
 
 /**
+ * Reverse-geocodes exact GPS coordinates using free OpenStreetMap Nominatim.
+ * NEVER guesses a PIN Code from city-level data: only returns a 6-digit Indian
+ * PIN Code when Nominatim explicitly provides a valid `address.postcode`.
+ */
+export async function reverseGeocodeCoordinatesDirect(lat, lng, { fetchImpl = fetch } = {}) {
+  const latNum = Number(lat);
+  const lngNum = Number(lng);
+  if (!isValidIndiaCoordinate(latNum, lngNum)) {
+    return {
+      ok: false,
+      pinResolved: false,
+      pinCode: "",
+      locality: "",
+      district: "",
+      state: "",
+      displayName: "",
+      error: "Coordinates are outside India bounds."
+    };
+  }
+
+  try {
+    const url =
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(latNum.toFixed(6))}` +
+      `&lon=${encodeURIComponent(lngNum.toFixed(6))}&addressdetails=1&zoom=18&accept-language=en`;
+    const res = await fetchWithTimeout(
+      url,
+      { headers: { Accept: "application/json" } },
+      NOMINATIM_TIMEOUT_MS,
+      fetchImpl
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        pinResolved: false,
+        pinCode: "",
+        locality: "",
+        district: "",
+        state: "",
+        displayName: "",
+        error: `Reverse geocoding HTTP ${res.status}`
+      };
+    }
+    const data = await res.json();
+    const addr = data?.address && typeof data.address === "object" ? data.address : {};
+    const rawPostcode = String(addr.postcode || "").replace(/\s+/g, "").trim();
+    const pinCheck = validatePinCode(rawPostcode);
+    const locality = String(
+      addr.village ||
+      addr.hamlet ||
+      addr.suburb ||
+      addr.neighbourhood ||
+      addr.town ||
+      addr.city_district ||
+      addr.residential ||
+      ""
+    ).trim();
+    const district = String(addr.state_district || addr.county || addr.city || "").trim();
+    const state = String(addr.state || "").trim();
+
+    return {
+      ok: true,
+      pinResolved: pinCheck.valid,
+      pinCode: pinCheck.valid ? pinCheck.pin : "",
+      locality,
+      district,
+      state,
+      displayName: String(data?.display_name || "").slice(0, 220),
+      error: ""
+    };
+  } catch (err) {
+    const msg = err?.name === "AbortError" ? "Location lookup timed out." : (err?.message || "Reverse geocoding unavailable.");
+    return {
+      ok: false,
+      pinResolved: false,
+      pinCode: "",
+      locality: "",
+      district: "",
+      state: "",
+      displayName: "",
+      error: msg
+    };
+  }
+}
+
+/**
+ * Lightweight, Overpass-free PIN Code metadata lookup for the Firestore PIN Code
+ * Shop Finder. Fetches verified India Post postal metadata (District/State/Post
+ * Offices) and optional Nominatim coordinates for Map View centering — NEVER
+ * invokes Overpass API and NEVER returns Overpass availability errors.
+ */
+export async function lookupPinMetadataDirect(pin, { locality = "", fetchImpl = fetch } = {}) {
+  const check = validatePinCode(pin);
+  if (!check.valid) {
+    return {
+      ok: false,
+      pinCode: "",
+      postal: null,
+      postalFound: false,
+      postalNotFound: false,
+      centerCoords: null,
+      liveListings: [],
+      overpassStatus: "DISABLED"
+    };
+  }
+
+  const activePin = check.pin;
+  const activeLocality = String(locality || "").trim().slice(0, 100);
+  const pRes = await lookupIndiaPostPinDirect(activePin, { fetchImpl });
+  const postal = pRes?.data || null;
+  const postalFound = Boolean(pRes?.found && postal);
+  const postalNotFound = Boolean(pRes?.notFound);
+
+  let centerCoords = null;
+  if (!postalNotFound) {
+    if (activeLocality) {
+      const locQuery = [activeLocality, postal?.district, postal?.state || "India", "India"]
+        .filter(Boolean)
+        .join(", ");
+      const locGeo = await geocodeLocalityDirect(locQuery, { fetchImpl });
+      if (locGeo?.primary) centerCoords = locGeo.primary;
+    }
+    if (!centerCoords) {
+      const pinQuery = postal?.district
+        ? `${activePin}, ${postal.district}, ${postal.state || "India"}, India`
+        : `${activePin}, India`;
+      const pinGeo = await geocodeLocalityDirect(pinQuery, { fetchImpl });
+      if (pinGeo?.primary) centerCoords = pinGeo.primary;
+    }
+  }
+
+  return {
+    ok: true,
+    discoveryMode: "FIRESTORE_PIN_DIRECTORY",
+    pinCode: activePin,
+    locality: activeLocality,
+    postal,
+    postalFound,
+    postalNotFound,
+    centerCoords,
+    liveListings: [],
+    liveSourceOk: true,
+    overpassStatus: "DISABLED",
+    liveSourceError: ""
+  };
+}
+
+/**
  * Executes a direct browser-side POST request to Primary Overpass API with
  * 15-second AbortController timeout and automatic Fallback Overpass failover.
  * Handles CORS/network errors, HTTP errors, 429 rate limits, and invalid JSON.

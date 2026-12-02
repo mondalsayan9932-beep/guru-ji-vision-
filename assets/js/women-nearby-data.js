@@ -58,13 +58,17 @@ export const NEARBY_SERVICE_CATEGORIES = [
   },
   {
     key: "AGRI_EQUIPMENT_SHOP",
-    en: "Agricultural Equipment Shop",
-    bn: "কৃষি যন্ত্রপাতির দোকান",
+    en: "Agricultural Equipment Rental & Shop",
+    bn: "কৃষি যন্ত্রপাতি ভাড়া ও দোকান",
     icon: "🚜",
-    descEn: "Sprayers, water pumps, tillers, tools & spare parts",
-    descBn: "স্প্রেয়ার, পাম্প, টিলার, যন্ত্রাংশ ও কৃষি সরঞ্জাম"
+    descEn: "Sprayers, water pumps, tillers, rentals, tools & spare parts",
+    descBn: "স্প্রেয়ার, পাম্প, টিলার, ভাড়া, যন্ত্রাংশ ও কৃষি সরঞ্জাম"
   }
 ];
+
+export function normalizePinCode(raw) {
+  return String(raw ?? "").replace(/\s+/g, "").trim();
+}
 
 export const NEARBY_SERVICE_CATEGORY_KEYS = NEARBY_SERVICE_CATEGORIES.map((c) => c.key);
 export const NEARBY_SERVICE_CATEGORY_SET = new Set(NEARBY_SERVICE_CATEGORY_KEYS);
@@ -758,8 +762,8 @@ export function findMatchingExistingShop(listings = [], { name = "", pinCode = "
   for (const raw of listings || []) {
     if (!raw || raw.isArchived === true || raw.publicationStatus === "ARCHIVED") continue;
     if (raw.published !== true) continue;
-    const itemPin = String(raw.adminOverrides?.pinCode || raw.pinCode || "").trim();
-    if (itemPin !== cleanPin) continue;
+    const itemPin = normalizePinCode(raw.adminOverrides?.pinCode || raw.pinCode || "");
+    if (itemPin !== normalizePinCode(cleanPin)) continue;
     const itemName = String(raw.adminOverrides?.name || raw.name || "")
       .toLowerCase()
       .replace(/[^a-z0-9\u0980-\u09ff]+/g, " ")
@@ -794,15 +798,20 @@ export function filterNearbyListings({
   radiusKm = 5,
   userCoords = null,
   selectedCoords = null,
-  pinCenterCoords = null
+  pinCenterCoords = null,
+  strictPinOnly = true
 } = {}) {
-  const cleanPin = String(pinCode || "").trim();
+  const cleanPin = normalizePinCode(pinCode);
+  const hasValidPin = /^[1-9][0-9]{5}$/.test(cleanPin);
+  const useStrictPin = Boolean(strictPinOnly && hasValidPin);
   const cleanDistrict = String(district || "").trim().toLowerCase();
   const cleanDistrictFilter =
     districtFilter && String(districtFilter).trim().toUpperCase() !== "ALL"
       ? String(districtFilter).trim().toLowerCase()
       : "";
-  const surroundingSet = new Set((surroundingPins || []).map((x) => (typeof x === "string" ? x : x?.pin)).filter(Boolean));
+  const surroundingSet = useStrictPin
+    ? new Set()
+    : new Set((surroundingPins || []).map((x) => normalizePinCode(typeof x === "string" ? x : x?.pin)).filter(Boolean));
   const q = String(search || "").trim().toLowerCase();
   const qTokens = q ? q.split(/\s+/).filter(Boolean) : [];
   const safeRadius = [5, 10, 20].includes(Number(radiusKm)) ? Number(radiusKm) : 5;
@@ -864,7 +873,7 @@ export function filterNearbyListings({
       locality: pick("locality") || pick("area"),
       district: pick("district"),
       state: pick("state") || "West Bengal",
-      pinCode: pick("pinCode"),
+      pinCode: normalizePinCode(pick("pinCode")),
       phone: pick("phone"),
       website: pick("website"),
       openingHours: pick("openingHours"),
@@ -879,40 +888,48 @@ export function filterNearbyListings({
     };
   };
 
-  // Published non-archived Firestore records (ADMIN_VERIFIED, COMMUNITY_PUBLISHED, or published AUTO_DISCOVERED)
+  // Deduplicate Firestore records by id so cached/optimistic upserts never double-count
+  const seenFirestoreIds = new Set();
   const publishedFirestore = (verifiedListings || [])
-    .filter((item) =>
-      item &&
-      item.published === true &&
-      item.isArchived !== true &&
-      item.publicationStatus !== "ARCHIVED" &&
-      (item.verificationStatus === "ADMIN_VERIFIED" ||
-        item.verificationStatus === "COMMUNITY_PUBLISHED" ||
-        item.verificationStatus === "AUTO_DISCOVERED")
-    )
+    .filter((item) => {
+      if (!item || typeof item !== "object") return false;
+      const docId = item.id ? String(item.id) : "";
+      if (docId && seenFirestoreIds.has(docId)) return false;
+      if (docId) seenFirestoreIds.add(docId);
+      return (
+        item.published === true &&
+        item.isArchived !== true &&
+        item.publicationStatus !== "ARCHIVED" &&
+        (item.verificationStatus === "ADMIN_VERIFIED" ||
+          item.verificationStatus === "COMMUNITY_PUBLISHED" ||
+          item.verificationStatus === "AUTO_DISCOVERED")
+      );
+    })
     .map((item) => normalizeItem(item, "FIRESTORE_PUBLISHED"))
     .filter(Boolean)
     .filter((item) => {
-      // Exact PIN Code always matches even without GPS or coordinates
+      // STRICT EXACT PIN CODE MODE: show ONLY shops whose saved PIN Code exactly equals searched PIN
+      if (useStrictPin) {
+        return item.pinCode === cleanPin;
+      }
       if (cleanPin && (item.pinCode === cleanPin || surroundingSet.has(item.pinCode))) return true;
-      if (refCoords && item.distanceKm !== null) {
+      if (hasSelectedPoint && item.distanceKm !== null) {
         if (item.distanceKm <= safeRadius) return true;
       }
       if (!cleanPin && !hasSelectedPoint) return true;
-      if (cleanDistrict && String(item.district || "").trim().toLowerCase() === cleanDistrict && item.distanceKm === null) return true;
+      if (!strictPinOnly && cleanDistrict && String(item.district || "").trim().toLowerCase() === cleanDistrict && item.distanceKm === null) return true;
       return false;
     });
 
-  // Track osmElementIds already stored in Firestore (including unpublished/archived Admin-managed items)
-  // so Admin overrides / unpublished / archived decisions take precedence over raw Overpass duplicates!
+  // Track osmElementIds already stored in Firestore so Admin overrides/unpublished/archived take precedence
   const managedOsmIds = new Set(
     (verifiedListings || [])
       .map((x) => (x?.osmElementId ? String(x.osmElementId) : ""))
       .filter(Boolean)
   );
 
-  // Live OpenStreetMap Overpass discoveries within the chosen radius (deduplicated against managed Firestore docs)
-  const liveMatched = (cleanPin || refCoords)
+  // When strictPinOnly is active for a searched PIN Code, never mix unverified/other-PIN Overpass records
+  const liveMatched = (!useStrictPin && (cleanPin || refCoords))
     ? (liveDirectoryListings || [])
         .filter((item) => !(item?.osmElementId && managedOsmIds.has(String(item.osmElementId))))
         .map((item) => normalizeItem(item, "LIVE_OSM"))
@@ -925,7 +942,10 @@ export function filterNearbyListings({
     .filter((item) => item && item.verificationStatus === "PENDING_REVIEW")
     .map((item) => normalizeItem(item, "MY_PENDING"))
     .filter(Boolean)
-    .filter((item) => (!cleanPin || item.pinCode === cleanPin || surroundingSet.has(item.pinCode)));
+    .filter((item) => {
+      if (useStrictPin) return item.pinCode === cleanPin;
+      return !cleanPin || item.pinCode === cleanPin || surroundingSet.has(item.pinCode);
+    });
 
   const matchesDistrictFilter = (item) => {
     if (!cleanDistrictFilter) return true;
@@ -952,11 +972,12 @@ export function filterNearbyListings({
     return qTokens.length > 1 && qTokens.every((tok) => hay.includes(tok));
   };
 
-  // Per-category counts across all 6 categories (multi-category shops count in every matching category!)
+  // Per-category counts across all 6 categories strictly for the active PIN / search scope
   const allPublicBeforeCategory = [...publishedFirestore, ...liveMatched].filter(matchesSearchOnly);
   const categoryCounts = Object.fromEntries(NEARBY_SERVICE_CATEGORY_KEYS.map((k) => [k, 0]));
   for (const item of allPublicBeforeCategory) {
-    for (const catKey of item.categories || [item.category]) {
+    const uniqueCats = Array.from(new Set(item.categories || [item.category]));
+    for (const catKey of uniqueCats) {
       if (Object.prototype.hasOwnProperty.call(categoryCounts, catKey)) {
         categoryCounts[catKey] += 1;
       }
@@ -979,12 +1000,17 @@ export function filterNearbyListings({
       if (aDist !== bDist) return aDist - bDist;
       const aExact = cleanPin && a.pinCode === cleanPin ? 0 : 1;
       const bExact = cleanPin && b.pinCode === cleanPin ? 0 : 1;
-      return aExact - bExact;
+      if (aExact !== bExact) return aExact - bExact;
+      return String(a.name || "").localeCompare(String(b.name || ""));
     });
 
   return {
-    exactPinResults: cleanPin ? combinedPublic.filter((x) => x.pinCode === cleanPin || (x.distanceKm !== null && x.distanceKm <= safeRadius)) : combinedPublic,
-    surroundingResults: cleanPin ? combinedPublic.filter((x) => x.pinCode !== cleanPin && (x.distanceKm === null || x.distanceKm > safeRadius)) : [],
+    exactPinResults: hasValidPin
+      ? combinedPublic.filter((x) => x.pinCode === cleanPin)
+      : combinedPublic,
+    surroundingResults: useStrictPin
+      ? []
+      : (hasValidPin ? combinedPublic.filter((x) => x.pinCode !== cleanPin) : []),
     allResults: combinedPublic,
     categoryCounts,
     totalBeforeCategory: allPublicBeforeCategory.length,
