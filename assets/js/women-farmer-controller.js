@@ -14,13 +14,17 @@ import { filterWomenDiscussions } from "./women-farmer-data.js";
 
 export function createInitialWomenFarmerState() {
   return {
-    subTab: "dashboard", // "dashboard" | "schemes" | "learning" | "videos" | "discussion" | "rights"
+    subTab: "dashboard", // "dashboard" | "schemes" | "helpline" | "discussion" | "nearby" | "shg" | "training" | "enterprise" | "stories" | "expert"
     lang: "", // "" inherits app lang, or explicit "EN" | "BN"
+    schemeGroup: "AGRI", // "AGRI" | "NON_AGRI"
     schemeMode: "WB_PRIORITY", // "WB_PRIORITY" | "WOMEN_DEDICATED" | "CENTRAL_ONLY" | "GENERAL_ELIGIBLE" | "ALL"
+    nonAgriMode: "ALL", // "ALL" | "RURAL_ONLY" | "WB_STATE" | "CENTRAL"
     schemeState: "ALL",
     schemeCategory: "ALL",
     schemeSearch: "",
     selectedSchemeId: "",
+    helplineCategory: "ALL",
+    trainingSubTab: "guides", // "guides" | "videos"
     learningPillar: "ALL",
     learningSearch: "",
     videoCategory: "ALL",
@@ -30,6 +34,9 @@ export function createInitialWomenFarmerState() {
     activeVideoTitle: "",
     discussionCategory: "ALL",
     discussionSearch: "",
+    storySearch: "",
+    expertCategory: "AGRICULTURE",
+    selectedExpertProfId: "",
     editingPostId: "",
     editingComment: null, // { postId, commentId }
     replyingTo: null, // { postId, commentId, authorName }
@@ -55,7 +62,8 @@ export function bindWomenFarmerEvents({
   showToast,
   withBusySubmit,
   openAuthModal,
-  navigateTo
+  navigateTo,
+  openConsultationRoom
 }) {
   const subscribedLikePostIds = new Set();
 
@@ -84,15 +92,19 @@ export function bindWomenFarmerEvents({
     subscribedLikePostIds.clear();
   };
 
+  const isBoardSubTab = (tab) => tab === "discussion" || tab === "stories";
+
   const subscribeVisiblePostLikes = () => {
     const wf = ensureWfState();
-    if (state.route !== "women-farmer" || wf.subTab !== "discussion") {
+    if (state.route !== "women-farmer" || !isBoardSubTab(wf.subTab)) {
       unsubscribeAllVisiblePostLikes();
       return;
     }
     const posts = filterWomenDiscussions(
       state.communityPosts || [],
-      { category: wf.discussionCategory, search: wf.discussionSearch },
+      wf.subTab === "stories"
+        ? { category: "SUCCESS_STORIES", search: wf.storySearch || "" }
+        : { category: wf.discussionCategory, search: wf.discussionSearch },
       Boolean(state.isAdmin)
     ).slice(0, 25);
 
@@ -109,7 +121,7 @@ export function bindWomenFarmerEvents({
       subscribedLikePostIds.add(p.id);
       firebaseService.subscribePostLikes(p.id, (likes) => {
         wf.likesByPost[p.id] = likes;
-        if (state.route === "women-farmer" && wf.subTab === "discussion") {
+        if (state.route === "women-farmer" && isBoardSubTab(wf.subTab)) {
           renderActiveView({ fromLiveUpdate: true });
         }
       });
@@ -121,14 +133,14 @@ export function bindWomenFarmerEvents({
     wf.expandedPostIds[postId] = true;
     firebaseService.subscribePostComments(postId, Boolean(state.isAdmin), (comments) => {
       wf.commentsByPost[postId] = comments;
-      if (state.route === "women-farmer" && wf.subTab === "discussion") {
+      if (state.route === "women-farmer" && isBoardSubTab(wf.subTab)) {
         renderActiveView({ fromLiveUpdate: true });
       }
     });
     subscribedLikePostIds.add(postId);
     firebaseService.subscribePostLikes(postId, (likes) => {
       wf.likesByPost[postId] = likes;
-      if (state.route === "women-farmer" && wf.subTab === "discussion") {
+      if (state.route === "women-farmer" && isBoardSubTab(wf.subTab)) {
         renderActiveView({ fromLiveUpdate: true });
       }
     });
@@ -137,8 +149,9 @@ export function bindWomenFarmerEvents({
   // CLICK EVENTS
   document.addEventListener("click", async (e) => {
     const target = e.target.closest(
-      "[data-wf-lang], [data-wf-tab], [data-wf-area-action], [data-wf-scheme-mode], " +
-      "[data-wf-reset-scheme-filters], [data-wf-open-scheme-detail], [data-wf-close-scheme-detail], " +
+      "[data-wf-lang], [data-wf-tab], [data-wf-area-action], [data-wf-scheme-group], [data-wf-scheme-mode], " +
+      "[data-wf-nonagri-mode], [data-wf-reset-scheme-filters], [data-wf-open-scheme-detail], [data-wf-close-scheme-detail], " +
+      "[data-wf-helpline-cat], [data-wf-training-tab], [data-wf-expert-cat], [data-wf-select-advisor], " +
       "[data-wf-learning-pillar], [data-wf-reset-learning], [data-wf-video-cat], [data-wf-reset-videos], " +
       "[data-wf-play-video], [data-wf-close-video], [data-wf-disc-cat], " +
       "[data-wf-like-post], [data-wf-toggle-comments], [data-wf-edit-post], [data-wf-cancel-edit-post], " +
@@ -156,27 +169,45 @@ export function bindWomenFarmerEvents({
       return;
     }
 
-    // 2. Sub-tab switcher
+    // 2. Sub-tab switcher (with legacy alias normalization & clean section isolation)
     if (target.dataset.wfTab) {
-      wf.subTab = target.dataset.wfTab;
+      const nextRaw = target.dataset.wfTab;
+      if (nextRaw === "videos") {
+        wf.subTab = "training";
+        wf.trainingSubTab = "videos";
+      } else if (nextRaw === "learning") {
+        wf.subTab = "training";
+        wf.trainingSubTab = "guides";
+      } else if (nextRaw === "rights") {
+        wf.subTab = "helpline";
+      } else {
+        wf.subTab = nextRaw;
+      }
+      if (wf.subTab !== "expert") {
+        state.activeDoubtChat = null;
+      }
+      wf.editingPostId = "";
       renderActiveView();
-      if (wf.subTab === "discussion") subscribeVisiblePostLikes();
+      if (isBoardSubTab(wf.subTab)) subscribeVisiblePostLikes();
       else unsubscribeAllVisiblePostLikes();
+      window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
 
-    // 3. Dashboard 15-area action routing
+    // 3. Legacy area action routing (kept backwards compatible)
     if (target.dataset.wfAreaAction) {
       const action = target.dataset.wfAreaAction;
       const val = target.dataset.wfAreaValue || "";
       if (action === "wf-schemes") {
         wf.subTab = "schemes";
+        wf.schemeGroup = "AGRI";
         wf.schemeMode = val || "ALL";
         wf.schemeCategory = "ALL";
         unsubscribeAllVisiblePostLikes();
         renderActiveView();
       } else if (action === "wf-scheme-cat") {
         wf.subTab = "schemes";
+        wf.schemeGroup = "AGRI";
         wf.schemeMode = "ALL";
         wf.schemeCategory = val || "ALL";
         unsubscribeAllVisiblePostLikes();
@@ -187,12 +218,12 @@ export function bindWomenFarmerEvents({
         unsubscribeAllVisiblePostLikes();
         renderActiveView();
       } else if (action === "wf-discussion") {
-        wf.subTab = "discussion";
+        wf.subTab = val === "SUCCESS_STORIES" ? "stories" : "discussion";
         wf.discussionCategory = val || "ALL";
         renderActiveView();
         subscribeVisiblePostLikes();
       } else if (action === "wf-rights") {
-        wf.subTab = "rights";
+        wf.subTab = "helpline";
         unsubscribeAllVisiblePostLikes();
         renderActiveView();
       } else if (action === "route" && val) {
@@ -204,20 +235,62 @@ export function bindWomenFarmerEvents({
       return;
     }
 
-    // 4. Scheme mode, reset & inline 15-field Scheme Detail view
+    // 4. Scheme group (Agriculture vs Non-Agriculture Rural), mode, reset & inline detail
+    if (target.dataset.wfSchemeGroup) {
+      wf.schemeGroup = target.dataset.wfSchemeGroup === "NON_AGRI" ? "NON_AGRI" : "AGRI";
+      wf.selectedSchemeId = "";
+      wf.schemeSearch = "";
+      renderActiveView();
+      return;
+    }
     if (target.dataset.wfSchemeMode) {
       wf.schemeMode = target.dataset.wfSchemeMode;
       wf.selectedSchemeId = "";
       renderActiveView();
       return;
     }
+    if (target.dataset.wfNonagriMode) {
+      wf.nonAgriMode = target.dataset.wfNonagriMode;
+      wf.selectedSchemeId = "";
+      renderActiveView();
+      return;
+    }
     if (target.dataset.wfResetSchemeFilters) {
       wf.schemeMode = "WB_PRIORITY";
+      wf.nonAgriMode = "ALL";
       wf.schemeState = "ALL";
       wf.schemeCategory = "ALL";
       wf.schemeSearch = "";
       wf.selectedSchemeId = "";
       renderActiveView();
+      return;
+    }
+
+    // 4B. Official Helpline category filter
+    if (target.dataset.wfHelplineCat) {
+      wf.helplineCategory = target.dataset.wfHelplineCat;
+      renderActiveView();
+      return;
+    }
+
+    // 4C. Women Agriculture Training internal sub-toggle (guides vs videos)
+    if (target.dataset.wfTrainingTab) {
+      wf.trainingSubTab = target.dataset.wfTrainingTab === "videos" ? "videos" : "guides";
+      renderActiveView();
+      return;
+    }
+
+    // 4D. Expert Guidance category & advisor picker
+    if (target.dataset.wfExpertCat) {
+      wf.expertCategory = target.dataset.wfExpertCat;
+      wf.selectedExpertProfId = "";
+      renderActiveView();
+      return;
+    }
+    if (target.dataset.wfSelectAdvisor) {
+      wf.selectedExpertProfId = target.dataset.wfSelectAdvisor;
+      renderActiveView();
+      document.getElementById("wfExpertForm")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
 
@@ -323,7 +396,8 @@ export function bindWomenFarmerEvents({
       if (post && state.user && post.authorId === state.user.uid) {
         wf.editingPostId = post.id;
         renderActiveView();
-        document.getElementById("wfPostForm")?.scrollIntoView({ behavior: "smooth", block: "center" });
+        (document.getElementById("wfPostForm") || document.getElementById("wfStoryForm"))
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
       }
       return;
     }
@@ -495,6 +569,13 @@ export function bindWomenFarmerEvents({
       renderSearchPreservingFocus("wfDiscussionSearch", start, end);
       return;
     }
+    if (e.target.id === "wfStorySearch") {
+      const start = e.target.selectionStart;
+      const end = e.target.selectionEnd;
+      wf.storySearch = e.target.value;
+      renderSearchPreservingFocus("wfStorySearch", start, end);
+      return;
+    }
     if (e.target.id === "wfLearningSearch") {
       const start = e.target.selectionStart;
       const end = e.target.selectionEnd;
@@ -579,6 +660,127 @@ export function bindWomenFarmerEvents({
           renderActiveView();
         } catch (err) {
           showToast(err.message || "Unable to save discussion post.", true);
+        }
+      });
+      return;
+    }
+
+    // Create / Edit Women Success Story (reuses WOMEN_FARMER + SUCCESS_STORIES)
+    if (form.id === "wfStoryForm") {
+      e.preventDefault();
+      if (!state.user) { openAuthModal(); return; }
+      const editId = document.getElementById("wfStoryEditId")?.value || "";
+      const district = document.getElementById("wfStoryDistrict")?.value?.trim() || "";
+      const title = document.getElementById("wfStoryTitle")?.value?.trim() || "";
+      const body = document.getElementById("wfStoryBody")?.value?.trim() || "";
+      if (title.length < 3 || body.length < 5) {
+        showToast("Please enter a story headline (min 3 chars) and story text (min 5 chars).", true);
+        return;
+      }
+
+      await withBusySubmit(form, async () => {
+        try {
+          await firebaseService.saveCommunityPost(
+            state.user.uid,
+            state.userProfile?.displayName || state.user.displayName || "Women Farmer Member",
+            {
+              board: "WOMEN_FARMER",
+              topic: "FARM_TALK",
+              collegeGroup: "Women Farmer Zone",
+              category: "SUCCESS_STORIES",
+              district,
+              title,
+              body
+            },
+            editId
+          );
+          wf.editingPostId = "";
+          form.reset();
+          showToast(editId ? "Success story updated!" : "Success story published!");
+          renderActiveView();
+        } catch (err) {
+          showToast(err.message || "Unable to save success story.", true);
+        }
+      });
+      return;
+    }
+
+    // Submit Expert Guidance Question (reuses existing real doubt-thread / advisor system)
+    if (form.id === "wfExpertForm") {
+      e.preventDefault();
+      if (!state.user) { openAuthModal(); return; }
+      const profId = document.getElementById("wfExpertProfSelect")?.value || "";
+      const prof = (state.professors || []).find((p) => p.id === profId);
+      if (!prof) {
+        showToast("Please select a configured advisor.", true);
+        return;
+      }
+      const title = document.getElementById("wfExpertTitle")?.value?.trim() || "";
+      const text = document.getElementById("wfExpertMessage")?.value?.trim() || "";
+      if (title.length < 3 || text.length < 5) {
+        showToast("Please enter a clear subject and question.", true);
+        return;
+      }
+      const senderName = state.userProfile?.displayName || state.user.displayName || "Women Farmer";
+      const categoryKey = `WF_${wf.expertCategory || "AGRICULTURE"}`;
+
+      await withBusySubmit(form, async () => {
+        try {
+          const sent = await firebaseService.sendDoubtMessage({
+            uid: state.user.uid,
+            professor: prof,
+            studentId: state.user.uid,
+            studentName: senderName,
+            studentSemester: 0,
+            senderRole: "STUDENT",
+            senderName,
+            text,
+            imageBase64: "",
+            serviceType: "FARMER_ADVISOR",
+            questionTitle: title,
+            questionCategory: categoryKey,
+            contactInfo: ""
+          });
+
+          form.reset();
+
+          if (sent.hasConfiguredProfessorEmail) {
+            const emailRes = await firebaseService.triggerProfessorEmailDelivery({
+              chatId: sent.chatId,
+              messageId: sent.messageId,
+              professorId: prof.id,
+              serviceType: "FARMER_ADVISOR",
+              senderName,
+              contactInfo: "",
+              questionTitle: title,
+              questionCategory: categoryKey,
+              questionText: text,
+              hasAttachment: false
+            });
+            showToast(emailRes.ok
+              ? `Question saved & emailed directly to ${prof.name}!`
+              : `Question saved for ${prof.name}! (Visible in Advisor Dashboard)`
+            );
+          } else {
+            showToast(`Question sent to ${prof.name}!`);
+          }
+
+          if (typeof openConsultationRoom === "function") {
+            openConsultationRoom({
+              professor: prof,
+              studentId: state.user.uid,
+              studentName: senderName,
+              studentSemester: 0,
+              asProfessor: false,
+              serviceType: "FARMER_ADVISOR",
+              chatIdOverride: sent.chatId,
+              questionTitle: title
+            });
+          } else {
+            renderActiveView();
+          }
+        } catch (err) {
+          showToast(err.message || "Unable to send question to advisor.", true);
         }
       });
       return;

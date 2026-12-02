@@ -581,7 +581,8 @@ const ROUTE_DATA_DEPS = {
     "womenVideos", "womenLearningResources",
     "nearbyServiceListings", "nearbyDirectoryLoading", "nearbyDirectoryError",
     "nearbySyncMeta", "shgDirectoryListings",
-    "myPendingNearbyListings", "myPendingShgListings"
+    "myPendingNearbyListings", "myPendingShgListings",
+    "professors", "studentDoubtThreads", "professorDoubtThreads", "activeDoubtMessages"
   ]),
   "skill-zone": new Set([
     "studyMaterials", "quizzes", "mockTests", "careerOpportunities", "meetings", "communityPosts", "professors",
@@ -3448,7 +3449,8 @@ bindWomenFarmerEvents({
   showToast,
   withBusySubmit,
   openAuthModal,
-  navigateTo
+  navigateTo,
+  openConsultationRoom
 });
 bindAgriEducationEvents({
   state,

@@ -14,8 +14,7 @@
 
 import { escapeHtml, safeUrl } from "./calculators.js";
 import {
-  WOMEN_FARMER_RIGHTS_INFO,
-  WOMEN_OFFICIAL_HELPLINES
+  WOMEN_ENTREPRENEURSHIP_TOPICS
 } from "./women-farmer-data.js";
 import {
   NEARBY_SERVICE_CATEGORIES,
@@ -1318,7 +1317,7 @@ function renderShgContributorForm(state, lang, activePin) {
 }
 
 // ----------------------------------------------------------------------------
-// 3. ENTREPRENEURSHIP & FINANCIAL SUPPORT SUB-VIEW (INSIDE WOMEN FARMER ZONE)
+// 3. WOMEN AGRI-ENTREPRENEURSHIP SUB-VIEW (ALL 10 REQUIRED AREAS)
 // ----------------------------------------------------------------------------
 export function renderWomenEnterpriseFinanceSubView(state, lang) {
   const bn = lang === "BN";
@@ -1363,76 +1362,97 @@ export function renderWomenEnterpriseFinanceSubView(state, lang) {
 
   return `
     <div data-wf-section="enterprise-finance" class="space-y-6">
-      <div class="rounded-2xl border border-emerald-200 bg-gradient-to-r from-[#ECFDF5] via-white to-[#FDF4FF] p-4 sm:p-5 space-y-2">
+      <div class="rounded-2xl border border-emerald-200 bg-gradient-to-r from-[#ECFDF5] via-white to-[#FDF4FF] p-4 sm:p-5 space-y-2.5">
         <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#14532D] text-white text-[10px] font-extrabold uppercase tracking-wider">
-          ${bn ? "নারী কৃষক উদ্যোক্তা, ঋণ ও অধিকার" : "Women Agri-Entrepreneurship, Credit & Rights"}
+          ${bn ? "নারী কৃষি-উদ্যোক্তা উন্নয়ন • ১০টি মূল ক্ষেত্র" : "Women Agri-Entrepreneurship • 10 Core Areas"}
         </span>
         <h3 class="font-display text-lg sm:text-xl font-bold text-[#14532D]">
-          ${bn ? "উদ্যোক্তা উন্নয়ন, আর্থিক সহায়তা ও সরকারি হেল্পলাইন" : "Entrepreneurship, Financial Support & Official Helplines"}
+          ${bn ? "নারী কৃষি-উদ্যোক্তা, ক্ষুদ্র ব্যবসা ও আর্থিক সহায়তা" : "Women Agri-Entrepreneurship & Business Support"}
         </h3>
-        <p class="text-xs text-[#334155] leading-relaxed max-w-2xl">
+        <p class="text-xs sm:text-sm text-[#334155] leading-relaxed max-w-3xl">
           ${bn
-            ? "SHG-ভিত্তিক ক্ষুদ্র কৃষি ব্যবসা, PMFME খাদ্য প্রক্রিয়াকরণ, নারী FPO, KCC ব্যাংক ঋণ, এবং নারী কৃষক অধিকার ও সরকারি হেল্পলাইন।"
-            : "Verified pathways for women-led agri-business, PMFME food processing, Anandadhara SHG credit, KCC loans, Women Farmer Rights & official helplines."}
+            ? "নারী-নেতৃত্বাধীন কৃষি ব্যবসা, খাদ্য প্রক্রিয়াকরণ (PMFME), নার্সারি ও বীজ উৎপাদন, মাশরুম চাষ, SHG-ভিত্তিক উদ্যোগ, ব্যবসা পরিকল্পনা, প্রশিক্ষণ, সরকারি আর্থিক সহায়তা এবং বাজারের সুযোগ।"
+            : "Structured guidance across women-led agribusiness ideas, small-scale units, food processing & value addition, nursery & seed production, mushroom cultivation, SHG entrepreneurship, business planning, training, financial support & market opportunities."}
         </p>
         <div class="flex flex-wrap gap-2 pt-1">
           <button type="button" data-wf-tab="schemes" class="px-3.5 py-2 min-h-[40px] rounded-xl bg-[#14532D] text-white text-xs font-extrabold">
-            ${bn ? "সব সরকারি প্রকল্প দেখুন →" : "Browse All Govt Schemes →"}
+            ${bn ? "সরকারি প্রকল্প ও ভর্তুকি →" : "Eligibility Schemes →"}
+          </button>
+          <button type="button" data-wf-tab="training" class="px-3.5 py-2 min-h-[40px] rounded-xl bg-emerald-700 text-white text-xs font-extrabold">
+            ${bn ? "কৃষি প্রশিক্ষণ →" : "Women Agriculture Training →"}
           </button>
           <button type="button" data-wf-tab="shg" class="px-3.5 py-2 min-h-[40px] rounded-xl bg-fuchsia-800 text-white text-xs font-extrabold">
-            ${bn ? "SHG অনুসন্ধান →" : "Search Verified SHGs →"}
+            ${bn ? "SHG অনুসন্ধান →" : "SHG Search →"}
+          </button>
+          <button type="button" data-nav="market" class="px-3.5 py-2 min-h-[40px] rounded-xl bg-white border border-[#CDE0D3] text-[#14532D] text-xs font-extrabold hover:bg-[#ECFDF5]">
+            ${bn ? "বাজারদর দেখুন →" : "Market Prices →"}
           </button>
         </div>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        ${enterpriseTracks.map((t) => {
-          const href = safeUrl(t.url);
-          return `
-            <article class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
-              <div class="space-y-1.5">
-                <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-[10px] font-extrabold">
-                  ${escapeHtml(bn ? t.badgeBn : t.badgeEn)}
-                </span>
-                <h4 class="text-sm sm:text-base font-extrabold text-[#132219]">${escapeHtml(bn ? t.titleBn : t.titleEn)}</h4>
-                <p class="text-xs text-[#475569] leading-relaxed">${escapeHtml(bn ? t.descBn : t.descEn)}</p>
-              </div>
-              ${href ? `
-                <a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="min-h-[40px] inline-flex items-center justify-center px-3.5 py-2 rounded-xl bg-[#EDF4EE] hover:bg-[#DCFCE7] text-[#14532D] text-xs font-extrabold">
-                  ${bn ? "সরকারি পোর্টাল দেখুন ↗" : "Visit Official Portal ↗"}
-                </a>
-              ` : ""}
-            </article>
-          `;
-        }).join("")}
-      </div>
+      <!-- All 10 Required Women Agri-Entrepreneurship Focus Areas -->
+      <section class="space-y-3" aria-label="Women Agri-Entrepreneurship Areas">
+        <h4 class="text-sm sm:text-base font-extrabold text-[#14532D] px-1">
+          ${bn ? "নারী কৃষি-উদ্যোক্তার ১০টি প্রধান ক্ষেত্র" : "10 Practical Pathways for Women Agri-Entrepreneurs"}
+        </h4>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          ${WOMEN_ENTREPRENEURSHIP_TOPICS.map((topic) => {
+            const portalHref = topic.portalUrl ? safeUrl(topic.portalUrl) : "";
+            return `
+              <article data-wf-ent-topic="${escapeHtml(topic.id)}" class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+                <div class="space-y-1.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-lg bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-[11px] font-extrabold inline-flex items-center justify-center shrink-0">${topic.num}</span>
+                    <h5 class="text-sm sm:text-base font-extrabold text-[#132219] leading-snug">${escapeHtml(bn ? topic.bn : topic.en)}</h5>
+                  </div>
+                  <p class="text-xs text-[#475569] leading-relaxed">${escapeHtml(bn ? topic.descBn : topic.descEn)}</p>
+                </div>
+                <div class="pt-1">
+                  ${topic.actionTab ? `
+                    <button type="button" data-wf-tab="${escapeHtml(topic.actionTab)}" class="min-h-[38px] inline-flex items-center px-3.5 py-1.5 rounded-xl bg-[#EDF4EE] hover:bg-[#DCFCE7] text-[#14532D] text-xs font-extrabold transition-colors">
+                      ${escapeHtml(bn ? topic.actionLabelBn : topic.actionLabelEn)}
+                    </button>
+                  ` : topic.actionRoute ? `
+                    <button type="button" data-nav="${escapeHtml(topic.actionRoute)}" class="min-h-[38px] inline-flex items-center px-3.5 py-1.5 rounded-xl bg-[#EDF4EE] hover:bg-[#DCFCE7] text-[#14532D] text-xs font-extrabold transition-colors">
+                      ${escapeHtml(bn ? topic.actionLabelBn : topic.actionLabelEn)}
+                    </button>
+                  ` : portalHref ? `
+                    <a href="${escapeHtml(portalHref)}" target="_blank" rel="noopener noreferrer" class="min-h-[38px] inline-flex items-center px-3.5 py-1.5 rounded-xl bg-[#EDF4EE] hover:bg-[#DCFCE7] text-[#14532D] text-xs font-extrabold transition-colors">
+                      ${escapeHtml(bn ? topic.actionLabelBn : topic.actionLabelEn)}
+                    </a>
+                  ` : ""}
+                </div>
+              </article>
+            `;
+          }).join("")}
+        </div>
+      </section>
 
-      <!-- Women Farmer Rights & Official Helplines -->
+      <!-- Verified Government Financial & Enterprise Programmes -->
       <section class="space-y-3">
         <h4 class="text-sm sm:text-base font-extrabold text-[#14532D] px-1">
-          ${bn ? "নারী কৃষকের অধিকার ও যাচাইকৃত সরকারি হেল্পলাইন" : "Women Farmer Rights & Verified Official Helplines"}
+          ${bn ? "যাচাইকৃত সরকারি উদ্যোক্তা ও ঋণ সহায়তা কর্মসূচি" : "Verified Government Enterprise & Credit Programmes"}
         </h4>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          ${WOMEN_FARMER_RIGHTS_INFO.slice(0, 4).map((r) => `
-            <div class="gv-card p-4 space-y-1">
-              <div class="text-xs sm:text-sm font-extrabold text-[#14532D]">${escapeHtml(bn ? r.titleBn : r.titleEn)}</div>
-              <p class="text-xs text-[#475569] leading-relaxed">${escapeHtml(bn ? r.bodyBn : r.bodyEn)}</p>
-            </div>
-          `).join("")}
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          ${WOMEN_OFFICIAL_HELPLINES.map((h) => `
-            <div class="gv-card p-3.5 flex flex-col justify-between gap-2">
-              <div>
-                <div class="text-xs font-extrabold text-[#132219]">${escapeHtml(bn ? h.nameBn : h.nameEn)}</div>
-                <p class="text-[11px] text-[#475569] mt-0.5">${escapeHtml(bn ? h.descBn : h.descEn)}</p>
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                ${h.tel ? `<a href="tel:${escapeHtml(h.tel)}" class="px-3 py-1.5 rounded-lg bg-[#14532D] text-white text-[11px] font-extrabold">📞 ${escapeHtml(h.number)}</a>` : ""}
-                ${safeUrl(h.url) ? `<a href="${escapeHtml(safeUrl(h.url))}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-[11px] font-extrabold">${bn ? "ওয়েবসাইট ↗" : "Portal ↗"}</a>` : ""}
-              </div>
-            </div>
-          `).join("")}
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          ${enterpriseTracks.map((t) => {
+            const href = safeUrl(t.url);
+            return `
+              <article class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+                <div class="space-y-1.5">
+                  <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-[10px] font-extrabold">
+                    ${escapeHtml(bn ? t.badgeBn : t.badgeEn)}
+                  </span>
+                  <h5 class="text-sm sm:text-base font-extrabold text-[#132219]">${escapeHtml(bn ? t.titleBn : t.titleEn)}</h5>
+                  <p class="text-xs text-[#475569] leading-relaxed">${escapeHtml(bn ? t.descBn : t.descEn)}</p>
+                </div>
+                ${href ? `
+                  <a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="min-h-[40px] inline-flex items-center justify-center px-3.5 py-2 rounded-xl bg-[#EDF4EE] hover:bg-[#DCFCE7] text-[#14532D] text-xs font-extrabold">
+                    ${bn ? "সরকারি পোর্টাল দেখুন ↗" : "Visit Official Portal ↗"}
+                  </a>
+                ` : ""}
+              </article>
+            `;
+          }).join("")}
         </div>
       </section>
     </div>

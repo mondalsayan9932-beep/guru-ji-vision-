@@ -942,7 +942,7 @@ export function renderDoubtZoneView(state) {
 // ----------------------------------------------------------------------------
 // SHARED 1-ON-1 PRIVATE CONSULTATION ROOM (Career Guidance / Farmer Advisor / Prof)
 // ----------------------------------------------------------------------------
-function renderConsultationChatRoom(state, chat) {
+export function renderConsultationChatRoom(state, chat) {
   const messages = state.activeDoubtMessages || [];
   const isFarmer = chat.serviceType === "FARMER_ADVISOR";
   const hasConfiguredEmail = Boolean(chat.professor?.email && chat.professor.email.trim());

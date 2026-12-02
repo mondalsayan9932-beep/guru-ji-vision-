@@ -30,7 +30,10 @@ export function renderWomenSchemeDetailPanel(scheme, classification, lang) {
   if (!scheme) return "";
   const bn = lang === "BN";
   const verif = evaluateSchemeVerification(scheme);
-  const catMeta = SCHEME_CATEGORY_MAP[scheme.category] || { en: scheme.category || "Agriculture", bn: scheme.category || "কৃষি" };
+  const catMeta = SCHEME_CATEGORY_MAP[scheme.category] || {
+    en: scheme.categoryLabelEn || scheme.category || "Agriculture",
+    bn: scheme.categoryLabelBn || scheme.category || "কৃষি"
+  };
   const portalUrl = safeUrl(scheme.officialPortalUrl || "");
   const sourceUrl = safeUrl(scheme.officialSourceUrl || scheme.officialPortalUrl || "");
 

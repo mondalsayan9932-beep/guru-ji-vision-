@@ -1,21 +1,31 @@
 // ============================================================================
-// GURU JI VISION — WOMEN FARMER ZONE & DISCUSSION BOARD UI (PHASE 6)
+// GURU JI VISION — WOMEN FARMER ZONE UI (PHASE 1 ORGANIZED ARCHITECTURE)
 // ============================================================================
 // Module: Women Farmer Zone | নারী কৃষক সহায়তা কেন্দ্র
-// - Bilingual UI switcher (English & simple Bengali)
-// - International Year of the Woman Farmer (2026) recognition banner (UN / FAO)
-// - All 15 Women Farmer Zone dashboard areas
-// - Zero-duplication integration with Phase 5 verified schemes database
-// - Full Women Farmer Discussion Board with 11 categories, threaded comments,
-//   replies, per-user likes, owner edit/delete, moderator controls & reporting
-// - Original user-written posts & comments are NEVER modified or auto-translated
-// - Strict XSS escaping on every user-supplied field; no personal phone/email shown
+// Exact 9-Feature Order:
+//   1. Women Eligibility Schemes (Agriculture + Rural Non-Agriculture, EN/BN)
+//   2. Official Helpline (5 Verified Categories + Women Rights Reference)
+//   3. Discussion Posts (Isolated WOMEN_FARMER Board, Comments, Moderation)
+//   4. Nearby Services (Existing 6-Category PIN & OSM Directory — Preserved)
+//   5. SHG Search – Women Self Help Groups (Existing Directory — Preserved)
+//   6. Women Agriculture Training (Existing Learning Centre + Video Library)
+//   7. Women Agri-Entrepreneurship (All 10 Required Focus Areas)
+//   8. Women Success Stories (Reusing WOMEN_FARMER SUCCESS_STORIES Posts)
+//   9. Expert Guidance (4 Categories, Real Configured Advisors & Consultations)
+//
+// Strict Section-Wise Isolation:
+// - Zone Home displays ONLY the 9 ordered feature navigation cards (+ header,
+//   IYWF banner, and Common Services).
+// - Opening ANY feature shows ONLY that feature + "← Back to Women Farmer Zone"
+//   bar (no unrelated tabs, dashboard cards, or unrelated Common Services).
+// - Strict XSS escaping via escapeHtml / safeUrl; zero fabricated data.
 // ============================================================================
 
 import { escapeHtml, formatDateShort, safeUrl } from "./calculators.js";
 import { getAllStatesList } from "./india-mandi-directory.js";
 import { renderSharedCommonModulesSection, renderZoneTopNavBar } from "./ui-public.js";
-import { renderFeatureNavCard, renderFeatureNavGrid } from "./zone-nav-card.js";
+import { renderConsultationChatRoom } from "./ui-private.js";
+import { renderFeatureNavGrid } from "./zone-nav-card.js";
 import {
   SCHEME_CATEGORIES,
   SCHEME_CATEGORY_MAP,
@@ -25,13 +35,17 @@ import {
   INTERNATIONAL_WOMEN_FARMER_BANNER,
   WOMEN_DISCUSSION_CATEGORIES,
   WOMEN_DISCUSSION_POST_CATEGORIES,
-  WOMEN_FARMER_DASHBOARD_AREAS,
+  WOMEN_EXPERT_CATEGORIES,
   WOMEN_FARMER_RIGHTS_INFO,
+  WOMEN_HELPLINE_CATEGORIES,
   WOMEN_OFFICIAL_HELPLINES,
+  WOMEN_RURAL_NON_AGRI_SCHEMES,
   buildCommentThreads,
   filterWomenDiscussions,
+  getAdvisorsForWomenCategory,
   getDiscussionCategoryMeta,
-  getWomenFarmerSchemes
+  getWomenFarmerSchemes,
+  getWomenNonAgriSchemes
 } from "./women-farmer-data.js";
 import {
   mergeWomenLearningResources,
@@ -54,27 +68,107 @@ function resolveLang(state) {
   return state.lang === "bn" ? "BN" : "EN";
 }
 
-const WF_NAV_ICONS = {
-  schemes: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/></svg>`,
-  videos: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>`,
-  learning: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>`,
-  nearby: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>`,
-  shg: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
-  enterprise: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>`,
-  dashboard: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/></svg>`,
-  discussion: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>`,
-  rights: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
-  chevron: `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>`
+function normalizeActiveTab(rawTab) {
+  const tab = String(rawTab || "dashboard");
+  if (tab === "learning" || tab === "videos") return "training";
+  if (tab === "rights") return "helpline";
+  const valid = new Set([
+    "dashboard",
+    "schemes",
+    "helpline",
+    "discussion",
+    "nearby",
+    "shg",
+    "training",
+    "enterprise",
+    "stories",
+    "expert"
+  ]);
+  return valid.has(tab) ? tab : "dashboard";
+}
+
+const WF_SECTION_META = {
+  schemes: {
+    num: 1,
+    en: "Women Eligibility Schemes",
+    bn: "নারীদের যোগ্য সরকারি প্রকল্প",
+    descEn: "Agriculture & Rural Non-Agriculture verified schemes in Bengali and English.",
+    descBn: "কৃষি ও গ্রামীণ নারীদের যোগ্য অ-কৃষি সরকারি প্রকল্প (বাংলা ও English)।"
+  },
+  helpline: {
+    num: 2,
+    en: "Official Helpline",
+    bn: "সরকারি হেল্পলাইন ও সহায়তা",
+    descEn: "Verified national & state helplines categorized for quick emergency and support calls.",
+    descBn: "নারী সুরক্ষা, কৃষি, সরকারি প্রকল্প, স্বাস্থ্য-জরুরি এবং SHG সহায়তার যাচাইকৃত সরকারি হেল্পলাইন।"
+  },
+  discussion: {
+    num: 3,
+    en: "Discussion Posts",
+    bn: "আলোচনা বোর্ড (Discussion Posts)",
+    descEn: "Dedicated Women Farmer discussion board — ask questions, share tips & reply safely.",
+    descBn: "নারী কৃষকদের নিজস্ব আলোচনা বোর্ড — বাংলা বা English-এ প্রশ্ন করুন ও অভিজ্ঞতা শেয়ার করুন।"
+  },
+  nearby: {
+    num: 4,
+    en: "Nearby Services",
+    bn: "নিকটবর্তী পরিষেবা (Nearby Services)",
+    descEn: "Find local medical, fertilizer, seed, pesticide, grocery & agri-equipment shops by PIN code.",
+    descBn: "পিন কোড ও ম্যাপের সাহায্যে ৬ ধরনের নিকটবর্তী স্থানীয় দোকান খুঁজুন।"
+  },
+  shg: {
+    num: 5,
+    en: "SHG Search – Women Self Help Groups",
+    bn: "SHG অনুসন্ধান – নারী স্বনির্ভর গোষ্ঠী",
+    descEn: "Discover verified Women Self Help Groups by PIN code, village, Gram Panchayat, block & district.",
+    descBn: "পিন কোড, গ্রাম, পঞ্চায়েত, ব্লক ও জেলা অনুযায়ী নারী স্বনির্ভর গোষ্ঠী (SHG) খুঁজুন।"
+  },
+  training: {
+    num: 6,
+    en: "Women Agriculture Training",
+    bn: "নারী কৃষি প্রশিক্ষণ ও ভিডিও লার্নিং",
+    descEn: "Structured KVK/ATMA learning guides and curated agricultural training videos.",
+    descBn: "KVK/ATMA কৃষি প্রশিক্ষণ গাইড এবং বাংলা ও ইংরেজি শিক্ষামূলক ভিডিও লাইব্রেরি।"
+  },
+  enterprise: {
+    num: 7,
+    en: "Women Agri-Entrepreneurship",
+    bn: "নারী কৃষি-উদ্যোক্তা ও ক্ষুদ্র ব্যবসা",
+    descEn: "10 practical pathways from agribusiness ideas & food processing to SHG enterprises & markets.",
+    descBn: "কৃষি ব্যবসার ধারণা, খাদ্য প্রক্রিয়াকরণ, নার্সারি, মাশরুম, SHG উদ্যোগ, পরিকল্পনা ও বাজারের ১০টি ক্ষেত্র।"
+  },
+  stories: {
+    num: 8,
+    en: "Women Success Stories",
+    bn: "নারী কৃষকদের সাফল্যের গল্প",
+    descEn: "Inspiring real journeys shared by women farmers, SHGs, and rural agri-leaders.",
+    descBn: "নারী কৃষক, স্বনির্ভর গোষ্ঠী ও গ্রামীণ কৃষি উদ্যোক্তাদের বাস্তব সাফল্যের গল্প পড়ুন ও শেয়ার করুন।"
+  },
+  expert: {
+    num: 9,
+    en: "Expert Guidance",
+    bn: "বিশেষজ্ঞ পরামর্শ (Expert Guidance)",
+    descEn: "Connect with configured agricultural advisors for crops, entrepreneurship, schemes & training.",
+    descBn: "কৃষি, উদ্যোক্তা উন্নয়ন, সরকারি প্রকল্প ও প্রশিক্ষণ বিষয়ে নিযুক্ত বিশেষজ্ঞদের সরাসরি পরামর্শ নিন।"
+  }
 };
 
-function renderBilingualBar(lang) {
+function renderBilingualBar(lang, lightSurface = false) {
   return `
-    <div class="inline-flex items-center gap-1 bg-white/15 border border-white/25 p-1 rounded-xl shrink-0" role="group" aria-label="Language Switcher">
+    <div class="inline-flex items-center gap-1 ${
+      lightSurface
+        ? "bg-[#EDF4EE] border border-[#CDE0D3]"
+        : "bg-white/15 border border-white/25"
+    } p-1 rounded-xl shrink-0" role="group" aria-label="Language Switcher">
       <button type="button" data-wf-lang="BN" class="px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-extrabold transition-colors ${
-        lang === "BN" ? "bg-white text-[#14532D] shadow-sm" : "text-white hover:bg-white/15"
+        lang === "BN"
+          ? (lightSurface ? "bg-[#14532D] text-white shadow-sm" : "bg-white text-[#14532D] shadow-sm")
+          : (lightSurface ? "text-[#14532D] hover:bg-white" : "text-white hover:bg-white/15")
       }">বাংলা</button>
       <button type="button" data-wf-lang="EN" class="px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-extrabold transition-colors ${
-        lang === "EN" ? "bg-white text-[#14532D] shadow-sm" : "text-white hover:bg-white/15"
+        lang === "EN"
+          ? (lightSurface ? "bg-[#14532D] text-white shadow-sm" : "bg-white text-[#14532D] shadow-sm")
+          : (lightSurface ? "text-[#14532D] hover:bg-white" : "text-white hover:bg-white/15")
       }">English</button>
     </div>
   `;
@@ -85,7 +179,7 @@ function renderInternationalBanner(lang) {
   const bn = lang === "BN";
   const faoUrl = safeUrl(b.officialUrl);
   return `
-    <section data-wf-banner="iywf-2026" class="rounded-3xl border border-fuchsia-200 bg-gradient-to-r from-fuchsia-50 via-rose-50/70 to-emerald-50/80 p-4 sm:p-5 space-y-2.5 shadow-sm">
+    <section data-wf-banner="iywf-2026" class="rounded-3xl border border-fuchsia-200 bg-gradient-to-r from-fuchsia-50 via-rose-50/70 to-emerald-50/80 p-4 sm:p-5 space-y-2 shadow-sm">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-fuchsia-100 border border-fuchsia-300 text-fuchsia-950 text-[11px] font-extrabold">
           <span>🌾</span>
@@ -99,345 +193,554 @@ function renderInternationalBanner(lang) {
       </div>
       <h3 class="text-sm sm:text-base font-extrabold text-[#14532D]">${escapeHtml(bn ? b.titleBn : b.titleEn)}</h3>
       <p class="text-xs sm:text-sm text-[#1E293B] leading-relaxed">${escapeHtml(bn ? b.bodyBn : b.bodyEn)}</p>
-      <p class="text-[11px] text-[#475569] italic">${escapeHtml(bn ? b.noteBn : b.noteEn)}</p>
     </section>
   `;
 }
 
-const WF_AREA_STYLE_MAP = {
-  women_schemes: { icon: "landmark", accent: "fuchsia", featured: true },
-  farmer_benefits: { icon: "heartHandshake", accent: "emerald" },
-  credit_finance: { icon: "coins", accent: "amber" },
-  crop_cultivation: { icon: "sprout", accent: "forest" },
-  horticulture: { icon: "flower2", accent: "rose" },
-  dairy_livestock: { icon: "milk", accent: "sky" },
-  fisheries: { icon: "fish", accent: "cyan" },
-  agri_training: { icon: "graduationCap", accent: "teal" },
-  women_fpo: { icon: "users", accent: "violet" },
-  agri_entrepreneurship: { icon: "briefcase", accent: "orange" },
-  shg_livelihood: { icon: "heartHandshake", accent: "fuchsia", featured: true },
-  agri_business: { icon: "trendingUp", accent: "lime" },
-  women_rights: { icon: "scale", accent: "indigo" },
-  official_helplines: { icon: "phoneCall", accent: "rose" },
-  success_stories: { icon: "award", accent: "amber" }
-};
-
-function renderDashboardSubView(state, lang, stats) {
+// ----------------------------------------------------------------------------
+// WOMEN FARMER ZONE HOME — EXACT 9 FEATURES IN EXACT ORDER (1 → 9)
+// ----------------------------------------------------------------------------
+function renderWomenZoneHomeGrid(state, lang, stats) {
   const bn = lang === "BN";
-  const groups = [
-    {
-      key: "SCHEMES_AND_BENEFITS",
-      titleEn: "Government Schemes, Benefits & Credit",
-      titleBn: "সরকারি প্রকল্প, সহায়তা ও কৃষি ঋণ"
-    },
-    {
-      key: "FARMING_SECTORS",
-      titleEn: "Crop, Horticulture, Dairy & Fisheries Support",
-      titleBn: "ফসল, উদ্যানপালন, দুগ্ধ-পশুপালন ও মৎস্য চাষ"
-    },
-    {
-      key: "SKILLS_AND_ENTERPRISE",
-      titleEn: "Training, SHG, Women-Led FPO & Agri-Business",
-      titleBn: "প্রশিক্ষণ, স্বনির্ভর গোষ্ঠী (SHG), নারী FPO ও কৃষি ব্যবসা"
-    },
-    {
-      key: "RIGHTS_AND_COMMUNITY",
-      titleEn: "Women Farmer Rights, Helplines & Success Stories",
-      titleBn: "নারী কৃষক অধিকার, সরকারি হেল্পলাইন ও সাফল্যের গল্প"
-    }
-  ];
+  const totalAllSchemes = stats.totalAgriSchemes + stats.totalNonAgriSchemes;
 
-  const kpiCards = [
+  // STRICT REQUIRED ORDER (1 to 9):
+  const featureCards = [
     {
-      variant: "kpi",
       icon: "landmark",
       accent: "fuchsia",
-      metric: stats.totalEligibleSchemes,
-      title: bn ? "নারীদের যোগ্য প্রকল্প" : "Women-Eligible Schemes",
-      subtitle: bn ? `${stats.dedicatedSchemes}টি বিশেষ নারী প্রকল্প` : `${stats.dedicatedSchemes} Women-Dedicated`,
-      attrs: { "data-wf-tab": "schemes" }
+      featured: true,
+      badge: bn
+        ? `১ • ${totalAllSchemes}টি প্রকল্প (কৃষি + গ্রামীণ)`
+        : `1 • ${totalAllSchemes} Schemes (Agri + Rural)`,
+      title: bn ? "নারীদের যোগ্য সরকারি প্রকল্প (Women Eligibility Schemes)" : "Women Eligibility Schemes",
+      subtitle: bn
+        ? "কৃষি প্রকল্প ও গ্রামীণ নারীদের যোগ্য অ-কৃষি প্রকল্প — বাংলা ও English-এ সহজ তথ্য।"
+        : "Verified Agriculture & Rural Women Non-Agriculture schemes with Bengali/English switch.",
+      attrs: { "data-wf-tab": "schemes", "data-wf-feature-order": "1" }
     },
     {
-      variant: "kpi",
-      icon: "messageSquare",
-      accent: "emerald",
-      metric: stats.discussionCount,
-      title: bn ? "আলোচনা ও প্রশ্নোত্তর" : "Discussion Posts",
-      subtitle: bn ? "১১টি কৃষি বিষয়" : "11 Farming Topics",
-      attrs: { "data-wf-tab": "discussion" }
-    },
-    {
-      variant: "kpi",
       icon: "phoneCall",
       accent: "rose",
-      metric: WOMEN_OFFICIAL_HELPLINES.length,
-      title: bn ? "সরকারি হেল্পলাইন" : "Official Helplines",
-      subtitle: "1800-180-1551 • 181 • 15100",
-      attrs: { "data-wf-tab": "rights" }
+      badge: bn ? `২ • ৫টি বিভাগ • ${WOMEN_OFFICIAL_HELPLINES.length}টি যোগাযোগ` : `2 • 5 Categories • ${WOMEN_OFFICIAL_HELPLINES.length} Contacts`,
+      title: bn ? "সরকারি হেল্পলাইন (Official Helpline)" : "Official Helpline",
+      subtitle: bn
+        ? "নারী হেল্পলাইন (১৮১), কিষাণ কল সেন্টার (১৮০০-১৮০-১৫৫১), স্বাস্থ্য (১১২/১০৮) ও SHG সহায়তা।"
+        : "Categorized verified helplines: Women (181), Agriculture, Schemes, Health/Emergency (112/108) & SHG.",
+      attrs: { "data-wf-tab": "helpline", "data-wf-feature-order": "2" }
     },
     {
-      variant: "kpi",
-      tag: "div",
-      icon: "layoutGrid",
+      icon: "messageSquare",
+      accent: "emerald",
+      badge: bn ? `৩ • ${stats.discussionCount}টি আলোচনা` : `3 • ${stats.discussionCount} Posts`,
+      title: bn ? "আলোচনা বোর্ড (Discussion Posts)" : "Discussion Posts",
+      subtitle: bn
+        ? "ফসল, রোগ-পোকা, প্রকল্প ও চাষের অভিজ্ঞতা নিয়ে নারী কৃষকদের স্বতন্ত্র আলোচনা বোর্ড।"
+        : "Dedicated Women Farmer discussion board for questions, farming tips, comments & replies.",
+      attrs: { "data-wf-tab": "discussion", "data-wf-feature-order": "3" }
+    },
+    {
+      icon: "mapPin",
+      accent: "teal",
+      featured: true,
+      badge: bn ? "৪ • ৬টি দোকান বিভাগ • পিন কোড ও ম্যাপ" : "4 • 6 Shop Categories • PIN & Map",
+      title: bn ? "নিকটবর্তী পরিষেবা (Nearby Services)" : "Nearby Services",
+      subtitle: bn
+        ? "ওষুধ, সার, বীজ, কীটনাশক, মুদিখানা ও কৃষি যন্ত্রপাতির স্থানীয় দোকান খুঁজুন।"
+        : "Find nearby Medical, Fertilizer, Seed, Pesticide, Grocery & Agri-Equipment shops.",
+      attrs: { "data-wf-tab": "nearby", "data-wf-feature-order": "4" }
+    },
+    {
+      icon: "users",
       accent: "violet",
-      metric: WOMEN_FARMER_DASHBOARD_AREAS.length,
-      title: bn ? "সাহায্য বিভাগ" : "Support Areas",
-      subtitle: bn ? "বাংলা ও English" : "Bilingual EN & BN"
+      badge: bn ? "৫ • স্বনির্ভর গোষ্ঠী (SHG)" : "5 • Self Help Groups",
+      title: bn ? "SHG অনুসন্ধান – নারী স্বনির্ভর গোষ্ঠী" : "SHG Search – Women Self Help Groups",
+      subtitle: bn
+        ? "পিন কোড, গ্রাম, পঞ্চায়েত, ব্লক ও জেলা অনুযায়ী যাচাইকৃত নারী স্বনির্ভর গোষ্ঠী খুঁজুন।"
+        : "Search verified Women Self Help Groups by PIN code, village, block & district.",
+      attrs: { "data-wf-tab": "shg", "data-wf-feature-order": "5" }
+    },
+    {
+      icon: "graduationCap",
+      accent: "sky",
+      badge: bn
+        ? `৬ • ${stats.totalLearning}টি গাইড ও ${stats.totalVideos}টি ভিডিও`
+        : `6 • ${stats.totalLearning} Guides & ${stats.totalVideos} Videos`,
+      title: bn ? "নারী কৃষি প্রশিক্ষণ (Women Agriculture Training)" : "Women Agriculture Training",
+      subtitle: bn
+        ? "KVK/ATMA প্রশিক্ষণ গাইড, কৃষি সখী পাঠ্য এবং বাংলা-ইংরেজি কৃষি ভিডিও লাইব্রেরি।"
+        : "KVK/ATMA training guides, practical farming pillars & curated YouTube video library.",
+      attrs: { "data-wf-tab": "training", "data-wf-feature-order": "6" }
+    },
+    {
+      icon: "briefcase",
+      accent: "orange",
+      badge: bn ? "৭ • ১০টি উদ্যোক্তা ক্ষেত্র" : "7 • 10 Enterprise Areas",
+      title: bn ? "নারী কৃষি-উদ্যোক্তা (Women Agri-Entrepreneurship)" : "Women Agri-Entrepreneurship",
+      subtitle: bn
+        ? "খাদ্য প্রক্রিয়াকরণ, নার্সারি, মাশরুম, SHG ব্যবসা, পরিকল্পনা, ঋণ ও বাজারের সুযোগ।"
+        : "Agribusiness ideas, food processing, nursery, mushroom, SHG units, planning & markets.",
+      attrs: { "data-wf-tab": "enterprise", "data-wf-feature-order": "7" }
+    },
+    {
+      icon: "award",
+      accent: "amber",
+      badge: bn ? `৮ • ${stats.storiesCount}টি সাফল্যের গল্প` : `8 • ${stats.storiesCount} Stories`,
+      title: bn ? "নারী কৃষকদের সাফল্যের গল্প (Women Success Stories)" : "Women Success Stories",
+      subtitle: bn
+        ? "নারী কৃষক ও স্বনির্ভর গোষ্ঠীর অনুপ্রেরণামূলক বাস্তব সাফল্যের গল্প পড়ুন ও শেয়ার করুন।"
+        : "Read and share real achievements of women farmers, SHGs & rural agri-entrepreneurs.",
+      attrs: { "data-wf-tab": "stories", "data-wf-feature-order": "8" }
+    },
+    {
+      icon: "userCheck",
+      accent: "indigo",
+      badge: bn
+        ? `৯ • ${stats.advisorCount} জন নিযুক্ত বিশেষজ্ঞ`
+        : `9 • ${stats.advisorCount} Configured Advisors`,
+      title: bn ? "বিশেষজ্ঞ পরামর্শ (Expert Guidance)" : "Expert Guidance",
+      subtitle: bn
+        ? "কৃষি, উদ্যোক্তা উন্নয়ন, সরকারি প্রকল্প ও প্রশিক্ষণ বিষয়ে সরাসরি বিশেষজ্ঞের কাছে প্রশ্ন করুন।"
+        : "Ask configured agricultural advisors about crops, entrepreneurship, schemes & training.",
+      attrs: { "data-wf-tab": "expert", "data-wf-feature-order": "9" }
     }
   ];
 
   return `
-    <div class="space-y-6">
-      <!-- Quick KPI Navigation Strip -->
-      ${renderFeatureNavGrid(kpiCards, {
+    <section data-wf-home-features="1" class="space-y-3" aria-label="Women Farmer Zone Features">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+        <h3 class="text-sm sm:text-base font-extrabold text-[#14532D]">
+          ${bn ? "নারী কৃষক জোনের ৯টি মূল পরিষেবা" : "Women Farmer Zone — 9 Core Services"}
+        </h3>
+        <span class="text-[11px] font-bold text-[#496052]">
+          ${bn ? "যেকোনো কার্ডে ট্যাপ করে বিভাগটি খুলুন" : "Tap any card to open its dedicated view"}
+        </span>
+      </div>
+      ${renderFeatureNavGrid(featureCards, {
         zone: "women",
-        columnsClass: "grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3"
+        columnsClass: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-3.5"
       })}
+    </section>
+  `;
+}
 
-      <!-- Direct Quick Access inside Women Farmer Zone: Nearby Services (6 Shop Categories) & SHG Search -->
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        ${renderFeatureNavCard({
-          zone: "women",
-          variant: "featured-wide",
-          accent: "teal",
-          icon: "mapPin",
-          featured: true,
-          badge: bn ? "৬টি দোকান বিভাগ • India Post + OpenStreetMap" : "6 Shop Categories • India Post + OpenStreetMap",
-          title: bn ? "নিকটবর্তী পরিষেবা (Nearby Services)" : "Nearby Services — PIN Code Shop Finder",
-          subtitle: bn
-            ? "ওষুধের দোকান, সারের দোকান, বীজের দোকান, কীটনাশকের দোকান, মুদিখানা দোকান এবং কৃষি যন্ত্রপাতির দোকান খুঁজুন — পিন কোড ও OpenStreetMap ম্যাপসহ।"
-            : "Medical Store, Fertilizer Shop, Seed Shop, Pesticide Shop, Grocery Shop & Agricultural Equipment Shop with 6-digit PIN lookup & Leaflet OpenStreetMap.",
-          attrs: { "data-wf-tab": "nearby", "data-wf-quick-entry": "nearby" }
-        })}
+// ----------------------------------------------------------------------------
+// 1. WOMEN ELIGIBILITY SCHEMES (AGRICULTURE + RURAL NON-AGRICULTURE + EN/BN)
+// ----------------------------------------------------------------------------
+function renderSchemeCard(scheme, classification, lang, isNonAgri = false) {
+  const bn = lang === "BN";
+  const verif = evaluateSchemeVerification(scheme);
+  const catMeta = isNonAgri
+    ? { en: scheme.categoryLabelEn || "Rural Women Scheme", bn: scheme.categoryLabelBn || "গ্রামীণ নারী প্রকল্প" }
+    : (SCHEME_CATEGORY_MAP[scheme.category] || { en: scheme.category || "Agriculture", bn: scheme.category || "কৃষি" });
+  const portalUrl = safeUrl(scheme.officialPortalUrl || scheme.officialSourceUrl);
+  const titleText = bn && scheme.nameBn ? scheme.nameBn : scheme.name;
+  const subTitle = bn && scheme.nameBn ? scheme.name : (scheme.nameBn || "");
+  const summaryText = bn
+    ? (scheme.purposeBn || scheme.summaryBn || scheme.purpose || scheme.summary || scheme.benefitsBn || "")
+    : (scheme.purpose || scheme.summary || scheme.benefits || "");
+  const benefitsText = bn ? (scheme.benefitsBn || scheme.benefits || "") : (scheme.benefits || "");
+  const deptText = bn ? (scheme.departmentBn || scheme.department || "") : (scheme.department || "");
+  const womenNote = bn
+    ? (scheme.eligibility?.womenFarmersBn || scheme.eligibility?.womenFarmers || "")
+    : (scheme.eligibility?.womenFarmers || "");
+  const residencyNote = bn
+    ? (scheme.eligibility?.residencyBn || scheme.eligibility?.residency || "")
+    : (scheme.eligibility?.residency || "");
+  const rawDocs = (bn && Array.isArray(scheme.requiredDocumentsBn) && scheme.requiredDocumentsBn.length)
+    ? scheme.requiredDocumentsBn
+    : (Array.isArray(scheme.requiredDocuments) ? scheme.requiredDocuments : []);
+  const docs = rawDocs
+    .map((d) => (typeof d === "string" ? d : (bn ? (d?.bn || d?.en || "") : (d?.en || d?.bn || ""))))
+    .filter(Boolean);
 
-        ${renderFeatureNavCard({
-          zone: "women",
-          variant: "featured-wide",
-          accent: "fuchsia",
-          icon: "users",
-          featured: true,
-          badge: bn ? "স্বতন্ত্র বিভাগ • স্বনির্ভর গোষ্ঠী (SHG)" : "Dedicated Sub-Section • Women SHGs",
-          title: bn ? "SHG অনুসন্ধান (SHG Search)" : "SHG Search — Women Self Help Groups",
-          subtitle: bn
-            ? "পিন কোড, গ্রাম, গ্রাম পঞ্চায়েত, ব্লক ও জেলা অনুযায়ী অ্যাডমিন-যাচাইকৃত নারী স্বনির্ভর গোষ্ঠী (SHG) ও তাদের পণ্য/কার্যক্রম খুঁজুন।"
-            : "Search Admin-verified Women Self Help Groups by PIN Code, Village, Gram Panchayat, Block & District with List and OpenStreetMap Map views.",
-          attrs: { "data-wf-tab": "shg", "data-wf-quick-entry": "shg" }
-        })}
+  return `
+    <article data-wf-scheme-card="${escapeHtml(scheme.id)}" data-wf-scheme-kind="${isNonAgri ? "NON_AGRI" : "AGRI"}" class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+      <div class="space-y-2.5">
+        <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold">
+          <span class="px-2.5 py-0.5 rounded-full border ${escapeHtml(classification.badgeClass || "")}">
+            ${escapeHtml(bn ? classification.badgeBn : classification.badgeEn)}
+          </span>
+          <span class="px-2 py-0.5 rounded-full bg-[#EDF4EE] text-[#14532D]">
+            ${escapeHtml(scheme.applicableState || "All India")}
+          </span>
+          <span class="px-2 py-0.5 rounded-full border ${escapeHtml(verif.badgeClass)}">
+            ${escapeHtml(bn ? verif.bn : verif.en)}
+          </span>
+        </div>
+
+        <div>
+          <h4 class="text-base font-extrabold text-[#132219] leading-snug">${escapeHtml(titleText)}</h4>
+          ${subTitle ? `<div class="text-xs font-semibold text-[#1E7E45] mt-0.5">${escapeHtml(subTitle)}</div>` : ""}
+          <div class="text-[11px] text-[#496052] mt-0.5">${escapeHtml(bn ? catMeta.bn : catMeta.en)}${deptText ? ` • ${escapeHtml(deptText)}` : ""}</div>
+        </div>
+
+        ${summaryText ? `<p class="text-xs sm:text-sm text-[#334155] leading-relaxed">${escapeHtml(summaryText)}</p>` : ""}
+
+        ${benefitsText ? `
+          <div class="rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] p-2.5 text-xs text-[#132219]">
+            <strong class="text-[#14532D]">${bn ? "প্রধান সুবিধা:" : "Key Benefits:"}</strong>
+            ${escapeHtml(benefitsText)}
+          </div>
+        ` : ""}
+
+        ${womenNote ? `
+          <div class="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 text-xs text-[#1E293B]">
+            <strong class="text-[#14532D]">${bn ? (isNonAgri ? "গ্রামীণ নারীদের যোগ্যতা:" : "নারী কৃষকদের যোগ্যতা:") : (isNonAgri ? "Rural Women Eligibility:" : "Women Farmer Eligibility:")}</strong>
+            ${escapeHtml(womenNote)}
+          </div>
+        ` : ""}
+
+        ${isNonAgri && scheme.ruralEligibility === "RURAL_ONLY" ? `
+          <div class="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] font-bold text-amber-950">
+            ${bn
+              ? "⚠️ শুধুমাত্র গ্রামীণ (গ্রাম পঞ্চায়েত) পরিবারের জন্য — শহর/পুরসভা (Urban) এলাকার বাসিন্দারা এই প্রকল্পে আবেদনযোগ্য নন।"
+              : "⚠️ Strictly Rural Areas Only (Gram Panchayat households) — Urban/municipal residents are NOT eligible for this scheme."}
+          </div>
+        ` : (isNonAgri && residencyNote ? `
+          <div class="text-[11px] text-[#475569]">
+            <strong class="text-[#14532D]">${bn ? "বসবাসের শর্ত:" : "Residency:"}</strong> ${escapeHtml(residencyNote)}
+          </div>
+        ` : "")}
+
+        ${docs.length ? `
+          <div class="text-[11px] text-[#475569]">
+            <strong class="text-[#14532D]">${bn ? "প্রয়োজনীয় নথি:" : "Required Documents:"}</strong>
+            ${escapeHtml(docs.slice(0, 4).join(" • "))}
+          </div>
+        ` : ""}
+
+        <div class="text-[11px] text-[#496052]">
+          ${bn ? "সর্বশেষ যাচাই:" : "Last Verified:"} <strong>${escapeHtml(scheme.lastVerifiedDate || "—")}</strong>
+        </div>
       </div>
 
-      <!-- All 15 Women Farmer Zone Areas Organized Cleanly -->
-      ${groups.map((grp) => {
-        const items = WOMEN_FARMER_DASHBOARD_AREAS.filter((a) => a.group === grp.key);
-        const areaCards = items.map((item) => {
-          const style = WF_AREA_STYLE_MAP[item.id] || { icon: "sprout", accent: "emerald" };
-          return {
-            icon: style.icon,
-            accent: style.accent,
-            featured: Boolean(style.featured),
-            badge: bn ? item.badgeBn : item.badgeEn,
-            title: bn ? item.bn : item.en,
-            subtitle: bn ? item.descBn : item.descEn,
-            attrs: {
-              "data-wf-area-id": item.id,
-              "data-wf-area-action": item.actionType,
-              "data-wf-area-value": item.actionValue
-            }
-          };
-        });
-        return `
-          <section class="space-y-3">
-            <h3 class="text-sm sm:text-base font-extrabold text-[#14532D] px-1">${escapeHtml(bn ? grp.titleBn : grp.titleEn)}</h3>
-            ${renderFeatureNavGrid(areaCards, {
-              zone: "women",
-              columnsClass: "grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3.5"
-            })}
-          </section>
-        `;
-      }).join("")}
-    </div>
+      <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-emerald-50">
+        <button type="button" data-wf-open-scheme-detail="${escapeHtml(scheme.id)}" class="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold transition-colors">
+          ${bn ? "সম্পূর্ণ যোগ্যতা ও আবেদন পদ্ধতি →" : "Full Eligibility & How to Apply →"}
+        </button>
+        ${portalUrl ? `
+          <a href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" class="min-h-[42px] inline-flex items-center px-3 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
+            ${bn ? "সরকারি পোর্টাল ↗" : "Official Portal ↗"}
+          </a>
+        ` : ""}
+      </div>
+    </article>
   `;
 }
 
 function renderSchemesSubView(state, lang) {
   const bn = lang === "BN";
   const wf = state.womenFarmer || {};
+  const schemeGroup = wf.schemeGroup === "NON_AGRI" ? "NON_AGRI" : "AGRI";
   const mode = wf.schemeMode || "WB_PRIORITY";
+  const nonAgriMode = wf.nonAgriMode || "ALL";
   const stateFilter = wf.schemeState || "ALL";
   const catFilter = wf.schemeCategory || "ALL";
   const search = wf.schemeSearch || "";
 
-  const matched = getWomenFarmerSchemes(state.agricultureSchemes || [], {
-    mode,
-    stateName: stateFilter,
-    category: catFilter,
-    search
-  });
+  const allAgriWomenList = getWomenFarmerSchemes(state.agricultureSchemes || [], { mode: "ALL" });
+  const allNonAgriList = getWomenNonAgriSchemes({ ruralMode: "ALL" });
 
-  const allWomenList = getWomenFarmerSchemes(state.agricultureSchemes || [], { mode: "ALL" });
-  const allCount = allWomenList.length;
+  const matchedAgri = schemeGroup === "AGRI"
+    ? getWomenFarmerSchemes(state.agricultureSchemes || [], {
+        mode,
+        stateName: stateFilter,
+        category: catFilter,
+        search
+      })
+    : [];
+
+  const matchedNonAgri = schemeGroup === "NON_AGRI"
+    ? getWomenNonAgriSchemes({
+        ruralMode: nonAgriMode,
+        stateName: stateFilter,
+        search
+      })
+    : [];
+
   const wbPriorityCount = getWomenFarmerSchemes(state.agricultureSchemes || [], { mode: "WB_PRIORITY" }).length;
   const centralCount = getWomenFarmerSchemes(state.agricultureSchemes || [], { mode: "CENTRAL_ONLY" }).length;
   const dedicatedCount = getWomenFarmerSchemes(state.agricultureSchemes || [], { mode: "WOMEN_DEDICATED" }).length;
   const generalCount = getWomenFarmerSchemes(state.agricultureSchemes || [], { mode: "GENERAL_ELIGIBLE" }).length;
 
+  const ruralOnlyNonAgriCount = allNonAgriList.filter((x) => x.scheme.ruralEligibility === "RURAL_ONLY").length;
+  const wbNonAgriCount = allNonAgriList.filter((x) => String(x.scheme.applicableState || "").toLowerCase().includes("west bengal")).length;
+  const centralNonAgriCount = allNonAgriList.filter((x) => x.scheme.govtLevel === "CENTRAL").length;
+
   const selectedEntry = wf.selectedSchemeId
-    ? allWomenList.find((x) => x.scheme.id === wf.selectedSchemeId)
+    ? (allAgriWomenList.find((x) => x.scheme.id === wf.selectedSchemeId)
+      || allNonAgriList.find((x) => x.scheme.id === wf.selectedSchemeId))
     : null;
 
   return `
-    <div class="space-y-4">
-      <!-- Transparency Notice (Never Falsely Claiming Women-Exclusivity) -->
-      <div class="rounded-2xl border border-emerald-200 bg-[#ECFDF5] p-4 space-y-1">
-        <div class="text-xs sm:text-sm font-extrabold text-[#14532D]">
-          ${bn
-            ? "পশ্চিমবঙ্গ ও কেন্দ্রীয় সরকারের যাচাইকৃত কৃষি প্রকল্প (একক ডাটাবেস)"
-            : "West Bengal & Central Government Verified Schemes (Single Source of Truth)"}
+    <div data-wf-section="schemes" class="space-y-4">
+      <!-- Dual-Category Header + Prominent Bengali/English Switch -->
+      <div class="rounded-2xl border border-emerald-200 bg-[#ECFDF5] p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-1">
+            <div class="text-sm sm:text-base font-extrabold text-[#14532D]">
+              ${bn
+                ? "নারীদের যোগ্য সরকারি প্রকল্প (কৃষি ও অ-কৃষি গ্রামীণ প্রকল্প)"
+                : "Women Eligibility Schemes — Agriculture & Rural Non-Agriculture"}
+            </div>
+            <p class="text-xs text-[#334155] leading-relaxed">
+              ${bn
+                ? "বাংলা অথবা English বেছে নিন। এখানে সরকারি নথি অনুযায়ী যাচাইকৃত কৃষি প্রকল্প এবং গ্রামীণ নারীদের জন্য যোগ্য অ-কৃষি সরকারি প্রকল্প আলাদাভাবে সাজানো আছে।"
+                : "Switch easily between Bengali (বাংলা) and English. Organized into verified Agriculture-Related Schemes and Non-Agriculture Schemes for which rural women qualify."}
+            </p>
+          </div>
+          ${renderBilingualBar(lang, true)}
         </div>
-        <p class="text-xs text-[#334155] leading-relaxed">
-          ${bn
-            ? "এখানে পশ্চিমবঙ্গ সরকার ও কেন্দ্রীয় সরকারের নারী-যোগ্য প্রকল্পগুলো অগ্রাধিকার ভিত্তিতে দেখানো হয়েছে। শুধুমাত্র সরকারি নিয়মে নারী-নির্ধারিত প্রকল্পগুলোকেই 'নারী কৃষক বিশেষ প্রকল্প' এবং সাধারণ প্রকল্পগুলোকে 'সাধারণ কৃষি প্রকল্প • নারী কৃষকরা আবেদনযোগ্য' হিসেবে চিহ্নিত করা হয়েছে।"
-            : "Prioritizes West Bengal Government and applicable Central Government schemes for women farmers, SHGs, FPOs, horticulture, dairy, poultry & fisheries. General schemes open to women are accurately labeled — never falsely marked women-exclusive."}
-        </p>
+
+        <!-- Primary Group Switcher: A. Agriculture vs B. Non-Agriculture (Rural Women Eligible) -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1" role="tablist" aria-label="Scheme Categories">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${schemeGroup === "AGRI" ? "true" : "false"}"
+            data-wf-scheme-group="AGRI"
+            class="min-h-[52px] px-4 py-3 rounded-2xl text-left border-2 transition-all ${
+              schemeGroup === "AGRI"
+                ? "bg-[#14532D] text-white border-[#14532D] shadow-sm"
+                : "bg-white text-[#14532D] border-[#CDE0D3] hover:bg-[#F7FBF8]"
+            }"
+          >
+            <div class="text-xs sm:text-sm font-extrabold">
+              🌾 ${bn ? `ক. কৃষি-সম্পর্কিত প্রকল্প (${allAgriWomenList.length})` : `A. Agriculture-Related Schemes (${allAgriWomenList.length})`}
+            </div>
+            <div class="text-[11px] mt-0.5 ${schemeGroup === "AGRI" ? "text-emerald-100" : "text-[#496052]"}">
+              ${bn ? "MKSP, আনন্দধারা, নমো ড্রোন দিদি, PM-KISAN, KCC, PMFBY, PMMSY, PMFME ইত্যাদি" : "MKSP, Anandadhara, Namo Drone Didi, PM-KISAN, KCC, PMFBY, PMMSY, PMFME & more"}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${schemeGroup === "NON_AGRI" ? "true" : "false"}"
+            data-wf-scheme-group="NON_AGRI"
+            class="min-h-[52px] px-4 py-3 rounded-2xl text-left border-2 transition-all ${
+              schemeGroup === "NON_AGRI"
+                ? "bg-fuchsia-900 text-white border-fuchsia-900 shadow-sm"
+                : "bg-white text-fuchsia-950 border-fuchsia-200 hover:bg-fuchsia-50/50"
+            }"
+          >
+            <div class="text-xs sm:text-sm font-extrabold">
+              🏡 ${bn ? `খ. অ-কৃষি প্রকল্প — গ্রামীণ নারী যোগ্য (${allNonAgriList.length})` : `B. Non-Agriculture Schemes — Rural Women Eligible (${allNonAgriList.length})`}
+            </div>
+            <div class="text-[11px] mt-0.5 ${schemeGroup === "NON_AGRI" ? "text-fuchsia-100" : "text-[#496052]"}">
+              ${bn ? "PMAY-G (গ্রামীণ), MGNREGA (গ্রামীণ), লক্ষ্মীর ভাণ্ডার, উজ্জ্বলা, স্বাস্থ্যসাথী, রূপশ্রী, PMMVY, SSY" : "PMAY-G (Rural Only), MGNREGA (Rural Only), Lakshmir Bhandar, Ujjwala, Swasthya Sathi, Rupashree, PMMVY, SSY"}
+            </div>
+          </button>
+        </div>
       </div>
 
       ${selectedEntry ? renderWomenSchemeDetailPanel(selectedEntry.scheme, selectedEntry.classification, lang) : ""}
 
-      <!-- Mode Pills -->
-      <div class="flex flex-wrap gap-2">
-        <button type="button" data-wf-scheme-mode="WB_PRIORITY" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
-          mode === "WB_PRIORITY" ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
-        }">${bn ? `পশ্চিমবঙ্গ + কেন্দ্রীয় অগ্রাধিকার (${wbPriorityCount})` : `West Bengal + Central Priority (${wbPriorityCount})`}</button>
-        <button type="button" data-wf-scheme-mode="WOMEN_DEDICATED" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
-          mode === "WOMEN_DEDICATED" ? "bg-fuchsia-800 text-white shadow-sm" : "bg-white border border-fuchsia-200 text-fuchsia-900 hover:bg-fuchsia-50"
-        }">${bn ? `শুধু নারী-বিশেষ প্রকল্প (${dedicatedCount})` : `Women-Dedicated (${dedicatedCount})`}</button>
-        <button type="button" data-wf-scheme-mode="CENTRAL_ONLY" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
-          mode === "CENTRAL_ONLY" ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
-        }">${bn ? `কেন্দ্রীয় সরকার (${centralCount})` : `Central Govt (${centralCount})`}</button>
-        <button type="button" data-wf-scheme-mode="GENERAL_ELIGIBLE" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
-          mode === "GENERAL_ELIGIBLE" ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
-        }">${bn ? `সাধারণ প্রকল্পে নারী যোগ্য (${generalCount})` : `General Eligible (${generalCount})`}</button>
-        <button type="button" data-wf-scheme-mode="ALL" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
-          mode === "ALL" ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
-        }">${bn ? `সকল রাজ্য (${allCount})` : `All States (${allCount})`}</button>
-      </div>
-
-      <!-- Search, State & Category Filters -->
-      <div class="gv-card p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <label class="block">
-          <span class="text-[11px] font-bold text-[#496052]">${bn ? "প্রকল্প খুঁজুন (বাংলা বা English)" : "Search Schemes"}</span>
-          <input id="wfSchemeSearch" type="search" value="${escapeHtml(search)}" placeholder="${bn ? "যেমন: MKSP, ড্রোন, PM-KISAN, মাছ..." : "e.g., MKSP, Drone, PM-KISAN, Dairy..."}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
-        </label>
-        <label class="block">
-          <span class="text-[11px] font-bold text-[#496052]">${bn ? "রাজ্য / কেন্দ্রশাসিত অঞ্চল (৩৬)" : "State / UT Filter (All 36)"}</span>
-          <select id="wfSchemeState" class="mt-1 w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white">
-            <option value="ALL">${bn ? "সারা ভারত + সব রাজ্য" : "All India + All States"}</option>
-            ${getAllStatesList().map((st) => {
-              const stName = typeof st === "string" ? st : (st?.name || "");
-              return `<option value="${escapeHtml(stName)}" ${stateFilter === stName ? "selected" : ""}>${escapeHtml(stName)}</option>`;
-            }).join("")}
-          </select>
-        </label>
-        <label class="block">
-          <span class="text-[11px] font-bold text-[#496052]">${bn ? "কৃষি বিভাগ" : "Scheme Category"}</span>
-          <select id="wfSchemeCategory" class="mt-1 w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white">
-            <option value="ALL">${bn ? "সব বিভাগ" : "All Categories"}</option>
-            ${SCHEME_CATEGORIES.map((c) => `
-              <option value="${escapeHtml(c.key)}" ${catFilter === c.key ? "selected" : ""}>${escapeHtml(bn ? c.bn : c.en)}</option>
-            `).join("")}
-          </select>
-        </label>
-      </div>
-
-      <!-- Matched Schemes List -->
-      ${matched.length === 0 ? `
-        <div class="gv-card p-8 text-center space-y-2">
-          <p class="text-sm font-bold text-[#14532D]">${bn ? "এই ফিল্টারে কোনো প্রকল্প পাওয়া যায়নি।" : "No schemes match the selected filter."}</p>
-          <button type="button" data-wf-reset-scheme-filters="1" class="px-4 py-2 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
-            ${bn ? "সব ফিল্টার রিসেট করুন" : "Reset Scheme Filters"}
-          </button>
+      ${schemeGroup === "AGRI" ? `
+        <!-- AGRICULTURE SCHEME FILTERS -->
+        <div class="flex flex-wrap gap-2">
+          <button type="button" data-wf-scheme-mode="WB_PRIORITY" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
+            mode === "WB_PRIORITY" ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
+          }">${bn ? `পশ্চিমবঙ্গ + কেন্দ্রীয় (${wbPriorityCount})` : `West Bengal + Central (${wbPriorityCount})`}</button>
+          <button type="button" data-wf-scheme-mode="WOMEN_DEDICATED" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
+            mode === "WOMEN_DEDICATED" ? "bg-fuchsia-800 text-white shadow-sm" : "bg-white border border-fuchsia-200 text-fuchsia-900 hover:bg-fuchsia-50"
+          }">${bn ? `শুধু নারী-বিশেষ (${dedicatedCount})` : `Women-Dedicated (${dedicatedCount})`}</button>
+          <button type="button" data-wf-scheme-mode="CENTRAL_ONLY" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
+            mode === "CENTRAL_ONLY" ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
+          }">${bn ? `কেন্দ্রীয় সরকার (${centralCount})` : `Central Govt (${centralCount})`}</button>
+          <button type="button" data-wf-scheme-mode="GENERAL_ELIGIBLE" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
+            mode === "GENERAL_ELIGIBLE" ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
+          }">${bn ? `সাধারণ প্রকল্পে নারী যোগ্য (${generalCount})` : `General Eligible (${generalCount})`}</button>
+          <button type="button" data-wf-scheme-mode="ALL" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
+            mode === "ALL" ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
+          }">${bn ? `সকল রাজ্য (${allAgriWomenList.length})` : `All States (${allAgriWomenList.length})`}</button>
         </div>
+
+        <div class="gv-card p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <label class="block">
+            <span class="text-[11px] font-bold text-[#496052]">${bn ? "কৃষি প্রকল্প খুঁজুন" : "Search Agriculture Schemes"}</span>
+            <input id="wfSchemeSearch" type="search" value="${escapeHtml(search)}" placeholder="${bn ? "যেমন: MKSP, ড্রোন, PM-KISAN, মাছ..." : "e.g., MKSP, Drone, PM-KISAN, Dairy..."}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+          </label>
+          <label class="block">
+            <span class="text-[11px] font-bold text-[#496052]">${bn ? "রাজ্য / কেন্দ্রশাসিত অঞ্চল" : "State / UT Filter"}</span>
+            <select id="wfSchemeState" class="mt-1 w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white">
+              <option value="ALL">${bn ? "সারা ভারত + সব রাজ্য" : "All India + All States"}</option>
+              ${getAllStatesList().map((st) => {
+                const stName = typeof st === "string" ? st : (st?.name || "");
+                return `<option value="${escapeHtml(stName)}" ${stateFilter === stName ? "selected" : ""}>${escapeHtml(stName)}</option>`;
+              }).join("")}
+            </select>
+          </label>
+          <label class="block">
+            <span class="text-[11px] font-bold text-[#496052]">${bn ? "কৃষি বিভাগ" : "Agriculture Category"}</span>
+            <select id="wfSchemeCategory" class="mt-1 w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white">
+              <option value="ALL">${bn ? "সব বিভাগ" : "All Categories"}</option>
+              ${SCHEME_CATEGORIES.map((c) => `
+                <option value="${escapeHtml(c.key)}" ${catFilter === c.key ? "selected" : ""}>${escapeHtml(bn ? c.bn : c.en)}</option>
+              `).join("")}
+            </select>
+          </label>
+        </div>
+
+        ${matchedAgri.length === 0 ? `
+          <div class="gv-card p-8 text-center space-y-2">
+            <p class="text-sm font-bold text-[#14532D]">${bn ? "এই ফিল্টারে কোনো কৃষি প্রকল্প পাওয়া যায়নি।" : "No agriculture schemes match the selected filter."}</p>
+            <button type="button" data-wf-reset-scheme-filters="1" class="px-4 py-2 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
+              ${bn ? "সব ফিল্টার রিসেট করুন" : "Reset Scheme Filters"}
+            </button>
+          </div>
+        ` : `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${matchedAgri.map(({ scheme, classification }) => renderSchemeCard(scheme, classification, lang, false)).join("")}
+          </div>
+        `}
       ` : `
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          ${matched.map(({ scheme, classification }) => {
-            const verif = evaluateSchemeVerification(scheme);
-            const catMeta = SCHEME_CATEGORY_MAP[scheme.category] || { en: scheme.category || "Agriculture", bn: scheme.category || "কৃষি" };
-            const portalUrl = safeUrl(scheme.officialPortalUrl || scheme.officialSourceUrl);
-            const titleText = bn && scheme.nameBn ? scheme.nameBn : scheme.name;
-            const subTitle = bn && scheme.nameBn ? scheme.name : (scheme.nameBn || "");
-            const summaryText = bn
-              ? (scheme.purposeBn || scheme.summaryBn || scheme.purpose || scheme.summary || scheme.benefitsBn || "")
-              : (scheme.purpose || scheme.summary || scheme.benefits || "");
-            const deptText = bn ? (scheme.departmentBn || scheme.department || "") : (scheme.department || "");
-            const womenNote = bn
-              ? (scheme.eligibility?.womenFarmersBn || scheme.eligibility?.womenFarmers || "")
-              : (scheme.eligibility?.womenFarmers || "");
-            const rawDocs = (bn && Array.isArray(scheme.requiredDocumentsBn) && scheme.requiredDocumentsBn.length)
-              ? scheme.requiredDocumentsBn
-              : (Array.isArray(scheme.requiredDocuments) ? scheme.requiredDocuments : []);
-            const docs = rawDocs
-              .map((d) => (typeof d === "string" ? d : (bn ? (d?.bn || d?.en || "") : (d?.en || d?.bn || ""))))
-              .filter(Boolean);
-            return `
-              <article class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
-                <div class="space-y-2.5">
-                  <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold">
-                    <span class="px-2.5 py-0.5 rounded-full border ${classification.badgeClass}">
-                      ${escapeHtml(bn ? classification.badgeBn : classification.badgeEn)}
-                    </span>
-                    <span class="px-2 py-0.5 rounded-full bg-[#EDF4EE] text-[#14532D]">
-                      ${escapeHtml(scheme.applicableState || "All India")}
-                    </span>
-                    <span class="px-2 py-0.5 rounded-full border ${verif.badgeClass}">
-                      ${escapeHtml(bn ? verif.bn : verif.en)}
-                    </span>
-                  </div>
-
-                  <div>
-                    <h4 class="text-base font-extrabold text-[#132219] leading-snug">${escapeHtml(titleText)}</h4>
-                    ${subTitle ? `<div class="text-xs font-semibold text-[#1E7E45] mt-0.5">${escapeHtml(subTitle)}</div>` : ""}
-                    <div class="text-[11px] text-[#496052] mt-0.5">${escapeHtml(bn ? catMeta.bn : catMeta.en)}${deptText ? ` • ${escapeHtml(deptText)}` : ""}</div>
-                  </div>
-
-                  ${summaryText ? `<p class="text-xs sm:text-sm text-[#334155] leading-relaxed">${escapeHtml(summaryText)}</p>` : ""}
-
-                  ${womenNote ? `
-                    <div class="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 text-xs text-[#1E293B]">
-                      <strong class="text-[#14532D]">${bn ? "নারী কৃষকদের যোগ্যতা:" : "Women Farmer Eligibility:"}</strong>
-                      ${escapeHtml(womenNote)}
-                    </div>
-                  ` : ""}
-
-                  ${docs.length ? `
-                    <div class="text-[11px] text-[#475569]">
-                      <strong class="text-[#14532D]">${bn ? "প্রয়োজনীয় নথি:" : "Key Documents:"}</strong>
-                      ${escapeHtml(docs.slice(0, 4).join(" • "))}
-                    </div>
-                  ` : ""}
-
-                  <div class="text-[11px] text-[#496052]">
-                    ${bn ? "সর্বশেষ যাচাই:" : "Last Verified:"} <strong>${escapeHtml(scheme.lastVerifiedDate || "—")}</strong>
-                  </div>
-                </div>
-
-                <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-emerald-50">
-                  <button type="button" data-wf-open-scheme-detail="${escapeHtml(scheme.id)}" class="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold transition-colors">
-                    ${bn ? "সম্পূর্ণ নিয়ম ও আবেদন পদ্ধতি দেখুন →" : "Full Eligibility & How to Apply →"}
-                  </button>
-                  ${portalUrl ? `
-                    <a href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" class="min-h-[42px] inline-flex items-center px-3 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
-                      ${bn ? "সরকারি পোর্টাল ↗" : "Official Portal ↗"}
-                    </a>
-                  ` : ""}
-                </div>
-              </article>
-            `;
-          }).join("")}
+        <!-- NON-AGRICULTURE RURAL WOMEN ELIGIBLE SCHEMES -->
+        <div class="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-950 leading-relaxed">
+          <strong>${bn ? "গ্রামীণ যোগ্যতার স্পষ্ট নিয়ম:" : "Rural Eligibility Clarity:"}</strong>
+          ${bn
+            ? "এখানে শুধুমাত্র সেই অ-কৃষি সরকারি প্রকল্পগুলো দেখানো হয়েছে যেগুলোতে গ্রামীণ নারীরা সরকারি শর্ত অনুযায়ী যোগ্য। PMAY-G ও MGNREGA শুধুমাত্র গ্রামীণ (গ্রাম পঞ্চায়েত) পরিবারের জন্য — শহর বা পুরসভা এলাকার বাসিন্দারা এগুলোতে যোগ্য নন।"
+            : "Every non-agriculture scheme listed here is a verified official scheme for which rural women qualify. Schemes labeled 'Rural Areas Only' (such as PMAY-G & MGNREGA) are strictly for rural Gram Panchayat households — urban residents are NOT eligible."}
         </div>
+
+        <div class="flex flex-wrap gap-2">
+          <button type="button" data-wf-nonagri-mode="ALL" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
+            nonAgriMode === "ALL" ? "bg-fuchsia-900 text-white shadow-sm" : "bg-white border border-fuchsia-200 text-fuchsia-950 hover:bg-fuchsia-50"
+          }">${bn ? `সব গ্রামীণ-যোগ্য প্রকল্প (${allNonAgriList.length})` : `All Rural-Eligible (${allNonAgriList.length})`}</button>
+          <button type="button" data-wf-nonagri-mode="RURAL_ONLY" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
+            nonAgriMode === "RURAL_ONLY" ? "bg-amber-800 text-white shadow-sm" : "bg-white border border-amber-300 text-amber-950 hover:bg-amber-50"
+          }">${bn ? `শুধু গ্রামীণ এলাকা (${ruralOnlyNonAgriCount})` : `Rural Areas Only (${ruralOnlyNonAgriCount})`}</button>
+          <button type="button" data-wf-nonagri-mode="WB_STATE" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
+            nonAgriMode === "WB_STATE" ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
+          }">${bn ? `পশ্চিমবঙ্গ সরকার (${wbNonAgriCount})` : `West Bengal State (${wbNonAgriCount})`}</button>
+          <button type="button" data-wf-nonagri-mode="CENTRAL" class="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
+            nonAgriMode === "CENTRAL" ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
+          }">${bn ? `কেন্দ্রীয় সরকার (${centralNonAgriCount})` : `Central Govt (${centralNonAgriCount})`}</button>
+        </div>
+
+        <div class="gv-card p-4">
+          <label class="block">
+            <span class="text-[11px] font-bold text-[#496052]">${bn ? "অ-কৃষি গ্রামীণ প্রকল্প খুঁজুন (বাংলা বা English)" : "Search Rural Non-Agriculture Schemes (Bengali or English)"}</span>
+            <input id="wfSchemeSearch" type="search" value="${escapeHtml(search)}" placeholder="${bn ? "যেমন: লক্ষ্মীর ভাণ্ডার, PMAY-G, উজ্জ্বলা, স্বাস্থ্যসাথী, MGNREGA..." : "e.g., Lakshmir Bhandar, PMAY-G, Ujjwala, Swasthya Sathi, MGNREGA..."}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+          </label>
+        </div>
+
+        ${matchedNonAgri.length === 0 ? `
+          <div class="gv-card p-8 text-center space-y-2">
+            <p class="text-sm font-bold text-[#14532D]">${bn ? "এই অনুসন্ধানে কোনো অ-কৃষি প্রকল্প পাওয়া যায়নি।" : "No non-agriculture schemes match your search."}</p>
+            <button type="button" data-wf-reset-scheme-filters="1" class="px-4 py-2 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
+              ${bn ? "ফিল্টার রিসেট করুন" : "Reset Filters"}
+            </button>
+          </div>
+        ` : `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${matchedNonAgri.map(({ scheme, classification }) => renderSchemeCard(scheme, classification, lang, true)).join("")}
+          </div>
+        `}
       `}
     </div>
   `;
 }
 
+// ----------------------------------------------------------------------------
+// 2. OFFICIAL HELPLINE (5 CATEGORIZED VERIFIED GROUPS + RIGHTS REFERENCE)
+// ----------------------------------------------------------------------------
+function renderOfficialHelplineSubView(state, lang) {
+  const bn = lang === "BN";
+  const activeCat = state.womenFarmer?.helplineCategory || "ALL";
+  const visibleGroups = activeCat === "ALL"
+    ? WOMEN_HELPLINE_CATEGORIES
+    : WOMEN_HELPLINE_CATEGORIES.filter((c) => c.key === activeCat);
+
+  return `
+    <div data-wf-section="helpline" class="space-y-6">
+      <div class="rounded-2xl border border-rose-200 bg-gradient-to-r from-rose-50 via-white to-emerald-50 p-4 sm:p-5 space-y-2">
+        <div class="text-sm sm:text-base font-extrabold text-[#14532D]">
+          ${bn ? "যাচাইকৃত সরকারি হেল্পলাইন ও জরুরি যোগাযোগ" : "Verified Official Helplines & Emergency Contacts"}
+        </div>
+        <p class="text-xs sm:text-sm text-[#334155] leading-relaxed">
+          ${bn
+            ? "নিচে কেবল সরকারিভাবে যাচাইকৃত টোল-ফ্রি হেল্পলাইন নম্বর ও সরকারি পোর্টাল ৫টি বিভাগে সাজানো হয়েছে। সরাসরি কল করতে ফোন নম্বরে ট্যাপ করুন।"
+            : "Organized into 5 clear support categories using verified official government helpline numbers and portals only. Tap any phone number to dial immediately."}
+        </p>
+
+        <!-- Category Filter Chips -->
+        <div class="flex flex-wrap gap-1.5 pt-1" role="group" aria-label="Helpline Categories">
+          <button type="button" data-wf-helpline-cat="ALL" class="px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-extrabold transition-colors ${
+            activeCat === "ALL" ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
+          }">${bn ? `সব বিভাগ (${WOMEN_OFFICIAL_HELPLINES.length})` : `All Categories (${WOMEN_OFFICIAL_HELPLINES.length})`}</button>
+          ${WOMEN_HELPLINE_CATEGORIES.map((cat) => {
+            const count = WOMEN_OFFICIAL_HELPLINES.filter((h) => h.category === cat.key).length;
+            return `
+              <button type="button" data-wf-helpline-cat="${escapeHtml(cat.key)}" class="px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-extrabold transition-colors ${
+                activeCat === cat.key ? "bg-[#14532D] text-white shadow-sm" : "bg-white border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
+              }">${escapeHtml(bn ? cat.bn : cat.en)} (${count})</button>
+            `;
+          }).join("")}
+        </div>
+      </div>
+
+      <!-- 5 Categorized Helpline Sections -->
+      ${visibleGroups.map((cat) => {
+        const items = WOMEN_OFFICIAL_HELPLINES.filter((h) => h.category === cat.key);
+        return `
+          <section data-wf-helpline-group="${escapeHtml(cat.key)}" class="space-y-3">
+            <div class="flex items-center gap-2 px-1">
+              <span class="px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold ${escapeHtml(cat.badgeClass)}">
+                ${escapeHtml(bn ? cat.bn : cat.en)}
+              </span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              ${items.map((h) => {
+                const href = safeUrl(h.url);
+                return `
+                  <article class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+                    <div class="space-y-1.5">
+                      <h4 class="text-sm font-extrabold text-[#132219] leading-snug">${escapeHtml(bn ? h.nameBn : h.nameEn)}</h4>
+                      <p class="text-xs text-[#475569] leading-relaxed">${escapeHtml(bn ? h.descBn : h.descEn)}</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 pt-1">
+                      ${h.tel ? `
+                        <a href="tel:${escapeHtml(h.tel)}" class="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
+                          📞 ${escapeHtml(h.number)}
+                        </a>
+                      ` : ""}
+                      ${href ? `
+                        <a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="min-h-[42px] inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
+                          ${bn ? "সরকারি পোর্টাল ↗" : "Official Portal ↗"}
+                        </a>
+                      ` : ""}
+                    </div>
+                  </article>
+                `;
+              }).join("")}
+            </div>
+          </section>
+        `;
+      }).join("")}
+
+      <!-- Women Farmer Rights Awareness Reference -->
+      <section class="space-y-3 pt-2 border-t border-[#E2ECE5]">
+        <h3 class="text-sm sm:text-base font-extrabold text-[#14532D] px-1">
+          ${bn ? "নারী কৃষকদের অধিকার ও আইনি সচেতনতা" : "Women Farmer Rights & Legal Awareness"}
+        </h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          ${WOMEN_FARMER_RIGHTS_INFO.map((item) => `
+            <article class="gv-card p-4 sm:p-5 space-y-1.5">
+              <h4 class="text-sm font-extrabold text-[#14532D]">${escapeHtml(bn ? item.titleBn : item.titleEn)}</h4>
+              <p class="text-xs text-[#334155] leading-relaxed">${escapeHtml(bn ? item.bodyBn : item.bodyEn)}</p>
+            </article>
+          `).join("")}
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+// ----------------------------------------------------------------------------
+// SHARED COMMENT + POST CARD RENDERER (REUSED BY DISCUSSION POSTS & STORIES)
+// ----------------------------------------------------------------------------
 function renderCommentItem(postId, comment, isReply, state, lang, editingComment) {
   const bn = lang === "BN";
   const isOwner = Boolean(state.user && state.user.uid === comment.authorId);
@@ -499,6 +802,153 @@ function renderCommentItem(postId, comment, isReply, state, lang, editingComment
   `;
 }
 
+function renderWomenPostCard(post, state, lang) {
+  const bn = lang === "BN";
+  const wf = state.womenFarmer || {};
+  const expandedMap = wf.expandedPostIds || {};
+  const commentsByPost = wf.commentsByPost || {};
+  const likesByPost = wf.likesByPost || {};
+  const replyingTo = wf.replyingTo || null;
+  const editingComment = wf.editingComment || null;
+
+  const catMeta = getDiscussionCategoryMeta(post.category || "GENERAL");
+  const isOwner = Boolean(state.user && state.user.uid === post.authorId);
+  const canDelete = Boolean(state.user && (isOwner || state.isAdmin));
+  const isHidden = post.status === "HIDDEN";
+  const isExpanded = Boolean(expandedMap[post.id]);
+  const postComments = commentsByPost[post.id] || [];
+  const threads = buildCommentThreads(postComments, Boolean(state.isAdmin), state.user?.uid || "");
+  const totalCommentCount = isExpanded
+    ? postComments.filter((c) => c.status === "ACTIVE" || state.isAdmin).length
+    : (Number(post.commentCount) || postComments.length || 0);
+  const postLikes = likesByPost[post.id] || [];
+  const userLiked = Boolean(state.user && postLikes.some((l) => l.userId === state.user.uid || l.id === state.user.uid));
+  const likeCount = postLikes.length > 0 ? postLikes.length : (Number(post.helpfulCount) || 0);
+
+  return `
+    <article data-wf-post-card="${escapeHtml(post.id)}" class="gv-card p-4 sm:p-5 space-y-3 ${isHidden ? "border-amber-300 bg-amber-50/40" : ""}">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="px-2.5 py-0.5 rounded-full bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-950 text-[11px] font-extrabold">
+            ${escapeHtml(bn ? catMeta.bn : catMeta.en)}
+          </span>
+          ${post.district ? `
+            <span class="px-2 py-0.5 rounded-full bg-[#EDF4EE] text-[#14532D] text-[11px] font-bold">
+              📍 ${escapeHtml(post.district)}
+            </span>
+          ` : ""}
+          ${isHidden ? `
+            <span class="px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px] font-extrabold">HIDDEN BY MODERATOR</span>
+          ` : ""}
+        </div>
+        <div class="text-[11px] text-[#496052]">
+          <strong class="text-[#14532D]">${escapeHtml(post.authorName || "Member")}</strong> • ${escapeHtml(formatDateShort(post.createdAtMs || post.updatedAtMs))}
+        </div>
+      </div>
+
+      <h4 class="text-base sm:text-lg font-extrabold text-[#132219] leading-snug">${escapeHtml(post.title || "")}</h4>
+      <p class="text-sm text-[#334155] whitespace-pre-line leading-relaxed">${escapeHtml(post.body || "")}</p>
+
+      <div class="flex flex-wrap items-center gap-2 pt-2.5 border-t border-emerald-50">
+        <button
+          type="button"
+          data-wf-like-post="${escapeHtml(post.id)}"
+          data-wf-liked="${userLiked ? "1" : "0"}"
+          class="min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
+            userLiked
+              ? "bg-[#14532D] text-white"
+              : "bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D]"
+          }"
+        >
+          ${userLiked ? "♥" : "♡"} ${bn ? "পছন্দ" : "Support"} (${likeCount})
+        </button>
+
+        <button
+          type="button"
+          data-wf-toggle-comments="${escapeHtml(post.id)}"
+          class="min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
+            isExpanded
+              ? "bg-[#1E7E45] text-white"
+              : "bg-[#F8FAFC] hover:bg-[#ECFDF5] border border-[#D9EAE0] text-[#14532D]"
+          }"
+        >
+          💬 ${bn ? "মন্তব্য ও উত্তর" : "Comments & Replies"}${totalCommentCount > 0 ? ` (${totalCommentCount})` : ""}
+        </button>
+
+        ${state.user && !isOwner ? `
+          <button type="button" data-wf-report-post="${escapeHtml(post.id)}" class="min-h-[40px] px-3 py-1.5 rounded-xl text-slate-500 hover:text-rose-700 text-xs font-bold">
+            ⚑ ${bn ? "রিপোর্ট" : "Report"}
+          </button>
+        ` : ""}
+
+        <div class="ml-auto flex flex-wrap gap-1.5">
+          ${isOwner ? `
+            <button type="button" data-wf-edit-post="${escapeHtml(post.id)}" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-xs font-bold">
+              ${bn ? "সম্পাদনা" : "Edit"}
+            </button>
+          ` : ""}
+          ${state.isAdmin ? `
+            <button type="button" data-wf-mod-post="${escapeHtml(post.id)}" data-wf-mod-status="${isHidden ? "ACTIVE" : "HIDDEN"}" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-100 text-amber-950 text-xs font-bold">
+              ${isHidden ? (bn ? "পুনরুদ্ধার" : "Restore") : (bn ? "লুকান" : "Hide")}
+            </button>
+          ` : ""}
+          ${canDelete ? `
+            <button type="button" data-wf-del-post="${escapeHtml(post.id)}" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold">
+              ${bn ? "মুছুন" : "Delete"}
+            </button>
+          ` : ""}
+        </div>
+      </div>
+
+      ${isExpanded ? `
+        <div class="pt-3 border-t border-[#E2E8F0] space-y-3">
+          ${threads.length === 0 ? `
+            <p class="text-xs text-[#64748B]">${bn ? "এখনো কোনো মন্তব্য নেই। প্রথম মন্তব্য লিখুন।" : "No comments yet. Share a helpful reply below."}</p>
+          ` : `
+            <div class="space-y-2.5">
+              ${threads.map(({ comment, replies }) => `
+                <div class="space-y-2">
+                  ${renderCommentItem(post.id, comment, false, state, lang, editingComment)}
+                  ${replies.map((rep) => renderCommentItem(post.id, rep, true, state, lang, editingComment)).join("")}
+                </div>
+              `).join("")}
+            </div>
+          `}
+
+          ${state.user ? `
+            <form data-wf-comment-form="${escapeHtml(post.id)}" class="space-y-2 pt-1">
+              ${replyingTo && replyingTo.postId === post.id ? `
+                <div class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-[#14532D]">
+                  <span>↩ ${bn ? "উত্তর দিচ্ছেন:" : "Replying to:"} <strong>${escapeHtml(replyingTo.authorName || "Member")}</strong></span>
+                  <button type="button" data-wf-cancel-reply="1" class="text-rose-600 font-bold">${bn ? "বাতিল" : "Cancel"}</button>
+                </div>
+                <input type="hidden" name="parentCommentId" value="${escapeHtml(replyingTo.commentId)}" />
+              ` : `<input type="hidden" name="parentCommentId" value="" />`}
+              <div class="flex flex-col sm:flex-row gap-2">
+                <input name="body" type="text" required minlength="1" maxlength="1000" placeholder="${
+                  replyingTo && replyingTo.postId === post.id
+                    ? (bn ? "আপনার উত্তর লিখুন..." : "Write your reply...")
+                    : (bn ? "আপনার মন্তব্য লিখুন (বাংলা বা English)..." : "Write a comment in Bengali or English...")
+                }" class="flex-1 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-xs sm:text-sm bg-white" />
+                <button type="submit" class="min-h-[44px] px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold shrink-0">
+                  ${replyingTo && replyingTo.postId === post.id ? (bn ? "উত্তর পাঠান" : "Post Reply") : (bn ? "মন্তব্য করুন" : "Add Comment")}
+                </button>
+              </div>
+            </form>
+          ` : `
+            <button type="button" data-action="open-auth" class="px-4 py-2 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
+              ${bn ? "মন্তব্য বা উত্তর দিতে সাইন ইন করুন" : "Sign in to comment or reply"}
+            </button>
+          `}
+        </div>
+      ` : ""}
+    </article>
+  `;
+}
+
+// ----------------------------------------------------------------------------
+// 3. DISCUSSION POSTS (ISOLATED WOMEN FARMER DISCUSSION BOARD — PRESERVED)
+// ----------------------------------------------------------------------------
 function renderDiscussionSubView(state, lang) {
   const bn = lang === "BN";
   const wf = state.womenFarmer || {};
@@ -506,11 +956,6 @@ function renderDiscussionSubView(state, lang) {
   const search = wf.discussionSearch || "";
   const editingPostId = wf.editingPostId || "";
   const editingPost = editingPostId ? (state.communityPosts || []).find((p) => p.id === editingPostId) : null;
-  const expandedMap = wf.expandedPostIds || {};
-  const commentsByPost = wf.commentsByPost || {};
-  const likesByPost = wf.likesByPost || {};
-  const replyingTo = wf.replyingTo || null;
-  const editingComment = wf.editingComment || null;
 
   const posts = filterWomenDiscussions(state.communityPosts || [], {
     category: activeCat,
@@ -518,7 +963,7 @@ function renderDiscussionSubView(state, lang) {
   }, Boolean(state.isAdmin));
 
   return `
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <div data-wf-section="discussion" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
       <!-- Left Column: Post Creation / Edit Form -->
       <div class="lg:col-span-4 space-y-3 h-fit">
         <div class="gv-card p-4 sm:p-5 space-y-3">
@@ -622,261 +1067,503 @@ function renderDiscussionSubView(state, lang) {
                 : "Be the first to share a question, crop experience, scheme tip, or success story!"}
             </p>
           </div>
-        ` : posts.map((post) => {
-          const catMeta = getDiscussionCategoryMeta(post.category || "GENERAL");
-          const isOwner = Boolean(state.user && state.user.uid === post.authorId);
-          const canDelete = Boolean(state.user && (isOwner || state.isAdmin));
-          const isHidden = post.status === "HIDDEN";
-          const isExpanded = Boolean(expandedMap[post.id]);
-          const postComments = commentsByPost[post.id] || [];
-          const threads = buildCommentThreads(postComments, Boolean(state.isAdmin), state.user?.uid || "");
-          const totalCommentCount = isExpanded ? postComments.filter((c) => c.status === "ACTIVE" || state.isAdmin).length : (Number(post.commentCount) || postComments.length || 0);
-          const postLikes = likesByPost[post.id] || [];
-          const userLiked = Boolean(state.user && postLikes.some((l) => l.userId === state.user.uid || l.id === state.user.uid));
-          const likeCount = postLikes.length > 0 ? postLikes.length : (Number(post.helpfulCount) || 0);
-
-          return `
-            <article data-wf-post-card="${escapeHtml(post.id)}" class="gv-card p-4 sm:p-5 space-y-3 ${isHidden ? "border-amber-300 bg-amber-50/40" : ""}">
-              <!-- Header: Category, District, Author, Date -->
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="px-2.5 py-0.5 rounded-full bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-950 text-[11px] font-extrabold">
-                    ${escapeHtml(bn ? catMeta.bn : catMeta.en)}
-                  </span>
-                  ${post.district ? `
-                    <span class="px-2 py-0.5 rounded-full bg-[#EDF4EE] text-[#14532D] text-[11px] font-bold">
-                      📍 ${escapeHtml(post.district)}
-                    </span>
-                  ` : ""}
-                  ${isHidden ? `
-                    <span class="px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px] font-extrabold">HIDDEN BY MODERATOR</span>
-                  ` : ""}
-                </div>
-                <div class="text-[11px] text-[#496052]">
-                  <strong class="text-[#14532D]">${escapeHtml(post.authorName || "Member")}</strong> • ${escapeHtml(formatDateShort(post.createdAtMs || post.updatedAtMs))}
-                </div>
-              </div>
-
-              <!-- Original Untouched User Title & Body -->
-              <h4 class="text-base sm:text-lg font-extrabold text-[#132219] leading-snug">${escapeHtml(post.title || "")}</h4>
-              <p class="text-sm text-[#334155] whitespace-pre-line leading-relaxed">${escapeHtml(post.body || "")}</p>
-
-              <!-- Action Row -->
-              <div class="flex flex-wrap items-center gap-2 pt-2.5 border-t border-emerald-50">
-                <button
-                  type="button"
-                  data-wf-like-post="${escapeHtml(post.id)}"
-                  data-wf-liked="${userLiked ? "1" : "0"}"
-                  class="min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
-                    userLiked
-                      ? "bg-[#14532D] text-white"
-                      : "bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D]"
-                  }"
-                >
-                  ${userLiked ? "♥" : "♡"} ${bn ? "পছন্দ" : "Support"} (${likeCount})
-                </button>
-
-                <button
-                  type="button"
-                  data-wf-toggle-comments="${escapeHtml(post.id)}"
-                  class="min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
-                    isExpanded
-                      ? "bg-[#1E7E45] text-white"
-                      : "bg-[#F8FAFC] hover:bg-[#ECFDF5] border border-[#D9EAE0] text-[#14532D]"
-                  }"
-                >
-                  💬 ${bn ? "মন্তব্য ও উত্তর" : "Comments & Replies"}${totalCommentCount > 0 ? ` (${totalCommentCount})` : ""}
-                </button>
-
-                ${state.user && !isOwner ? `
-                  <button type="button" data-wf-report-post="${escapeHtml(post.id)}" class="min-h-[40px] px-3 py-1.5 rounded-xl text-slate-500 hover:text-rose-700 text-xs font-bold">
-                    ⚑ ${bn ? "রিপোর্ট" : "Report"}
-                  </button>
-                ` : ""}
-
-                <div class="ml-auto flex flex-wrap gap-1.5">
-                  ${isOwner ? `
-                    <button type="button" data-wf-edit-post="${escapeHtml(post.id)}" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-xs font-bold">
-                      ${bn ? "সম্পাদনা" : "Edit"}
-                    </button>
-                  ` : ""}
-                  ${state.isAdmin ? `
-                    <button type="button" data-wf-mod-post="${escapeHtml(post.id)}" data-wf-mod-status="${isHidden ? "ACTIVE" : "HIDDEN"}" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-100 text-amber-950 text-xs font-bold">
-                      ${isHidden ? (bn ? "পুনরুদ্ধার" : "Restore") : (bn ? "লুকান" : "Hide")}
-                    </button>
-                  ` : ""}
-                  ${canDelete ? `
-                    <button type="button" data-wf-del-post="${escapeHtml(post.id)}" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold">
-                      ${bn ? "মুছুন" : "Delete"}
-                    </button>
-                  ` : ""}
-                </div>
-              </div>
-
-              <!-- Threaded Comments & Replies Section -->
-              ${isExpanded ? `
-                <div class="pt-3 border-t border-[#E2E8F0] space-y-3">
-                  ${threads.length === 0 ? `
-                    <p class="text-xs text-[#64748B]">${bn ? "এখনো কোনো মন্তব্য নেই। প্রথম মন্তব্য লিখুন।" : "No comments yet. Share a helpful reply below."}</p>
-                  ` : `
-                    <div class="space-y-2.5">
-                      ${threads.map(({ comment, replies }) => `
-                        <div class="space-y-2">
-                          ${renderCommentItem(post.id, comment, false, state, lang, editingComment)}
-                          ${replies.map((rep) => renderCommentItem(post.id, rep, true, state, lang, editingComment)).join("")}
-                        </div>
-                      `).join("")}
-                    </div>
-                  `}
-
-                  ${state.user ? `
-                    <form data-wf-comment-form="${escapeHtml(post.id)}" class="space-y-2 pt-1">
-                      ${replyingTo && replyingTo.postId === post.id ? `
-                        <div class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-[#14532D]">
-                          <span>↩ ${bn ? "উত্তর দিচ্ছেন:" : "Replying to:"} <strong>${escapeHtml(replyingTo.authorName || "Member")}</strong></span>
-                          <button type="button" data-wf-cancel-reply="1" class="text-rose-600 font-bold">${bn ? "বাতিল" : "Cancel"}</button>
-                        </div>
-                        <input type="hidden" name="parentCommentId" value="${escapeHtml(replyingTo.commentId)}" />
-                      ` : `<input type="hidden" name="parentCommentId" value="" />`}
-                      <div class="flex flex-col sm:flex-row gap-2">
-                        <input name="body" type="text" required minlength="1" maxlength="1000" placeholder="${
-                          replyingTo && replyingTo.postId === post.id
-                            ? (bn ? "আপনার উত্তর লিখুন..." : "Write your reply...")
-                            : (bn ? "আপনার মন্তব্য লিখুন (বাংলা বা English)..." : "Write a comment in Bengali or English...")
-                        }" class="flex-1 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-xs sm:text-sm bg-white" />
-                        <button type="submit" class="min-h-[44px] px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold shrink-0">
-                          ${replyingTo && replyingTo.postId === post.id ? (bn ? "উত্তর পাঠান" : "Post Reply") : (bn ? "মন্তব্য করুন" : "Add Comment")}
-                        </button>
-                      </div>
-                    </form>
-                  ` : `
-                    <button type="button" data-action="open-auth" class="px-4 py-2 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
-                      ${bn ? "মন্তব্য বা উত্তর দিতে সাইন ইন করুন" : "Sign in to comment or reply"}
-                    </button>
-                  `}
-                </div>
-              ` : ""}
-            </article>
-          `;
-        }).join("")}
+        ` : posts.map((post) => renderWomenPostCard(post, state, lang)).join("")}
       </div>
     </div>
   `;
 }
 
-function renderRightsAndHelplinesSubView(lang) {
+// ----------------------------------------------------------------------------
+// 6. WOMEN AGRICULTURE TRAINING (UNIFIED LEARNING CENTRE + VIDEO LIBRARY)
+// ----------------------------------------------------------------------------
+function renderWomenTrainingSubView(state, lang) {
   const bn = lang === "BN";
-  return `
-    <div class="space-y-6">
-      <!-- Rights, FPO & Agri-Business Guidance -->
-      <section class="space-y-3">
-        <h3 class="text-base sm:text-lg font-extrabold text-[#14532D] px-1">
-          ${bn ? "নারী কৃষকদের অধিকার, FPO ও কৃষি ব্যবসা নির্দেশিকা" : "Women Farmer Rights, FPOs & Agri-Business Guidance"}
-        </h3>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          ${WOMEN_FARMER_RIGHTS_INFO.map((item) => `
-            <article class="gv-card p-5 space-y-2">
-              <h4 class="text-sm sm:text-base font-extrabold text-[#14532D]">${escapeHtml(bn ? item.titleBn : item.titleEn)}</h4>
-              <p class="text-xs sm:text-sm text-[#334155] leading-relaxed">${escapeHtml(bn ? item.bodyBn : item.bodyEn)}</p>
-            </article>
-          `).join("")}
-        </div>
-      </section>
+  const wf = state.womenFarmer || {};
+  const mode = wf.trainingSubTab === "videos" ? "videos" : "guides";
+  const totalLearning = mergeWomenLearningResources(state.womenLearningResources || [], false).length;
+  const totalVideos = mergeWomenVideos(state.womenVideos || [], false).length;
 
-      <!-- Verified Official Helplines & Grievance Portals -->
-      <section class="space-y-3">
-        <h3 class="text-base sm:text-lg font-extrabold text-[#14532D] px-1">
-          ${bn ? "সরকারি হেল্পলাইন ও অভিযোগ নিষ্পত্তি কেন্দ্র" : "Verified Official Helplines & Grievance Portals"}
-        </h3>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          ${WOMEN_OFFICIAL_HELPLINES.map((h) => {
-            const href = safeUrl(h.url);
-            return `
-              <div class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
-                <div class="space-y-1.5">
-                  <div class="text-sm font-extrabold text-[#132219]">${escapeHtml(bn ? h.nameBn : h.nameEn)}</div>
-                  <p class="text-xs text-[#475569] leading-relaxed">${escapeHtml(bn ? h.descBn : h.descEn)}</p>
-                </div>
-                <div class="flex flex-wrap items-center gap-2 pt-1">
-                  ${h.tel ? `
-                    <a href="tel:${escapeHtml(h.tel)}" class="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
-                      📞 ${escapeHtml(h.number)}
-                    </a>
-                  ` : ""}
-                  ${href ? `
-                    <a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="min-h-[42px] inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
-                      ${bn ? "সরকারি ওয়েবসাইট ↗" : "Official Portal ↗"}
-                    </a>
-                  ` : ""}
-                </div>
-              </div>
-            `;
-          }).join("")}
+  return `
+    <div data-wf-section="training" class="space-y-4">
+      <!-- Internal 2-Mode Switcher: Guides | Videos -->
+      <div class="gv-card p-3 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap gap-2" role="tablist" aria-label="Training Sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${mode === "guides" ? "true" : "false"}"
+            data-wf-training-tab="guides"
+            class="min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors ${
+              mode === "guides"
+                ? "bg-[#14532D] text-white shadow-sm"
+                : "bg-[#F8FAFC] border border-[#CDE0D3] text-[#14532D] hover:bg-[#ECFDF5]"
+            }"
+          >
+            📚 ${bn ? `প্রশিক্ষণ গাইড ও KVK/ATMA (${totalLearning})` : `Training Guides & KVK/ATMA (${totalLearning})`}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${mode === "videos" ? "true" : "false"}"
+            data-wf-training-tab="videos"
+            class="min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors ${
+              mode === "videos"
+                ? "bg-fuchsia-900 text-white shadow-sm"
+                : "bg-[#F8FAFC] border border-fuchsia-200 text-fuchsia-950 hover:bg-fuchsia-50"
+            }"
+          >
+            ▶ ${bn ? `কৃষি ভিডিও লাইব্রেরি (${totalVideos})` : `YouTube Training Videos (${totalVideos})`}
+          </button>
         </div>
-      </section>
+      </div>
+
+      ${mode === "videos"
+        ? renderWomenYouTubeLibrarySubView(state, lang)
+        : renderWomenLearningCentreSubView(state, lang)}
     </div>
   `;
 }
 
+// ----------------------------------------------------------------------------
+// 8. WOMEN SUCCESS STORIES (REUSES WOMEN_FARMER SUCCESS_STORIES POSTS)
+// ----------------------------------------------------------------------------
+function renderWomenSuccessStoriesSubView(state, lang) {
+  const bn = lang === "BN";
+  const wf = state.womenFarmer || {};
+  const search = wf.storySearch || "";
+  const editingPostId = wf.editingPostId || "";
+  const editingPost = editingPostId
+    ? (state.communityPosts || []).find((p) => p.id === editingPostId && p.board === "WOMEN_FARMER")
+    : null;
+
+  const stories = filterWomenDiscussions(
+    state.communityPosts || [],
+    { category: "SUCCESS_STORIES", search },
+    Boolean(state.isAdmin)
+  );
+
+  return `
+    <div data-wf-section="stories" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Left Column: Share a Success Story Form -->
+      <div class="lg:col-span-4 space-y-3 h-fit">
+        <div class="gv-card p-4 sm:p-5 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-base font-extrabold text-[#14532D]">
+              ${editingPost
+                ? (bn ? "সাফল্যের গল্প সম্পাদনা করুন" : "Edit Your Success Story")
+                : (bn ? "আপনার সাফল্যের গল্প শেয়ার করুন" : "Share a Women Farmer Success Story")}
+            </h3>
+            ${editingPost ? `
+              <button type="button" data-wf-cancel-edit-post="1" class="text-xs font-extrabold text-rose-600 hover:underline">
+                ${bn ? "বাতিল" : "Cancel"}
+              </button>
+            ` : ""}
+          </div>
+          <p class="text-[11px] text-[#475569] leading-relaxed bg-amber-50/70 border border-amber-200 rounded-xl p-2.5">
+            ${bn
+              ? "চাষে সাফল্য, মাশরুম/নার্সারি/SHG উদ্যোগ, বা সরকারি প্রকল্পের সুফল — আপনার বাস্তব অভিজ্ঞতা অন্য নারী কৃষকদের অনুপ্রাণিত করবে। ব্যক্তিগত ফোন নম্বর বা ব্যাংক তথ্য লিখবেন না।"
+              : "Share real achievements in crop cultivation, SHG enterprise, dairy, fisheries, or organic farming to inspire fellow women farmers. Never include private phone or bank details."}
+          </p>
+
+          ${!state.user ? `
+            <button type="button" data-action="open-auth" class="w-full min-h-[46px] py-2.5 px-4 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs sm:text-sm font-extrabold">
+              ${bn ? "গল্প শেয়ার করতে Google দিয়ে সাইন ইন করুন" : "Sign In with Google to Share Your Story"}
+            </button>
+          ` : `
+            <form id="wfStoryForm" class="space-y-3">
+              <input id="wfStoryEditId" type="hidden" value="${escapeHtml(editingPost?.id || "")}" />
+              <label class="block">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "জেলা / ব্লক / রাজ্য (ঐচ্ছিক)" : "District / Block / State (Optional)"}</span>
+                <input id="wfStoryDistrict" type="text" maxlength="80" value="${escapeHtml(editingPost?.district || "")}" placeholder="${bn ? "যেমন: পূর্ব বর্ধমান, পশ্চিমবঙ্গ" : "e.g., Purba Bardhaman, West Bengal"}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+              </label>
+              <label class="block">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "সাফল্যের শিরোনাম *" : "Story Headline *"}</span>
+                <input id="wfStoryTitle" type="text" required minlength="3" maxlength="140" value="${escapeHtml(editingPost?.title || "")}" placeholder="${bn ? "যেমন: স্বনির্ভর গোষ্ঠীর মাধ্যমে মাশরুম চাষে স্বাবলম্বী" : "e.g., How Our Women SHG Built a Mushroom Unit"}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+              </label>
+              <label class="block">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "আপনার গল্প লিখুন *" : "Your Real Story *"}</span>
+                <textarea id="wfStoryBody" rows="4" required minlength="5" maxlength="1500" placeholder="${bn ? "কীভাবে শুরু করেছিলেন, কী চ্যালেঞ্জ ছিল এবং কীভাবে সফল হলেন লিখুন..." : "Describe how you started, what helped you succeed, and tips for other women farmers..."}" class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm bg-white">${escapeHtml(editingPost?.body || "")}</textarea>
+              </label>
+              <button type="submit" class="w-full min-h-[48px] py-3 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold transition-colors">
+                ${editingPost ? (bn ? "পরিবর্তন সংরক্ষণ করুন" : "Save Story Changes") : (bn ? "সাফল্যের গল্প প্রকাশ করুন" : "Publish Success Story")}
+              </button>
+            </form>
+          `}
+        </div>
+      </div>
+
+      <!-- Right Column: Search & Real Community Success Stories Feed -->
+      <div class="lg:col-span-8 space-y-4">
+        <div class="gv-card p-3.5 sm:p-4 flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
+          <input id="wfStorySearch" type="search" value="${escapeHtml(search)}" placeholder="${bn ? "সাফল্যের গল্প খুঁজুন..." : "Search success stories..."}" class="flex-1 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+          <span class="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs font-extrabold text-amber-950 text-center shrink-0">
+            🏆 ${stories.length} ${bn ? "টি গল্প" : (stories.length === 1 ? "Story" : "Stories")}
+          </span>
+        </div>
+
+        ${stories.length === 0 ? `
+          <div class="gv-card p-8 text-center space-y-2">
+            <div class="text-base font-extrabold text-[#14532D]">
+              ${bn ? "এখনো কোনো সাফল্যের গল্প প্রকাশিত হয়নি।" : "No success stories published yet."}
+            </div>
+            <p class="text-xs sm:text-sm text-[#496052]">
+              ${bn
+                ? "বাম দিকের ফর্মে আপনার বা আপনার স্বনির্ভর গোষ্ঠীর সাফল্যের গল্প লিখে প্রথম অনুপ্রেরণা দিন।"
+                : "Share your farming journey, SHG achievement, or agri-business milestone using the form to inspire the community."}
+            </p>
+          </div>
+        ` : stories.map((story) => renderWomenPostCard(story, state, lang)).join("")}
+      </div>
+    </div>
+  `;
+}
+
+// ----------------------------------------------------------------------------
+// 9. EXPERT GUIDANCE (4 CATEGORIES, REAL CONFIGURED ADVISORS & CONSULTATIONS)
+// ----------------------------------------------------------------------------
+function renderWomenExpertGuidanceSubView(state, lang) {
+  if (state.activeDoubtChat) {
+    return renderConsultationChatRoom(state, state.activeDoubtChat);
+  }
+
+  const bn = lang === "BN";
+  const wf = state.womenFarmer || {};
+  const activeCat = wf.expertCategory || "AGRICULTURE";
+  const catMeta = WOMEN_EXPERT_CATEGORIES.find((c) => c.key === activeCat) || WOMEN_EXPERT_CATEGORIES[0];
+  const allConfiguredAdvisors = Array.isArray(state.professors) ? state.professors : [];
+  const matchedAdvisors = getAdvisorsForWomenCategory(allConfiguredAdvisors, activeCat);
+  const selectedProfId = matchedAdvisors.some((p) => p.id === wf.selectedExpertProfId)
+    ? wf.selectedExpertProfId
+    : (matchedAdvisors[0]?.id || "");
+
+  const myConsultations = (state.studentDoubtThreads || []).filter(
+    (t) => t && (t.serviceType === "FARMER_ADVISOR" || String(t.questionCategory || "").startsWith("WF_"))
+  );
+
+  return `
+    <div data-wf-section="expert" class="space-y-5">
+      <!-- 4 Guidance Category Selector -->
+      <section class="gv-card p-4 sm:p-5 space-y-3">
+        <div class="space-y-1">
+          <h3 class="text-sm sm:text-base font-extrabold text-[#14532D]">
+            ${bn ? "পরামর্শের বিভাগ নির্বাচন করুন (৪টি বিভাগ)" : "Choose Guidance Category (4 Focus Areas)"}
+          </h3>
+          <p class="text-xs text-[#496052]">
+            ${bn
+              ? "শুধুমাত্র গুরু জি ভিশনে নিযুক্ত প্রকৃত কৃষি বিশেষজ্ঞদের তালিকা এখানে দেখানো হয়। কোনো কাল্পনিক নাম বা যোগাযোগ নম্বর ব্যবহার করা হয় না।"
+              : "Displays only verified advisors configured in Guru Ji Vision's official advisor directory. No fabricated advisor profiles or contact details."}
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5" role="tablist" aria-label="Expert Guidance Categories">
+          ${WOMEN_EXPERT_CATEGORIES.map((c) => {
+            const count = getAdvisorsForWomenCategory(allConfiguredAdvisors, c.key).length;
+            const isSelected = activeCat === c.key;
+            return `
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${isSelected ? "true" : "false"}"
+                data-wf-expert-cat="${escapeHtml(c.key)}"
+                class="p-3.5 rounded-2xl border-2 text-left transition-all ${
+                  isSelected
+                    ? "bg-[#14532D] text-white border-[#14532D] shadow-sm"
+                    : "bg-[#F8FAFC] text-[#14532D] border-[#CDE0D3] hover:bg-[#ECFDF5]"
+                }"
+              >
+                <div class="text-xs sm:text-sm font-extrabold leading-snug">${escapeHtml(bn ? c.bn : c.en)}</div>
+                <div class="text-[11px] mt-1 ${isSelected ? "text-emerald-100" : "text-[#496052]"}">
+                  ${count} ${bn ? "জন নিযুক্ত বিশেষজ্ঞ" : (count === 1 ? "Configured Advisor" : "Configured Advisors")}
+                </div>
+              </button>
+            `;
+          }).join("")}
+        </div>
+      </section>
+
+      <!-- Configured Advisors for Selected Category -->
+      <section class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div>
+            <h4 class="text-sm sm:text-base font-extrabold text-[#14532D]">${escapeHtml(bn ? catMeta.bn : catMeta.en)}</h4>
+            <p class="text-xs text-[#496052]">${escapeHtml(bn ? catMeta.descBn : catMeta.descEn)}</p>
+          </div>
+        </div>
+
+        ${matchedAdvisors.length === 0 ? `
+          <div data-wf-expert-empty="1" class="gv-card p-6 text-center space-y-2 border border-amber-200 bg-amber-50/50">
+            <div class="text-sm font-extrabold text-amber-950">
+              ${bn
+                ? "এই বিভাগে বর্তমানে কোনো বিশেষজ্ঞ নিযুক্ত নেই।"
+                : "No advisor is currently configured for this guidance category."}
+            </div>
+            <p class="text-xs text-[#475569] max-w-xl mx-auto leading-relaxed">
+              ${bn
+                ? "অনুগ্রহ করে অন্য পরামর্শ বিভাগ দেখুন অথবা কিষাণ কল সেন্টার (১৮০০-১৮০-১৫৫১) / সরকারি হেল্পলাইন ব্যবহার করুন।"
+                : "Please check another guidance category above, or use the verified Official Helpline (Kisan Call Centre 1800-180-1551) for immediate government support."}
+            </p>
+            <button type="button" data-wf-tab="helpline" class="px-4 py-2 rounded-xl bg-[#14532D] text-white text-xs font-extrabold">
+              ${bn ? "সরকারি হেল্পলাইন দেখুন →" : "Open Official Helpline →"}
+            </button>
+          </div>
+        ` : `
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            ${matchedAdvisors.map((prof) => {
+              const isPicked = prof.id === selectedProfId;
+              const existingThread = state.user ? myConsultations.find((t) => t.professorId === prof.id) : null;
+              const hasEmail = Boolean(prof.email && prof.email.trim());
+              return `
+                <article data-wf-advisor-card="${escapeHtml(prof.id)}" class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3 ${isPicked ? "border-2 border-[#14532D]" : ""}">
+                  <div class="space-y-1.5">
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="w-10 h-10 rounded-2xl bg-[#D8F3DC] text-[#14532D] font-extrabold text-xs flex items-center justify-center shrink-0">
+                        ${escapeHtml(prof.name.replace(/^Dr\.\s*/i, "").slice(0, 2).toUpperCase())}
+                      </div>
+                      <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${hasEmail ? "bg-emerald-100 text-emerald-900" : "bg-slate-100 text-slate-600"}">
+                        ${hasEmail ? (bn ? "📧 ইমেইল ও অ্যাপ উত্তর" : "📧 Email & In-App Reply") : (bn ? "💬 অ্যাপের মাধ্যমে উত্তর" : "💬 In-App Reply")}
+                      </span>
+                    </div>
+                    <h5 class="text-sm sm:text-base font-extrabold text-[#14532D] pt-0.5">${escapeHtml(prof.name)}</h5>
+                    <p class="text-xs font-bold text-[#1E7E45]">
+                      ${escapeHtml(prof.designation || "")}${prof.qualification ? ` • ${escapeHtml(prof.qualification)}` : ""}
+                    </p>
+                    <p class="text-[11px] text-[#496052]">
+                      ${escapeHtml(prof.department || "")}${prof.subject ? ` • ${escapeHtml(prof.subject)}` : ""}
+                    </p>
+                    <div class="rounded-xl bg-[#F1F7F2] border border-[#CDE0D3] p-2.5 text-xs font-semibold text-[#132219]">
+                      ${escapeHtml(prof.specialization || "")}
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" data-wf-select-advisor="${escapeHtml(prof.id)}" class="flex-1 min-h-[40px] px-3 py-2 rounded-xl ${
+                      isPicked ? "bg-[#14532D] text-white" : "bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D]"
+                    } text-xs font-extrabold transition-colors">
+                      ${isPicked ? (bn ? "✓ নির্বাচিত বিশেষজ্ঞ" : "✓ Selected Advisor") : (bn ? "এই বিশেষজ্ঞকে প্রশ্ন করুন" : "Ask This Advisor")}
+                    </button>
+                    ${existingThread ? `
+                      <button type="button" data-open-student-thread="${escapeHtml(existingThread.id)}" class="min-h-[40px] px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-xs font-extrabold">
+                        ${bn ? "উত্তর দেখুন →" : "Open Chat →"}
+                      </button>
+                    ` : ""}
+                  </div>
+                </article>
+              `;
+            }).join("")}
+          </div>
+        `}
+      </section>
+
+      <!-- Question Submission + Live Consultation Status -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- Ask Question Form -->
+        <div class="lg:col-span-6 gv-card p-5 space-y-3.5">
+          <h4 class="text-base font-extrabold text-[#14532D]">
+            ${bn ? "বিশেষজ্ঞের কাছে প্রশ্ন পাঠান" : "Submit Your Question to an Advisor"}
+          </h4>
+          ${!state.user ? `
+            <p class="text-xs sm:text-sm text-[#496052]">
+              ${bn
+                ? "বিশেষজ্ঞের কাছে সরাসরি প্রশ্ন পাঠাতে এবং উত্তর দেখতে Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।"
+                : "Sign in with your Google account to submit questions to configured advisors and track their responses."}
+            </p>
+            <button type="button" data-action="open-auth" class="w-full min-h-[46px] py-2.5 rounded-xl bg-[#14532D] text-white text-sm font-extrabold">
+              ${bn ? "Google দিয়ে সাইন ইন করুন" : "Sign In with Google to Ask"}
+            </button>
+          ` : matchedAdvisors.length === 0 ? `
+            <p class="text-xs text-[#496052]">
+              ${bn
+                ? "প্রশ্ন পাঠানোর জন্য উপরে নিযুক্ত বিশেষজ্ঞ থাকা একটি বিভাগ নির্বাচন করুন।"
+                : "Select a guidance category that has a configured advisor above to send a question."}
+            </p>
+          ` : `
+            <form id="wfExpertForm" class="space-y-3">
+              <label class="block">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "বিশেষজ্ঞ নির্বাচন করুন *" : "Select Configured Advisor *"}</span>
+                <select id="wfExpertProfSelect" required class="mt-1 w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] bg-white text-sm font-semibold">
+                  ${matchedAdvisors.map((p) => `
+                    <option value="${escapeHtml(p.id)}" ${p.id === selectedProfId ? "selected" : ""}>
+                      ${escapeHtml(p.name)} — ${escapeHtml(p.specialization || p.department || "")}
+                    </option>
+                  `).join("")}
+                </select>
+              </label>
+
+              <label class="block">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "প্রশ্নের বিষয় *" : "Question Subject / Crop / Scheme *"}</span>
+                <input id="wfExpertTitle" type="text" required minlength="3" maxlength="140" placeholder="${bn ? "যেমন: মাশরুম চাষ শুরু বা পাতার দাগ সমস্যা" : "e.g., Oyster mushroom unit setup or Paddy leaf blight"}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+              </label>
+
+              <label class="block">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "বিস্তারিত প্রশ্ন লিখুন *" : "Describe Your Question *"}</span>
+                <textarea id="wfExpertMessage" rows="3" required minlength="5" maxlength="2000" placeholder="${bn ? "বাংলা বা English-এ আপনার সমস্যা বা প্রশ্ন বিস্তারিত লিখুন..." : "Write your question in Bengali or English..."}" class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm bg-white"></textarea>
+              </label>
+
+              <button type="submit" class="w-full min-h-[48px] py-3 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold transition-colors">
+                ${bn ? "বিশেষজ্ঞের কাছে প্রশ্ন পাঠান" : "Send Question to Advisor"}
+              </button>
+            </form>
+          `}
+        </div>
+
+        <!-- Consultation History & Response Status -->
+        <div class="lg:col-span-6 gv-card p-5 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-base font-extrabold text-[#14532D]">
+              ${bn ? `আপনার প্রশ্ন ও উত্তরের অবস্থা (${myConsultations.length})` : `Your Questions & Response Status (${myConsultations.length})`}
+            </h4>
+          </div>
+
+          ${!state.user ? `
+            <p class="text-xs sm:text-sm text-[#496052]">
+              ${bn ? "আপনার পাঠানো প্রশ্ন ও বিশেষজ্ঞের উত্তর দেখতে সাইন ইন করুন।" : "Sign in to view your submitted questions and advisor response status."}
+            </p>
+          ` : myConsultations.length === 0 ? `
+            <p class="text-xs sm:text-sm text-[#496052]">
+              ${bn ? "এখনো কোনো প্রশ্ন পাঠানো হয়নি। বাম দিকের ফর্মে আপনার প্রশ্ন পাঠান।" : "No questions submitted yet. Send your first question using the form on the left."}
+            </p>
+          ` : `
+            <div class="space-y-2.5 max-h-[440px] overflow-y-auto">
+              ${myConsultations.map((th) => {
+                const isReplied = th.lastSenderRole === "PROFESSOR" || (Number(th.unreadForStudent) || 0) > 0;
+                return `
+                  <button type="button" data-open-student-thread="${escapeHtml(th.id)}" class="w-full text-left rounded-2xl border border-[#CDE0D3] bg-[#F7F9F5] hover:bg-[#EDF4EE] p-3.5 space-y-1.5 transition-colors">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="font-extrabold text-sm text-[#14532D]">${escapeHtml(th.professorName || "Advisor")}</span>
+                      <div class="flex items-center gap-1.5">
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                          isReplied ? "bg-emerald-100 text-emerald-900" : "bg-amber-100 text-amber-950"
+                        }">
+                          ${isReplied ? (bn ? "উত্তর এসেছে" : "Replied") : (bn ? "অপেক্ষমাণ (Open)" : "Awaiting Reply")}
+                        </span>
+                        ${th.unreadForStudent > 0 ? `<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">${th.unreadForStudent} ${bn ? "নতুন" : "new"}</span>` : ""}
+                      </div>
+                    </div>
+                    ${th.questionTitle ? `<div class="text-xs font-bold text-[#1E7E45]">${escapeHtml(th.questionTitle)}</div>` : ""}
+                    <p class="text-xs text-[#496052] truncate">${escapeHtml(th.lastMessagePreview || "")}</p>
+                    <div class="text-[10px] text-[#496052]">
+                      ${bn ? "সর্বশেষ আপডেট:" : "Updated"} ${escapeHtml(formatDateShort(th.updatedAtMs))} • ${bn ? "বিস্তারিত ও উত্তর দেখতে ট্যাপ করুন →" : "Tap to view full conversation →"}
+                    </div>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          `}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ----------------------------------------------------------------------------
+// ISOLATED SECTION TOP BAR ("← Back to Women Farmer Zone" + Section Title)
+// ----------------------------------------------------------------------------
+function renderIsolatedFeatureHeader(state, activeTab, lang) {
+  const bn = lang === "BN";
+  const meta = WF_SECTION_META[activeTab];
+  if (!meta) return "";
+  return `
+    <div data-wf-isolated-header="${escapeHtml(activeTab)}" class="rounded-3xl border border-[#CDE0D3] bg-white p-4 sm:p-5 shadow-sm space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <button
+          type="button"
+          data-wf-tab="dashboard"
+          data-wf-back-home="1"
+          class="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs sm:text-sm font-extrabold transition-colors"
+        >
+          <span>←</span>
+          <span>${bn ? "নারী কৃষক জোনে ফিরুন" : "Back to Women Farmer Zone"}</span>
+        </button>
+
+        <div class="flex flex-wrap items-center gap-2">
+          ${state.isAdmin ? `
+            <button type="button" data-nav="admin" data-open-admin-sub="women-cms" class="px-3 py-1.5 min-h-[36px] rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0C3B20] text-xs font-extrabold">
+              Admin CMS ↗
+            </button>
+          ` : ""}
+          ${renderBilingualBar(lang, true)}
+        </div>
+      </div>
+
+      <div class="space-y-0.5">
+        <div class="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-fuchsia-900">
+          <span>${bn ? `নারী কৃষক জোন • বিভাগ ${meta.num}/৯` : `Women Farmer Zone • Section ${meta.num} of 9`}</span>
+        </div>
+        <h2 class="font-display text-xl sm:text-2xl font-bold text-[#14532D] leading-tight">
+          ${escapeHtml(bn ? meta.bn : meta.en)}
+        </h2>
+        <p class="text-xs sm:text-sm text-[#496052]">
+          ${escapeHtml(bn ? meta.descBn : meta.descEn)}
+        </p>
+      </div>
+    </div>
+  `;
+}
+
+// ----------------------------------------------------------------------------
+// MAIN EXPORT — WOMEN FARMER ZONE ENTRY POINT
+// ----------------------------------------------------------------------------
 export function renderWomenFarmerZoneView(state) {
   const lang = resolveLang(state);
   const bn = lang === "BN";
   const wf = state.womenFarmer || {};
-  const activeTab = wf.subTab || "dashboard";
+  const activeTab = normalizeActiveTab(wf.subTab);
 
-  const allWomenSchemes = getWomenFarmerSchemes(state.agricultureSchemes || [], { mode: "ALL" });
-  const dedicatedSchemes = allWomenSchemes.filter((x) => x.classification.tier === "WOMEN_DEDICATED").length;
+  // If inside ANY opened feature (1..9), enforce strict section-wise isolation:
+  // ONLY render the Back-to-Zone header + the active feature's content!
+  if (activeTab !== "dashboard") {
+    return `
+      <div data-module="women-farmer-zone" data-wf-active-section="${escapeHtml(activeTab)}" class="space-y-5 animate-fade-up">
+        ${renderIsolatedFeatureHeader(state, activeTab, lang)}
+
+        ${activeTab === "schemes" ? renderSchemesSubView(state, lang) : ""}
+        ${activeTab === "helpline" ? renderOfficialHelplineSubView(state, lang) : ""}
+        ${activeTab === "discussion" ? renderDiscussionSubView(state, lang) : ""}
+        ${activeTab === "nearby" ? renderWomenNearbyServicesSubView(state, lang) : ""}
+        ${activeTab === "shg" ? renderWomenShgDiscoverySubView(state, lang) : ""}
+        ${activeTab === "training" ? renderWomenTrainingSubView(state, lang) : ""}
+        ${activeTab === "enterprise" ? renderWomenEnterpriseFinanceSubView(state, lang) : ""}
+        ${activeTab === "stories" ? renderWomenSuccessStoriesSubView(state, lang) : ""}
+        ${activeTab === "expert" ? renderWomenExpertGuidanceSubView(state, lang) : ""}
+      </div>
+    `;
+  }
+
+  // Women Farmer Zone Home (dashboard)
+  const allAgriSchemes = getWomenFarmerSchemes(state.agricultureSchemes || [], { mode: "ALL" });
   const discussionPosts = filterWomenDiscussions(state.communityPosts || [], { category: "ALL" }, Boolean(state.isAdmin));
+  const storiesPosts = filterWomenDiscussions(state.communityPosts || [], { category: "SUCCESS_STORIES" }, Boolean(state.isAdmin));
   const totalVideos = mergeWomenVideos(state.womenVideos || [], false).length;
   const totalLearning = mergeWomenLearningResources(state.womenLearningResources || [], false).length;
 
-  const verifiedNearbyCount = (state.nearbyServiceListings || []).filter(
-    (x) => x.verificationStatus === "ADMIN_VERIFIED" && x.published === true
-  ).length;
-  const verifiedShgCount = (state.shgDirectoryListings || []).filter(
-    (x) => x.verificationStatus === "ADMIN_VERIFIED" && x.published === true
-  ).length;
-
   const stats = {
-    totalEligibleSchemes: allWomenSchemes.length,
-    dedicatedSchemes,
+    totalAgriSchemes: allAgriSchemes.length,
+    totalNonAgriSchemes: WOMEN_RURAL_NON_AGRI_SCHEMES.length,
     discussionCount: discussionPosts.length,
+    storiesCount: storiesPosts.length,
     totalVideos,
     totalLearning,
-    verifiedNearbyCount,
-    verifiedShgCount
+    advisorCount: Array.isArray(state.professors) ? state.professors.length : 0
   };
-
-  const tabs = [
-    { key: "schemes", en: "Govt Schemes", bn: "সরকারি প্রকল্প", count: stats.totalEligibleSchemes, icon: WF_NAV_ICONS.schemes },
-    { key: "videos", en: "Video Learning", bn: "ভিডিও লার্নিং", count: stats.totalVideos, icon: WF_NAV_ICONS.videos },
-    { key: "learning", en: "Learning Centre", bn: "লার্নিং সেন্টার", count: stats.totalLearning, icon: WF_NAV_ICONS.learning },
-    { key: "nearby", en: "Nearby Services", bn: "নিকটবর্তী পরিষেবা", count: null, icon: WF_NAV_ICONS.nearby },
-    { key: "shg", en: "SHG Search", bn: "SHG অনুসন্ধান", count: null, icon: WF_NAV_ICONS.shg },
-    { key: "enterprise", en: "Entrepreneurship & Finance", bn: "উদ্যোক্তা ও আর্থিক সহায়তা", count: null, icon: WF_NAV_ICONS.enterprise },
-    { key: "dashboard", en: "15 Support Areas", bn: "১৫টি সহায়তা কেন্দ্র", count: null, icon: WF_NAV_ICONS.dashboard },
-    { key: "discussion", en: "Discussion Board", bn: "আলোচনা বোর্ড", count: stats.discussionCount, icon: WF_NAV_ICONS.discussion }
-  ];
 
   return `
     <div data-module="women-farmer-zone" data-zone-dashboard="women-farmer" class="space-y-6">
       ${renderZoneTopNavBar("women-farmer")}
 
-      <!-- Hero Header -->
+      <!-- Compact Hero Header -->
       <section class="relative overflow-hidden rounded-3xl gv-hero-agritech text-white p-5 sm:p-7">
         <div class="absolute inset-0 gv-hero-grid pointer-events-none"></div>
         <div class="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div class="space-y-1.5">
             <span class="inline-block px-2.5 py-0.5 rounded-full bg-fuchsia-400/25 border border-fuchsia-300/40 text-fuchsia-100 text-[10px] font-extrabold uppercase tracking-wider">
-              ${bn ? "স্বতন্ত্র জোন • নারী কৃষক ক্ষমতায়ন" : "Zone 3 • Women Farmer Empowerment"}
+              ${bn ? "নারী কৃষক ক্ষমতায়ন জোন" : "Women Farmer Empowerment Zone"}
             </span>
             <h2 class="font-display text-2xl sm:text-3xl font-bold leading-tight">
               Women Farmer Zone | নারী কৃষক সহায়তা কেন্দ্র
             </h2>
             <p class="text-xs sm:text-sm text-[#DCFCE7]/95 max-w-2xl">
               ${bn
-                ? "পশ্চিমবঙ্গ ও কেন্দ্রীয় সরকারি প্রকল্প, ভিডিও লার্নিং, লার্নিং সেন্টার, পিন কোড ভিত্তিক নিকটবর্তী পরিষেবা, স্বনির্ভর গোষ্ঠী (SHG) অনুসন্ধান, উদ্যোক্তা ও আর্থিক সহায়তা, অধিকার, হেল্পলাইন ও আলোচনা বোর্ড।"
-                : "West Bengal & Central government schemes, Video Learning, Learning Centre, PIN-based Nearby Services, SHG Search, Entrepreneurship & Financial Support, rights, helplines & discussion board."}
+                ? "সরকারি প্রকল্প (কৃষি ও গ্রামীণ), সরকারি হেল্পলাইন, আলোচনা বোর্ড, নিকটবর্তী পরিষেবা, SHG অনুসন্ধান, কৃষি প্রশিক্ষণ, নারী কৃষি-উদ্যোক্তা, সাফল্যের গল্প এবং বিশেষজ্ঞ পরামর্শ।"
+                : "Women Eligibility Schemes, Official Helpline, Discussion Posts, Nearby Services, SHG Search, Women Agriculture Training, Women Agri-Entrepreneurship, Women Success Stories & Expert Guidance."}
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
@@ -885,7 +1572,7 @@ export function renderWomenFarmerZoneView(state) {
                 Admin CMS ↗
               </button>
             ` : ""}
-            ${renderBilingualBar(lang)}
+            ${renderBilingualBar(lang, false)}
           </div>
         </div>
       </section>
@@ -893,37 +1580,10 @@ export function renderWomenFarmerZoneView(state) {
       <!-- International Year of the Woman Farmer (2026) Banner -->
       ${renderInternationalBanner(lang)}
 
-      <!-- Sub-Navigation Tabs (Unified Sample 1 Floating Pill Dock) -->
-      <nav class="zn-tab-bar zn-tab-bar-wrap no-scrollbar" aria-label="Women Farmer Zone Navigation">
-        ${tabs.map((t) => {
-          const isActive = activeTab === t.key;
-          return `
-            <button
-              type="button"
-              data-wf-tab="${t.key}"
-              aria-current="${isActive ? "page" : "false"}"
-              class="zn-tab-btn ${isActive ? "is-active" : ""}"
-            >
-              ${t.icon}
-              <span>${escapeHtml(bn ? t.bn : t.en)}</span>
-              ${t.count !== null ? `<span class="zn-tab-count">${t.count}</span>` : ""}
-            </button>
-          `;
-        }).join("")}
-      </nav>
+      <!-- Exact 9 Features in Exact Required Order (1 → 9) -->
+      ${renderWomenZoneHomeGrid(state, lang, stats)}
 
-      <!-- Active Sub-View -->
-      ${activeTab === "dashboard" ? renderDashboardSubView(state, lang, stats) : ""}
-      ${activeTab === "schemes" ? renderSchemesSubView(state, lang) : ""}
-      ${activeTab === "learning" ? renderWomenLearningCentreSubView(state, lang) : ""}
-      ${activeTab === "videos" ? renderWomenYouTubeLibrarySubView(state, lang) : ""}
-      ${activeTab === "nearby" ? renderWomenNearbyServicesSubView(state, lang) : ""}
-      ${activeTab === "shg" ? renderWomenShgDiscoverySubView(state, lang) : ""}
-      ${activeTab === "enterprise" ? renderWomenEnterpriseFinanceSubView(state, lang) : ""}
-      ${activeTab === "discussion" ? renderDiscussionSubView(state, lang) : ""}
-      ${activeTab === "rights" ? renderRightsAndHelplinesSubView(lang) : ""}
-
-      <!-- Shared Common Services (accessible across all 4 Zones) -->
+      <!-- Shared Common Services (ONLY on Women Farmer Zone Home) -->
       ${renderSharedCommonModulesSection(state, "women-farmer")}
     </div>
   `;
