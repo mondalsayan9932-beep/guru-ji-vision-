@@ -253,6 +253,7 @@ const state = {
   shgDirectoryError: "",
   myPendingNearbyListings: [],
   myPendingShgListings: [],
+  myCommunityPosts: [],
   directoryAuditLogs: [],
   womenFarmer: createInitialWomenFarmerState(),
   womenCms: createInitialWomenCmsState(),
@@ -459,6 +460,7 @@ function clearPrivateStateOnLogout() {
   state.studyBookmarks = loadGuestBookmarks();
   state.myPendingNearbyListings = [];
   state.myPendingShgListings = [];
+  state.myCommunityPosts = [];
   state.directoryAuditLogs = [];
   state.nearbySyncRuns = [];
   state.userSkillProgress = [];
@@ -484,6 +486,7 @@ function clearPrivateStateOnLogout() {
         sigKey === "studyBookmarks" ||
         sigKey === "myPendingNearbyListings" ||
         sigKey === "myPendingShgListings" ||
+        sigKey === "myCommunityPosts" ||
         sigKey === "directoryAuditLogs" ||
         sigKey === "nearbySyncRuns" ||
         sigKey === "userSkillProgress" ||
@@ -579,7 +582,7 @@ const ROUTE_DATA_DEPS = {
     "firestoreMarketPrices", "agricultureSchemes", "meetings", "communityPosts", "professors"
   ]),
   "women-farmer": new Set([
-    "agricultureSchemes", "communityPosts", "meetings",
+    "agricultureSchemes", "communityPosts", "myCommunityPosts", "meetings",
     "womenVideos", "womenLearningResources",
     "nearbyServiceListings", "nearbyDirectoryLoading", "nearbyDirectoryError",
     "nearbySyncMeta", "shgDirectoryListings", "shgDirectoryLoading", "shgDirectoryError",
@@ -619,7 +622,7 @@ const ROUTE_DATA_DEPS = {
   admin: new Set([
     "appSettings", "homePromoBanner", "studyMaterials", "quizzes", "mockTests", "universitySyllabi", "discoveredStudyResources",
     "announcements", "careerOpportunities", "farmerQueries", "professors", "firestoreMarketPrices",
-    "agricultureSchemes", "agricultureSchemeHistory", "communityPosts",
+    "agricultureSchemes", "agricultureSchemeHistory", "communityPosts", "myCommunityPosts",
     "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
     "nearbyServiceListings", "nearbySyncMeta", "nearbySyncRuns",
     "shgDirectoryListings", "shgDirectoryLoading", "shgDirectoryError", "directoryAuditLogs",

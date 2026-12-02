@@ -1380,3 +1380,261 @@ export function buildCommentThreads(comments = [], isAdmin = false, currentUid =
     replies: repliesByParent.get(root.id) || []
   }));
 }
+
+// ----------------------------------------------------------------------------
+// PHASE 4: WOMEN SUCCESS STORIES — CATEGORIES, VALIDATION & MODERATION HELPERS
+// ----------------------------------------------------------------------------
+
+export const WOMEN_STORY_CATEGORIES = [
+  { key: "CROP_FARMING", en: "Crop Farming", bn: "ফসল চাষ" },
+  { key: "ORGANIC_FARMING", en: "Organic & Natural Farming", bn: "জৈব ও প্রাকৃতিক কৃষি" },
+  { key: "DAIRY_LIVESTOCK", en: "Dairy & Livestock", bn: "দুগ্ধ ও পশুপালন" },
+  { key: "HORTICULTURE_NURSERY", en: "Horticulture & Nursery", bn: "উদ্যানপালন ও নার্সারি" },
+  { key: "POULTRY_FISHERIES", en: "Poultry & Fisheries", bn: "পোল্ট্রি ও মৎস্য চাষ" },
+  { key: "SHG_ENTERPRISE", en: "SHG & Rural Enterprise", bn: "SHG ও গ্রামীণ উদ্যোগ" },
+  { key: "AGRI_INNOVATION", en: "Agri-Innovation & Mushroom", bn: "কৃষি উদ্ভাবন ও মাশরুম" },
+  { key: "RURAL_LEADERSHIP", en: "Women Leadership & Schemes", bn: "নারী নেতৃত্ব ও প্রকল্প" },
+  { key: "GENERAL", en: "Other Success Story", bn: "অন্যান্য সাফল্যের গল্প" }
+];
+
+export const ALLOWED_STORY_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp"
+]);
+
+export const MAX_STORY_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+export function getStoryCategoryMeta(key) {
+  return WOMEN_STORY_CATEGORIES.find((c) => c.key === key) || WOMEN_STORY_CATEGORIES[WOMEN_STORY_CATEGORIES.length - 1];
+}
+
+export function hasUnsafeStoryScript(value) {
+  const s = String(value || "");
+  if (!s) return false;
+  return (
+    /<\s*(script|iframe|object|embed|svg|style)\b/i.test(s) ||
+    /javascript\s*:/i.test(s) ||
+    /\bon(error|load|click|mouseover|focus)\s*=/i.test(s)
+  );
+}
+
+/**
+ * Validates Women Success Story submission/edit fields on the client before write.
+ * Mirrors firestore.rules constraints to prevent invalid writes and script injection.
+ */
+export function validateWomenSuccessStoryInput(input = {}, { allowShortLegacyBody = false } = {}) {
+  const title = String(input.title || "").trim();
+  const body = String(input.body || "").trim();
+  const authorName = String(input.authorName || "").trim();
+  const location = String(input.location || input.district || "").trim();
+  const storyCategory = String(input.storyCategory || "CROP_FARMING").trim();
+  const moderationNote = String(input.moderationNote || "").trim();
+
+  if (title.length < 3) {
+    return { ok: false, error: "Please enter a story title (at least 3 characters)." };
+  }
+  if (title.length > 140) {
+    return { ok: false, error: "Story title must be 140 characters or fewer." };
+  }
+  const minBody = allowShortLegacyBody ? 5 : 20;
+  if (body.length < minBody) {
+    return { ok: false, error: `Please write your success story (at least ${minBody} characters).` };
+  }
+  if (body.length > 3000) {
+    return { ok: false, error: "Story content must be 3,000 characters or fewer." };
+  }
+  if (authorName.length < 2 || authorName.length > 80) {
+    return { ok: false, error: "Please enter an author name (2 to 80 characters)." };
+  }
+  if (location.length < 2 || location.length > 120) {
+    return { ok: false, error: "Please enter your village, district, or state (2 to 120 characters)." };
+  }
+  if (!WOMEN_STORY_CATEGORIES.some((c) => c.key === storyCategory)) {
+    return { ok: false, error: "Please select a valid story category." };
+  }
+  if (moderationNote.length > 300) {
+    return { ok: false, error: "Moderation note must be 300 characters or fewer." };
+  }
+  if (
+    hasUnsafeStoryScript(title) ||
+    hasUnsafeStoryScript(body) ||
+    hasUnsafeStoryScript(authorName) ||
+    hasUnsafeStoryScript(location) ||
+    hasUnsafeStoryScript(moderationNote)
+  ) {
+    return { ok: false, error: "HTML scripts, embedded tags, or executable links are not permitted in story content." };
+  }
+
+  return {
+    ok: true,
+    cleaned: {
+      title,
+      body,
+      authorName,
+      location,
+      district: location.slice(0, 80),
+      storyCategory,
+      moderationNote
+    }
+  };
+}
+
+/**
+ * Validates optional story image uploads (strict raster images only, max 5 MB).
+ */
+export function validateStoryImageFile(file) {
+  if (!file) return { ok: true, file: null };
+  const mime = String(file.type || "").toLowerCase().trim();
+  const name = String(file.name || "").toLowerCase().trim();
+  const extOk = /\.(jpe?g|png|webp)$/i.test(name);
+  if (!ALLOWED_STORY_IMAGE_TYPES.has(mime) || (name && !extOk)) {
+    return {
+      ok: false,
+      error: "Only JPG, PNG, or WEBP photos are allowed for story images."
+    };
+  }
+  if (typeof file.size !== "number" || file.size <= 0) {
+    return { ok: false, error: "Selected image file appears empty. Please choose another photo." };
+  }
+  if (file.size > MAX_STORY_IMAGE_BYTES) {
+    return {
+      ok: false,
+      error: "Image is too large. Maximum allowed story photo size is 5 MB."
+    };
+  }
+  return { ok: true, file };
+}
+
+/**
+ * Normalizes story moderation state while preserving all legacy Admin-added
+ * ACTIVE stories (which may not have an explicit moderationStatus field).
+ */
+export function getStoryModerationMeta(story = {}) {
+  const rawMod = String(story?.moderationStatus || "").toUpperCase();
+  const rawStatus = String(story?.status || "ACTIVE").toUpperCase();
+
+  if (rawMod === "DRAFT") {
+    return {
+      code: "DRAFT",
+      isPublic: false,
+      labelEn: "Draft (Private)",
+      labelBn: "খসড়া (ব্যক্তিগত)",
+      badgeClass: "bg-slate-100 text-slate-800 border-slate-300"
+    };
+  }
+  if (rawMod === "PENDING") {
+    return {
+      code: "PENDING",
+      isPublic: false,
+      labelEn: "Pending Admin Approval",
+      labelBn: "অ্যাডমিন অনুমোদনের অপেক্ষায়",
+      badgeClass: "bg-amber-100 text-amber-950 border-amber-300"
+    };
+  }
+  if (rawMod === "REJECTED") {
+    return {
+      code: "REJECTED",
+      isPublic: false,
+      labelEn: "Changes Requested / Rejected",
+      labelBn: "সংশোধন প্রয়োজন / প্রত্যাখ্যাত",
+      badgeClass: "bg-rose-100 text-rose-900 border-rose-300"
+    };
+  }
+  if (rawStatus === "HIDDEN") {
+    return {
+      code: "HIDDEN",
+      isPublic: false,
+      labelEn: "Hidden by Admin",
+      labelBn: "অ্যাডমিন দ্বারা গোপন",
+      badgeClass: "bg-slate-200 text-slate-800 border-slate-300"
+    };
+  }
+  return {
+    code: "APPROVED",
+    isPublic: true,
+    labelEn: "Approved & Public",
+    labelBn: "অনুমোদিত ও প্রকাশিত",
+    badgeClass: "bg-emerald-100 text-emerald-900 border-emerald-300"
+  };
+}
+
+/**
+ * Merges public /communityPosts and private owner myCommunityPosts without
+ * duplicates, scoped strictly to Women Farmer Success Stories.
+ */
+export function mergeWomenSuccessStories(publicPosts = [], myPosts = []) {
+  const byId = new Map();
+  const ingest = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (!item || !item.id) continue;
+      if (item.board !== "WOMEN_FARMER" || item.category !== "SUCCESS_STORIES") continue;
+      byId.set(item.id, item);
+    }
+  };
+  ingest(publicPosts);
+  ingest(myPosts);
+  return Array.from(byId.values()).sort(
+    (a, b) => (Number(b.createdAtMs || b.updatedAtMs) || 0) - (Number(a.createdAtMs || a.updatedAtMs) || 0)
+  );
+}
+
+/**
+ * Filters Women Success Stories enforcing public visibility vs owner/Admin access:
+ * - Unauthenticated / other users see ONLY Approved + Active stories.
+ * - Authenticated authors also see their own Pending / Draft / Rejected stories.
+ * - Admins see ALL stories with optional status filtering.
+ */
+export function filterWomenSuccessStories({
+  publicPosts = [],
+  myPosts = [],
+  storyCategory = "ALL",
+  statusFilter = "ALL",
+  search = "",
+  currentUid = "",
+  isAdmin = false
+} = {}) {
+  const merged = mergeWomenSuccessStories(publicPosts, myPosts);
+  const q = String(search || "").trim().toLowerCase();
+
+  return merged.filter((story) => {
+    const meta = getStoryModerationMeta(story);
+    const isOwner = Boolean(currentUid && story.authorId && story.authorId === currentUid);
+
+    if (!isAdmin) {
+      // Never leak another user's pending/draft/rejected/hidden story
+      if (!meta.isPublic && !isOwner) return false;
+    }
+
+    if (statusFilter === "MINE") {
+      if (!isOwner) return false;
+    } else if (statusFilter !== "ALL") {
+      if (statusFilter === "REJECTED_OR_HIDDEN") {
+        if (meta.code !== "REJECTED" && meta.code !== "HIDDEN") return false;
+      } else if (meta.code !== statusFilter) {
+        return false;
+      }
+    }
+
+    if (storyCategory && storyCategory !== "ALL") {
+      const cat = story.storyCategory || "GENERAL";
+      if (cat !== storyCategory) return false;
+    }
+
+    if (!q) return true;
+    const catMeta = getStoryCategoryMeta(story.storyCategory || "GENERAL");
+    const haystack = [
+      story.title,
+      story.body,
+      story.authorName,
+      story.location,
+      story.district,
+      catMeta.en,
+      catMeta.bn
+    ].filter(Boolean).join(" ").toLowerCase();
+    return haystack.includes(q);
+  });
+}
+

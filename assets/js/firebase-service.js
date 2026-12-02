@@ -1098,7 +1098,7 @@ class FirebaseService {
     const privKey = `${uid}|${Boolean(isAdmin)}`;
     const requiredPrivateKeys = [
       "farmerQueries", "quizAttempts", "studyBookmarks",
-      "myPendingNearbyListings", "myPendingShgListings",
+      "myPendingNearbyListings", "myPendingShgListings", "myCommunityPosts",
       "userSkillProgress",
       ...(isAdmin ? ["directoryAuditLogs", "nearbySyncRuns"] : [])
     ];
@@ -1157,6 +1157,21 @@ class FirebaseService {
           updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
         })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
         onUpdate("myPendingShgListings", list);
+      },
+      () => {}
+    ));
+
+    // Phase 4: Authenticated author's own community posts & Women Success Stories (including Pending/Draft/Rejected)
+    this.setSub("myCommunityPosts", onSnapshot(
+      query(collection(this.db, "communityPosts"), where("authorId", "==", uid), limit(100)),
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...d.data(),
+          createdAtMs: getTimestampMs(d.data().createdAt || d.data().updatedAt),
+          updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
+        })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+        onUpdate("myCommunityPosts", list);
       },
       () => {}
     ));
@@ -1670,6 +1685,239 @@ class FirebaseService {
   async deleteCommunityPost(postId) {
     const { doc, deleteDoc } = this.mods.fsMod;
     await deleteDoc(doc(this.db, "communityPosts", postId));
+  }
+
+  // --------------------------------------------------------------------------
+  // PHASE 4: WOMEN SUCCESS STORIES — IMAGE UPLOAD, SAVE & ADMIN MODERATION
+  // Reuses /communityPosts (board: "WOMEN_FARMER", category: "SUCCESS_STORIES")
+  // --------------------------------------------------------------------------
+  async uploadWomenStoryImage(uid, file) {
+    if (!this.ready || !this.storage || !this.mods?.storageMod) {
+      throw new Error("Cloud image storage is currently unavailable. You can still submit your story without a photo.");
+    }
+    const effectiveUid = this.auth?.currentUser?.uid || uid;
+    if (!effectiveUid) throw new Error("Sign in required to upload a story photo.");
+    if (!file) return { imageUrl: "", imagePath: "" };
+
+    const mime = String(file.type || "").toLowerCase().trim();
+    const allowedMimes = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+    if (!allowedMimes.has(mime)) {
+      throw new Error("Only JPG, PNG, or WEBP photos are supported.");
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      throw new Error("Story photo must be 5 MB or smaller.");
+    }
+
+    const extMap = {
+      "image/jpeg": "jpg",
+      "image/jpg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp"
+    };
+    const ext = extMap[mime] || "jpg";
+    const baseName = String(file.name || "story_photo")
+      .replace(/\.[^.]+$/, "")
+      .replace(/[^A-Za-z0-9._-]+/g, "_")
+      .slice(0, 48) || "story_photo";
+    const fileName = `${Date.now()}_${baseName}.${ext}`;
+    const imagePath = `women_story_images/${effectiveUid}/${fileName}`;
+
+    try {
+      const { ref, uploadBytes, getDownloadURL } = this.mods.storageMod;
+      const storageRef = ref(this.storage, imagePath);
+      await uploadBytes(storageRef, file, {
+        contentType: mime,
+        cacheControl: "public,max-age=86400"
+      });
+      const imageUrl = await getDownloadURL(storageRef);
+      return { imageUrl, imagePath };
+    } catch (err) {
+      console.warn("Women story image upload failed:", err);
+      throw new Error(
+        err?.code === "storage/unauthorized"
+          ? "Photo upload permission denied. Please make sure you are signed in and the photo is a JPG/PNG/WEBP under 5 MB."
+          : "Photo upload failed due to a network or storage error. Your story text is preserved — you can retry or submit without a photo."
+      );
+    }
+  }
+
+  async deleteWomenStoryImage(imagePath) {
+    if (!imagePath || !this.ready || !this.storage || !this.mods?.storageMod?.deleteObject) return false;
+    try {
+      const { ref, deleteObject } = this.mods.storageMod;
+      await deleteObject(ref(this.storage, imagePath));
+      return true;
+    } catch (err) {
+      // Best-effort cleanup; ignore already-deleted files
+      console.warn("Story image cleanup skipped:", err?.code || err?.message);
+      return false;
+    }
+  }
+
+  async saveWomenSuccessStory(uid, data, { isAdmin = false, editId = "", existingDoc = null } = {}) {
+    if (!this.ready) throw new Error("Cloud connection unavailable. Please try again.");
+    const effectiveUid = this.auth?.currentUser?.uid || uid;
+    if (!effectiveUid) throw new Error("Sign in required to submit or edit a success story.");
+
+    const { collection, doc, addDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    const validStoryCats = [
+      "CROP_FARMING", "ORGANIC_FARMING", "DAIRY_LIVESTOCK", "HORTICULTURE_NURSERY",
+      "POULTRY_FISHERIES", "SHG_ENTERPRISE", "AGRI_INNOVATION", "RURAL_LEADERSHIP", "GENERAL"
+    ];
+
+    const title = String(data.title || "").trim().slice(0, 140);
+    const body = String(data.body || "").trim().slice(0, 3000);
+    const authorName = String(data.authorName || "Women Farmer Member").trim().slice(0, 80);
+    const location = String(data.location || data.district || "").trim().slice(0, 120);
+    const district = location.slice(0, 80);
+    const storyCategory = validStoryCats.includes(data.storyCategory) ? data.storyCategory : "CROP_FARMING";
+    const imageUrl = String(data.imageUrl || "").trim().slice(0, 600);
+    const imagePath = String(data.imagePath || "").trim().slice(0, 260);
+    const moderationNote = String(data.moderationNote || "").trim().slice(0, 300);
+
+    const hasUnsafe = (v) =>
+      /<\s*(script|iframe|object|embed|svg|style)\b/i.test(v) ||
+      /javascript\s*:/i.test(v) ||
+      /\bon(error|load|click|mouseover|focus)\s*=/i.test(v);
+
+    if (title.length < 3 || body.length < 5 || authorName.length < 1) {
+      throw new Error("Please complete the story title, author name, and story content.");
+    }
+    if (hasUnsafe(title) || hasUnsafe(body) || hasUnsafe(authorName) || hasUnsafe(location) || hasUnsafe(moderationNote)) {
+      throw new Error("Scripts or unsafe HTML tags are not allowed.");
+    }
+
+    if (editId) {
+      // Enforce ownership check client-side (also strictly enforced in firestore.rules)
+      if (!isAdmin && existingDoc && existingDoc.authorId && existingDoc.authorId !== effectiveUid) {
+        throw new Error("You can only edit your own submitted success stories.");
+      }
+
+      if (isAdmin) {
+        const requestedMod = ["APPROVED", "PENDING", "DRAFT", "REJECTED"].includes(data.moderationStatus)
+          ? data.moderationStatus
+          : "APPROVED";
+        const requestedStatus = requestedMod === "APPROVED"
+          ? (data.status === "HIDDEN" ? "HIDDEN" : "ACTIVE")
+          : "HIDDEN";
+
+        const adminPayload = {
+          title,
+          body,
+          authorName,
+          location,
+          district,
+          storyCategory,
+          imageUrl,
+          imagePath,
+          moderationStatus: requestedMod,
+          status: requestedStatus,
+          moderationNote,
+          moderatedBy: effectiveUid,
+          moderatedAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        };
+        await updateDoc(doc(this.db, "communityPosts", editId), adminPayload);
+        return { id: editId, action: "updated", moderationStatus: requestedMod, status: requestedStatus };
+      }
+
+      // Non-admin author editing their own story: never alter authorId, never self-approve
+      const authorMod = data.saveAsDraft ? "DRAFT" : "PENDING";
+      const authorPayload = {
+        title,
+        body,
+        authorName,
+        location,
+        district,
+        storyCategory,
+        imageUrl,
+        imagePath,
+        moderationStatus: authorMod,
+        status: "HIDDEN",
+        updatedAt: serverTimestamp()
+      };
+      await updateDoc(doc(this.db, "communityPosts", editId), authorPayload);
+      return { id: editId, action: "updated", moderationStatus: authorMod, status: "HIDDEN" };
+    }
+
+    // Create new Women Success Story (authorId ALWAYS derived from authenticated UID)
+    const createPayload = {
+      authorId: effectiveUid,
+      authorName,
+      collegeGroup: "Women Farmer Zone",
+      topic: "FARM_TALK",
+      board: "WOMEN_FARMER",
+      category: "SUCCESS_STORIES",
+      storyCategory,
+      location,
+      district,
+      title,
+      body,
+      imageUrl,
+      imagePath,
+      helpfulCount: 0,
+      commentCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
+
+    if (isAdmin) {
+      const mod = ["APPROVED", "PENDING", "DRAFT", "REJECTED"].includes(data.moderationStatus)
+        ? data.moderationStatus
+        : "APPROVED";
+      createPayload.moderationStatus = mod;
+      createPayload.status = mod === "APPROVED" && data.status !== "HIDDEN" ? "ACTIVE" : "HIDDEN";
+      if (moderationNote) createPayload.moderationNote = moderationNote;
+      createPayload.moderatedBy = effectiveUid;
+      createPayload.moderatedAt = serverTimestamp();
+    } else {
+      createPayload.moderationStatus = data.saveAsDraft ? "DRAFT" : "PENDING";
+      createPayload.status = "HIDDEN";
+    }
+
+    const docRef = await addDoc(collection(this.db, "communityPosts"), createPayload);
+    return {
+      id: docRef.id,
+      action: "created",
+      moderationStatus: createPayload.moderationStatus,
+      status: createPayload.status
+    };
+  }
+
+  async moderateWomenSuccessStory(adminUid, postId, { moderationStatus = "APPROVED", status = "ACTIVE", moderationNote = "" } = {}) {
+    if (!this.ready || !postId) throw new Error("Unable to moderate story.");
+    const effectiveUid = this.auth?.currentUser?.uid || adminUid;
+    if (!effectiveUid) throw new Error("Admin authentication required.");
+
+    const { doc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    const validMod = ["APPROVED", "PENDING", "DRAFT", "REJECTED"].includes(moderationStatus)
+      ? moderationStatus
+      : "APPROVED";
+    const resolvedStatus = validMod === "APPROVED" && status === "ACTIVE" ? "ACTIVE" : "HIDDEN";
+
+    await updateDoc(doc(this.db, "communityPosts", postId), {
+      moderationStatus: validMod,
+      status: resolvedStatus,
+      moderationNote: String(moderationNote || "").trim().slice(0, 300),
+      moderatedBy: effectiveUid,
+      moderatedAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    return { id: postId, moderationStatus: validMod, status: resolvedStatus };
+  }
+
+  async clearWomenSuccessStoryImage(adminUid, postId, imagePath = "") {
+    if (!this.ready || !postId) throw new Error("Unable to remove image.");
+    const { doc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    await updateDoc(doc(this.db, "communityPosts", postId), {
+      imageUrl: "",
+      imagePath: "",
+      updatedAt: serverTimestamp()
+    });
+    if (imagePath) {
+      await this.deleteWomenStoryImage(imagePath);
+    }
+    return true;
   }
 
   // Threaded Comments & Replies (/communityPosts/{postId}/comments)

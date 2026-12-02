@@ -13,13 +13,25 @@ import { firebaseService } from "./firebase-service.js";
 import { extractYouTubeInfo } from "./edu-cms-utils.js";
 import { mergeAgricultureSchemes } from "./govt-schemes-data.js";
 import {
+  mergeWomenSuccessStories,
+  validateStoryImageFile,
+  validateWomenSuccessStoryInput
+} from "./women-farmer-data.js";
+import {
   mergeWomenLearningResources,
   mergeWomenVideos
 } from "./women-learning-data.js";
 
 export function createInitialWomenCmsState() {
   return {
-    section: "videos", // "videos" | "learning" | "discovery" | "schemes"
+    section: "videos", // "stories-admin" | "videos" | "learning" | "nearby-admin" | "shg-admin" | "discovery" | "schemes"
+    storyStatusFilter: "ALL", // "ALL" | "PENDING" | "APPROVED" | "DRAFT" | "REJECTED_OR_HIDDEN"
+    storySearch: "",
+    editingStoryId: "",
+    storyImageRemoved: false,
+    storyImageError: "",
+    storyPendingFileName: "",
+    storyPendingPreviewUrl: "",
     discoveryQuery: "",
     discoveryLoading: false,
     discoveryStatusMsg: "",
@@ -39,10 +51,25 @@ export function bindWomenCmsEvents({
     return state.womenCms;
   };
 
+  let adminPendingStoryImageFile = null;
+  const clearAdminStoryImage = (cms, markRemoved = false) => {
+    adminPendingStoryImageFile = null;
+    if (cms.storyPendingPreviewUrl && cms.storyPendingPreviewUrl.startsWith("blob:")) {
+      try { URL.revokeObjectURL(cms.storyPendingPreviewUrl); } catch (_) {}
+    }
+    cms.storyPendingPreviewUrl = "";
+    cms.storyPendingFileName = "";
+    cms.storyImageError = "";
+    cms.storyImageRemoved = Boolean(markRemoved);
+  };
+
   // CLICK EVENTS
   document.addEventListener("click", async (e) => {
     const target = e.target.closest(
-      "[data-wcms-section], [data-wcms-edit-video], [data-wcms-toggle-video], [data-wcms-del-video], " +
+      "[data-wcms-section], [data-open-admin-women-stories], " +
+      "[data-wcms-story-filter], [data-wcms-edit-story], #awsCancelEdit, #awsClearImage, " +
+      "[data-wcms-mod-story], [data-wcms-hide-story], [data-wcms-remove-story-img], [data-wcms-del-story], " +
+      "[data-wcms-edit-video], [data-wcms-toggle-video], [data-wcms-del-video], " +
       "#awvCancelEdit, [data-wcms-edit-learning], [data-wcms-toggle-learning], [data-wcms-del-learning], " +
       "#awlCancelEdit, #wcmsRunDiscoveryBtn, [data-wcms-queue-candidate], [data-wcms-queue-status], " +
       "[data-wcms-del-queue], [data-wcms-promote-queue], [data-wcms-open-scheme-editor]"
@@ -54,10 +81,125 @@ export function bindWomenCmsEvents({
     }
     const cms = ensureCms();
 
+    // Direct jump from Community Moderation tab to Women Success Stories Studio
+    if (target.dataset.openAdminWomenStories) {
+      state.adminSubTab = "women-cms";
+      cms.section = "stories-admin";
+      renderActiveView();
+      return;
+    }
+
     // 1. Sub-section switcher
     if (target.dataset.wcmsSection) {
       cms.section = target.dataset.wcmsSection;
       renderActiveView();
+      return;
+    }
+
+    // 1B. Phase 4: Women Success Stories Admin Moderation & Management
+    if (target.dataset.wcmsStoryFilter) {
+      cms.storyStatusFilter = target.dataset.wcmsStoryFilter;
+      renderActiveView();
+      return;
+    }
+
+    if (target.dataset.wcmsEditStory) {
+      cms.editingStoryId = target.dataset.wcmsEditStory;
+      clearAdminStoryImage(cms, false);
+      renderActiveView();
+      document.getElementById("adminWomenStoryForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+
+    if (target.id === "awsCancelEdit") {
+      cms.editingStoryId = "";
+      clearAdminStoryImage(cms, false);
+      renderActiveView();
+      return;
+    }
+
+    if (target.id === "awsClearImage") {
+      clearAdminStoryImage(cms, true);
+      const input = document.getElementById("awsImageInput");
+      if (input) input.value = "";
+      renderActiveView();
+      return;
+    }
+
+    if (target.dataset.wcmsModStory) {
+      const storyId = target.dataset.wcmsModStory;
+      const nextMod = target.dataset.nextMod === "REJECTED" ? "REJECTED" : "APPROVED";
+      let note = "";
+      if (nextMod === "REJECTED") {
+        const entered = window.prompt("Optional feedback note for the author (shown to them so they can edit & resubmit):", "");
+        if (entered === null) return;
+        note = entered.trim();
+      }
+      try {
+        await firebaseService.moderateWomenSuccessStory(state.user.uid, storyId, {
+          moderationStatus: nextMod,
+          status: nextMod === "APPROVED" ? "ACTIVE" : "HIDDEN",
+          moderationNote: note
+        });
+        showToast(nextMod === "APPROVED" ? "Success story approved & published publicly!" : "Success story rejected / moved to hidden.");
+        renderActiveView();
+      } catch (err) {
+        showToast(err.message || "Unable to moderate success story.", true);
+      }
+      return;
+    }
+
+    if (target.dataset.wcmsHideStory) {
+      const storyId = target.dataset.wcmsHideStory;
+      try {
+        await firebaseService.moderateWomenSuccessStory(state.user.uid, storyId, {
+          moderationStatus: "APPROVED",
+          status: "HIDDEN",
+          moderationNote: ""
+        });
+        showToast("Success story hidden from public view.");
+        renderActiveView();
+      } catch (err) {
+        showToast(err.message || "Unable to hide success story.", true);
+      }
+      return;
+    }
+
+    if (target.dataset.wcmsRemoveStoryImg) {
+      const storyId = target.dataset.wcmsRemoveStoryImg;
+      const allStories = mergeWomenSuccessStories(state.communityPosts || [], state.myCommunityPosts || []);
+      const story = allStories.find((s) => s.id === storyId);
+      if (!story) return;
+      if (!window.confirm("Remove the attached photo from this success story?")) return;
+      try {
+        await firebaseService.clearWomenSuccessStoryImage(state.user.uid, storyId, story.imagePath || "");
+        showToast("Story image removed.");
+        renderActiveView();
+      } catch (err) {
+        showToast(err.message || "Unable to remove story image.", true);
+      }
+      return;
+    }
+
+    if (target.dataset.wcmsDelStory) {
+      const storyId = target.dataset.wcmsDelStory;
+      const allStories = mergeWomenSuccessStories(state.communityPosts || [], state.myCommunityPosts || []);
+      const story = allStories.find((s) => s.id === storyId);
+      if (!window.confirm("Delete this Women Success Story permanently?")) return;
+      try {
+        await firebaseService.deleteCommunityPost(storyId);
+        if (story?.imagePath) {
+          await firebaseService.deleteWomenStoryImage(story.imagePath);
+        }
+        if (cms.editingStoryId === storyId) {
+          cms.editingStoryId = "";
+          clearAdminStoryImage(cms, false);
+        }
+        showToast("Success story deleted permanently.");
+        renderActiveView();
+      } catch (err) {
+        showToast(err.message || "Unable to delete success story.", true);
+      }
       return;
     }
 
@@ -378,6 +520,159 @@ export function bindWomenCmsEvents({
           showToast(err.message || "Unable to save learning guide.", true);
         }
       });
+      return;
+    }
+
+    // Save / Edit / Moderate Women Success Story (Admin Studio)
+    if (form.id === "adminWomenStoryForm") {
+      e.preventDefault();
+      if (!state.user || !state.isAdmin) { showToast("Admin access required.", true); return; }
+      const cms = ensureCms();
+      const editId = document.getElementById("awsEditId")?.value?.trim() || "";
+      const allStories = mergeWomenSuccessStories(state.communityPosts || [], state.myCommunityPosts || []);
+      const existingDoc = editId ? allStories.find((s) => s.id === editId) : null;
+
+      const rawInput = {
+        title: document.getElementById("awsTitle")?.value || "",
+        authorName: document.getElementById("awsAuthorName")?.value || "",
+        location: document.getElementById("awsLocation")?.value || "",
+        storyCategory: document.getElementById("awsCategory")?.value || "CROP_FARMING",
+        body: document.getElementById("awsBody")?.value || "",
+        moderationNote: document.getElementById("awsModNote")?.value || ""
+      };
+      const check = validateWomenSuccessStoryInput(rawInput, { allowShortLegacyBody: true });
+      if (!check.ok) {
+        showToast(check.error, true);
+        return;
+      }
+
+      if (adminPendingStoryImageFile) {
+        const imgCheck = validateStoryImageFile(adminPendingStoryImageFile);
+        if (!imgCheck.ok) {
+          cms.storyImageError = imgCheck.error;
+          showToast(imgCheck.error, true);
+          return;
+        }
+      }
+
+      const modSelect = document.getElementById("awsModStatus")?.value || "APPROVED_ACTIVE";
+      let moderationStatus = "APPROVED";
+      let status = "ACTIVE";
+      if (modSelect === "APPROVED_HIDDEN") {
+        moderationStatus = "APPROVED";
+        status = "HIDDEN";
+      } else if (["PENDING", "DRAFT", "REJECTED"].includes(modSelect)) {
+        moderationStatus = modSelect;
+        status = "HIDDEN";
+      }
+
+      await withBusySubmit(form, async () => {
+        try {
+          let imageUrl = cms.storyImageRemoved ? "" : (existingDoc?.imageUrl || "");
+          let imagePath = cms.storyImageRemoved ? "" : (existingDoc?.imagePath || "");
+          const oldImagePath = (cms.storyImageRemoved || adminPendingStoryImageFile) ? (existingDoc?.imagePath || "") : "";
+
+          if (adminPendingStoryImageFile) {
+            const uploaded = await firebaseService.uploadWomenStoryImage(state.user.uid, adminPendingStoryImageFile);
+            imageUrl = uploaded.imageUrl;
+            imagePath = uploaded.imagePath;
+          }
+
+          await firebaseService.saveWomenSuccessStory(
+            state.user.uid,
+            {
+              ...check.cleaned,
+              imageUrl,
+              imagePath,
+              moderationStatus,
+              status
+            },
+            {
+              isAdmin: true,
+              editId,
+              existingDoc
+            }
+          );
+
+          if (oldImagePath && oldImagePath !== imagePath) {
+            await firebaseService.deleteWomenStoryImage(oldImagePath);
+          }
+
+          cms.editingStoryId = "";
+          clearAdminStoryImage(cms, false);
+          showToast(editId ? "Success story updated!" : "Success story saved!");
+          renderActiveView();
+        } catch (err) {
+          showToast(err.message || "Unable to save success story.", true);
+        }
+      });
+    }
+  });
+
+  // INPUT & CHANGE EVENTS for Admin Women Success Stories search + image picker
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "awsSearch") {
+      const cms = ensureCms();
+      const start = e.target.selectionStart;
+      const end = e.target.selectionEnd;
+      cms.storySearch = e.target.value;
+      renderActiveView();
+      const el = document.getElementById("awsSearch");
+      if (el) {
+        el.focus();
+        try { el.setSelectionRange(start, end); } catch (_) {}
+      }
+    }
+  });
+
+  document.addEventListener("change", (e) => {
+    if (e.target.id === "awsImageInput") {
+      const cms = ensureCms();
+      const file = e.target.files?.[0] || null;
+      if (!file) {
+        clearAdminStoryImage(cms, false);
+        renderActiveView();
+        return;
+      }
+      const check = validateStoryImageFile(file);
+      if (!check.ok) {
+        adminPendingStoryImageFile = null;
+        cms.storyImageError = check.error;
+        e.target.value = "";
+        showToast(check.error, true);
+        renderActiveView();
+        return;
+      }
+      if (cms.storyPendingPreviewUrl && cms.storyPendingPreviewUrl.startsWith("blob:")) {
+        try { URL.revokeObjectURL(cms.storyPendingPreviewUrl); } catch (_) {}
+      }
+      adminPendingStoryImageFile = file;
+      cms.storyImageRemoved = false;
+      cms.storyImageError = "";
+      cms.storyPendingFileName = file.name;
+      try {
+        cms.storyPendingPreviewUrl = URL.createObjectURL(file);
+      } catch (_) {
+        cms.storyPendingPreviewUrl = "";
+      }
+      const snap = {
+        title: document.getElementById("awsTitle")?.value ?? "",
+        authorName: document.getElementById("awsAuthorName")?.value ?? "",
+        location: document.getElementById("awsLocation")?.value ?? "",
+        category: document.getElementById("awsCategory")?.value ?? "CROP_FARMING",
+        modStatus: document.getElementById("awsModStatus")?.value ?? "APPROVED_ACTIVE",
+        body: document.getElementById("awsBody")?.value ?? "",
+        modNote: document.getElementById("awsModNote")?.value ?? ""
+      };
+      renderActiveView();
+      const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      setV("awsTitle", snap.title);
+      setV("awsAuthorName", snap.authorName);
+      setV("awsLocation", snap.location);
+      setV("awsCategory", snap.category);
+      setV("awsModStatus", snap.modStatus);
+      setV("awsBody", snap.body);
+      setV("awsModNote", snap.modNote);
     }
   });
 }

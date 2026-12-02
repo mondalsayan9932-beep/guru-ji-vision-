@@ -8,13 +8,19 @@
 // 4. Automatic Official Scheme Discovery + Admin Review Queue (PENDING_REVIEW -> Verified)
 // ============================================================================
 
-import { escapeHtml, safeUrl } from "./calculators.js";
+import { escapeHtml, formatDateShort, safeUrl } from "./calculators.js";
 import {
   SCHEME_CATEGORIES,
   evaluateSchemeVerification,
   mergeAgricultureSchemes
 } from "./govt-schemes-data.js";
-import { getWomenSchemeClassification } from "./women-farmer-data.js";
+import {
+  WOMEN_STORY_CATEGORIES,
+  getStoryCategoryMeta,
+  getStoryModerationMeta,
+  getWomenSchemeClassification,
+  mergeWomenSuccessStories
+} from "./women-farmer-data.js";
 import {
   WOMEN_LEARNING_PILLARS,
   WOMEN_LEARNING_PILLAR_MAP,
@@ -73,8 +79,11 @@ export function renderAdminWomenCmsView(state) {
   const pendingNearbyCount = allNearby.filter((n) => n.verificationStatus === "PENDING_REVIEW").length;
   const allShgs = Array.isArray(state.shgDirectoryListings) ? state.shgDirectoryListings : [];
   const pendingShgCount = allShgs.filter((s) => s.verificationStatus === "PENDING_REVIEW").length;
+  const allStories = mergeWomenSuccessStories(state.communityPosts || [], state.myCommunityPosts || []);
+  const pendingStoryCount = allStories.filter((s) => getStoryModerationMeta(s).code === "PENDING").length;
 
   const subTabs = [
+    ["stories-admin", `Success Stories (${allStories.length}${pendingStoryCount ? ` • ${pendingStoryCount} Pending` : ""})`],
     ["videos", `YouTube Library (${allVideos.length})`],
     ["learning", `Learning Centre (${allLearning.length})`],
     ["nearby-admin", `Nearby Services (${allNearby.length}${pendingNearbyCount ? ` • ${pendingNearbyCount} Pending` : ""})`],
@@ -89,7 +98,7 @@ export function renderAdminWomenCmsView(state) {
         <div>
           <h3 class="font-display text-lg font-bold text-[#14532D]">Women Farmer Zone Content Studio</h3>
           <p class="text-xs text-[#496052]">
-            Manage West Bengal &amp; Central women-eligible schemes, 10-category YouTube Library, 7-pillar Learning Centre, Admin-Verified Nearby Services, SHG Directory &amp; Official Discovery Queue.
+            Manage Women Success Stories moderation, West Bengal &amp; Central women-eligible schemes, YouTube Library, Learning Centre, Nearby Services, SHG Directory &amp; Official Discovery Queue.
           </p>
         </div>
         <button type="button" data-nav="women-farmer" class="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold shrink-0">
@@ -109,6 +118,7 @@ export function renderAdminWomenCmsView(state) {
         `).join("")}
       </div>
 
+      ${section === "stories-admin" ? renderAdminWomenStoriesSection(state, allStories) : ""}
       ${section === "videos" ? renderAdminWomenVideosSection(state, allVideos) : ""}
       ${section === "learning" ? renderAdminWomenLearningSection(state, allLearning) : ""}
       ${section === "nearby-admin" ? renderAdminNearbyServicesSection(state, allNearby) : ""}
@@ -1044,3 +1054,253 @@ function renderDirectoryAuditTrailPanel(state, entityTypeFilter) {
     </div>
   `;
 }
+
+// ----------------------------------------------------------------------------
+// PHASE 4: ADMIN WOMEN SUCCESS STORIES MODERATION & MANAGEMENT STUDIO
+// ----------------------------------------------------------------------------
+function renderAdminWomenStoriesSection(state, allStories) {
+  const cms = state.womenCms || {};
+  const filterStatus = cms.storyStatusFilter || "ALL";
+  const search = String(cms.storySearch || "").trim().toLowerCase();
+  const editingId = cms.editingStoryId || "";
+  const editingStory = editingId ? allStories.find((s) => s.id === editingId) : null;
+
+  const counts = {
+    ALL: allStories.length,
+    PENDING: allStories.filter((s) => getStoryModerationMeta(s).code === "PENDING").length,
+    APPROVED: allStories.filter((s) => getStoryModerationMeta(s).code === "APPROVED").length,
+    DRAFT: allStories.filter((s) => getStoryModerationMeta(s).code === "DRAFT").length,
+    REJECTED_OR_HIDDEN: allStories.filter((s) => {
+      const c = getStoryModerationMeta(s).code;
+      return c === "REJECTED" || c === "HIDDEN";
+    }).length
+  };
+
+  const filtered = allStories.filter((s) => {
+    const meta = getStoryModerationMeta(s);
+    if (filterStatus === "PENDING" && meta.code !== "PENDING") return false;
+    if (filterStatus === "APPROVED" && meta.code !== "APPROVED") return false;
+    if (filterStatus === "DRAFT" && meta.code !== "DRAFT") return false;
+    if (filterStatus === "REJECTED_OR_HIDDEN" && meta.code !== "REJECTED" && meta.code !== "HIDDEN") return false;
+    if (!search) return true;
+    const catMeta = getStoryCategoryMeta(s.storyCategory || "GENERAL");
+    const hay = [s.title, s.body, s.authorName, s.location, s.district, catMeta.en, catMeta.bn, meta.code]
+      .filter(Boolean).join(" ").toLowerCase();
+    return hay.includes(search);
+  });
+
+  const editModCode = editingStory ? getStoryModerationMeta(editingStory).code : "APPROVED";
+  const effectivePreview = cms.storyImageRemoved
+    ? ""
+    : (cms.storyPendingPreviewUrl || editingStory?.imageUrl || "");
+
+  return `
+    <div data-admin-women-stories="1" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Left Column: Admin Create / Full Edit Form -->
+      <form id="adminWomenStoryForm" class="lg:col-span-5 gv-card p-5 space-y-3 h-fit border border-[#CDE0D3]">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h4 id="awsFormTitle" class="text-base font-extrabold text-[#14532D]">
+              ${editingStory ? "Edit & Moderate Success Story" : "Add Official Women Success Story"}
+            </h4>
+            <p class="text-[11px] text-[#496052]">
+              ${editingStory
+                ? "Edit content, photo, category, or moderation state. Original author ownership is preserved."
+                : "Publish a verified Admin story directly or save as Draft."}
+            </p>
+          </div>
+          ${editingStory ? `
+            <button type="button" id="awsCancelEdit" class="text-xs font-extrabold text-rose-600 hover:underline shrink-0">
+              Cancel Edit
+            </button>
+          ` : ""}
+        </div>
+
+        <input id="awsEditId" type="hidden" value="${escapeHtml(editingStory?.id || "")}" />
+
+        <label class="block">
+          <span class="text-xs font-bold text-[#132219]">Story Title *</span>
+          <input id="awsTitle" type="text" required minlength="3" maxlength="140" value="${escapeHtml(editingStory?.title || "")}" placeholder="e.g., Organic Vegetable Cluster Led by Nadia Women SHG" class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+        </label>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <label class="block">
+            <span class="text-xs font-bold text-[#132219]">Author Name *</span>
+            <input id="awsAuthorName" type="text" required minlength="2" maxlength="80" value="${escapeHtml(editingStory?.authorName || state.userProfile?.displayName || state.user?.displayName || "Admin Editorial")}" class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+          </label>
+          <label class="block">
+            <span class="text-xs font-bold text-[#132219]">Location *</span>
+            <input id="awsLocation" type="text" required minlength="2" maxlength="120" value="${escapeHtml(editingStory?.location || editingStory?.district || "")}" placeholder="Village / District / State" class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+          </label>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <label class="block">
+            <span class="text-xs font-bold text-[#132219]">Story Category *</span>
+            <select id="awsCategory" required class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm bg-white">
+              ${WOMEN_STORY_CATEGORIES.map((c) => `
+                <option value="${escapeHtml(c.key)}" ${(editingStory?.storyCategory || "CROP_FARMING") === c.key ? "selected" : ""}>
+                  ${escapeHtml(c.en)}
+                </option>
+              `).join("")}
+            </select>
+          </label>
+
+          <label class="block">
+            <span class="text-xs font-bold text-[#132219]">Moderation &amp; Visibility *</span>
+            <select id="awsModStatus" required class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm bg-white font-semibold">
+              <option value="APPROVED_ACTIVE" ${(editModCode === "APPROVED") ? "selected" : ""}>Approved &amp; Publicly Visible</option>
+              <option value="PENDING" ${editModCode === "PENDING" ? "selected" : ""}>Pending Review (Hidden)</option>
+              <option value="DRAFT" ${editModCode === "DRAFT" ? "selected" : ""}>Draft (Hidden)</option>
+              <option value="REJECTED" ${editModCode === "REJECTED" ? "selected" : ""}>Rejected / Changes Requested (Hidden)</option>
+              <option value="APPROVED_HIDDEN" ${editModCode === "HIDDEN" ? "selected" : ""}>Hidden / Unpublished by Admin</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="block">
+          <span class="text-xs font-bold text-[#132219]">Story Content * (max 3,000 chars)</span>
+          <textarea id="awsBody" rows="5" required minlength="5" maxlength="3000" placeholder="Write the full inspiring success story..." class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm bg-white">${escapeHtml(editingStory?.body || "")}</textarea>
+        </label>
+
+        <label class="block">
+          <span class="text-xs font-bold text-[#132219]">Admin Moderation / Review Note (Optional — visible to author if rejected)</span>
+          <input id="awsModNote" type="text" maxlength="300" value="${escapeHtml(editingStory?.moderationNote || "")}" placeholder="e.g., Please remove personal phone number and resubmit." class="mt-1 w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+        </label>
+
+        <div class="space-y-2">
+          <span class="block text-xs font-bold text-[#132219]">Story Image (Optional — JPG/PNG/WEBP, max 5 MB)</span>
+          <input id="awsImageInput" type="file" accept="image/jpeg,image/png,image/webp" class="block w-full text-xs text-[#496052] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-extrabold file:bg-[#ECFDF5] file:text-[#14532D] border border-[#CDE0D3] rounded-xl p-1.5 bg-white" />
+          ${cms.storyImageError ? `<p class="text-[11px] font-bold text-rose-700">${escapeHtml(cms.storyImageError)}</p>` : ""}
+          ${effectivePreview ? `
+            <div class="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#F8FAFC] border border-[#CDE0D3]">
+              <img src="${escapeHtml(effectivePreview)}" alt="Admin story preview" class="w-20 h-14 rounded-lg object-cover border border-[#CDE0D3]" />
+              <div class="flex-1 min-w-0 text-[11px] text-[#496052] truncate">
+                ${escapeHtml(cms.storyPendingFileName || "Attached story image")}
+              </div>
+              <button type="button" id="awsClearImage" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-extrabold">
+                Remove
+              </button>
+            </div>
+          ` : ""}
+        </div>
+
+        <button type="submit" class="w-full min-h-[44px] py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold transition-colors">
+          ${editingStory ? "Save Story Changes" : "Save Success Story"}
+        </button>
+      </form>
+
+      <!-- Right Column: Moderation Queue & All Stories Manager -->
+      <div class="lg:col-span-7 space-y-3">
+        <div class="gv-card p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h4 class="text-sm sm:text-base font-extrabold text-[#14532D]">
+              Submitted &amp; Published Women Success Stories (${filtered.length})
+            </h4>
+            <input id="awsSearch" type="search" value="${escapeHtml(cms.storySearch || "")}" placeholder="Search stories, authors, locations..." class="w-full sm:w-64 px-3 py-1.5 rounded-xl border border-[#CDE0D3] text-xs bg-white" />
+          </div>
+
+          <div class="flex flex-wrap gap-1.5">
+            ${[
+              ["ALL", `All (${counts.ALL})`],
+              ["PENDING", `Pending Approval (${counts.PENDING})`],
+              ["APPROVED", `Approved / Public (${counts.APPROVED})`],
+              ["DRAFT", `Drafts (${counts.DRAFT})`],
+              ["REJECTED_OR_HIDDEN", `Rejected / Hidden (${counts.REJECTED_OR_HIDDEN})`]
+            ].map(([k, lbl]) => `
+              <button
+                type="button"
+                data-wcms-story-filter="${k}"
+                class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
+                  filterStatus === k
+                    ? (k === "PENDING" ? "bg-amber-600 text-white" : "bg-[#14532D] text-white")
+                    : "bg-[#F8FAFC] hover:bg-[#ECFDF5] border border-[#CDE0D3] text-[#14532D]"
+                }"
+              >${escapeHtml(lbl)}</button>
+            `).join("")}
+          </div>
+        </div>
+
+        ${filtered.length === 0 ? `
+          <div class="gv-card p-8 text-center text-xs sm:text-sm text-[#496052]">
+            No Women Success Stories match this filter yet.
+          </div>
+        ` : `
+          <div class="space-y-3">
+            ${filtered.map((s) => {
+              const modMeta = getStoryModerationMeta(s);
+              const catMeta = getStoryCategoryMeta(s.storyCategory || "GENERAL");
+              const safeImg = s.imageUrl ? safeUrl(s.imageUrl) : "";
+              const loc = String(s.location || s.district || "").trim();
+              const dt = formatDateShort(s.createdAtMs || s.updatedAtMs);
+              const isSelected = editingId === s.id;
+              return `
+                <article class="gv-card p-4 space-y-2.5 border ${isSelected ? "border-2 border-[#14532D]" : "border-[#CDE0D3]"}">
+                  <div class="flex flex-col sm:flex-row gap-3">
+                    ${safeImg ? `
+                      <img src="${escapeHtml(safeImg)}" alt="${escapeHtml(s.title || "")}" class="w-full sm:w-28 h-24 rounded-xl object-cover border border-[#CDE0D3] shrink-0" />
+                    ` : ""}
+                    <div class="flex-1 min-w-0 space-y-1">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${modMeta.badgeClass}">
+                          ${escapeHtml(modMeta.labelEn)}
+                        </span>
+                        <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 text-[10px] font-bold">
+                          ${escapeHtml(catMeta.en)}
+                        </span>
+                        ${!s.moderationStatus ? `
+                          <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-900 border border-indigo-200 text-[10px] font-bold">
+                            Legacy Admin Story
+                          </span>
+                        ` : ""}
+                      </div>
+                      <h5 class="text-sm font-extrabold text-[#14532D]">${escapeHtml(s.title || "")}</h5>
+                      <div class="text-[11px] font-semibold text-[#496052]">
+                        👤 ${escapeHtml(s.authorName || "Member")}${loc ? ` • 📍 ${escapeHtml(loc)}` : ""}${dt ? ` • 🗓 ${escapeHtml(dt)}` : ""}
+                      </div>
+                      <p class="text-xs text-[#1F2F25] line-clamp-3 whitespace-pre-line">${escapeHtml(String(s.body || "").slice(0, 260))}${String(s.body || "").length > 260 ? "…" : ""}</p>
+                      ${s.moderationNote ? `
+                        <div class="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1">
+                          <strong>Note:</strong> ${escapeHtml(s.moderationNote)}
+                        </div>
+                      ` : ""}
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#E6EFE9]">
+                    ${!modMeta.isPublic ? `
+                      <button type="button" data-wcms-mod-story="${escapeHtml(s.id)}" data-next-mod="APPROVED" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">
+                        ✓ Approve &amp; Publish
+                      </button>
+                    ` : `
+                      <button type="button" data-wcms-hide-story="${escapeHtml(s.id)}" class="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-extrabold">
+                        Hide / Unpublish
+                      </button>
+                    `}
+                    ${modMeta.code !== "REJECTED" ? `
+                      <button type="button" data-wcms-mod-story="${escapeHtml(s.id)}" data-next-mod="REJECTED" class="px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-900 text-xs font-extrabold">
+                        Reject
+                      </button>
+                    ` : ""}
+                    <button type="button" data-wcms-edit-story="${escapeHtml(s.id)}" class="px-3 py-1.5 rounded-lg bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
+                      Edit
+                    </button>
+                    ${safeImg ? `
+                      <button type="button" data-wcms-remove-story-img="${escapeHtml(s.id)}" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">
+                        Remove Image
+                      </button>
+                    ` : ""}
+                    <button type="button" data-wcms-del-story="${escapeHtml(s.id)}" class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold ml-auto">
+                      Delete
+                    </button>
+                  </div>
+                </article>
+              `;
+            }).join("")}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+

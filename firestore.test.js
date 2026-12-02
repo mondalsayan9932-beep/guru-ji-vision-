@@ -3213,6 +3213,317 @@ test("Automatic Nearby Services System: OSM AUTO_DISCOVERED, multi-category, sou
   await assertSucceeds(osmDocRef.delete());
 });
 
+test("Phase 4 Women Success Stories: user contribution, ownership, moderation workflow, legacy preservation, script blocking & unauthenticated access", async () => {
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const userADb = testEnv.authenticatedContext(STUDENT_UID, {
+    email: "usera@agri.edu.in",
+    email_verified: true,
+  }).firestore();
+  const userBDb = testEnv.authenticatedContext(FARMER_UID, {
+    email: "userb@farm.in",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastTime(5000);
+
+  // 0. Existing legacy Admin-added story (ACTIVE, no moderationStatus) remains intact & publicly readable
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("communityPosts").doc("legacy_admin_story").set({
+      authorId: ADMIN_UID,
+      authorName: "Guru Ji Vision Editorial",
+      collegeGroup: "Women Farmer Zone",
+      topic: "FARM_TALK",
+      board: "WOMEN_FARMER",
+      category: "SUCCESS_STORIES",
+      district: "Nadia, West Bengal",
+      title: "Legacy Admin Success Story: Organic Seed Bank",
+      body: "Women SHG members in Nadia established a thriving indigenous seed bank.",
+      helpfulCount: 3,
+      commentCount: 0,
+      status: "ACTIVE",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+  await assertSucceeds(guestDb.collection("communityPosts").doc("legacy_admin_story").get());
+  await assertFails(guestDb.collection("communityPosts").doc("legacy_admin_story").update({ title: "Hacked" }));
+
+  // 1. User A submits a valid Women Success Story -> stored as PENDING + HIDDEN with authorId == User A UID
+  const storyARef = userADb.collection("communityPosts").doc("wf_story_user_a");
+  await assertSucceeds(
+    storyARef.set({
+      authorId: STUDENT_UID,
+      authorName: "Ananya Mondal",
+      collegeGroup: "Women Farmer Zone",
+      topic: "FARM_TALK",
+      board: "WOMEN_FARMER",
+      category: "SUCCESS_STORIES",
+      storyCategory: "AGRI_INNOVATION",
+      location: "Kalna, Purba Bardhaman, West Bengal",
+      district: "Kalna, Purba Bardhaman, West Bengal",
+      title: "How Our SHG Built an Oyster Mushroom Unit",
+      body: "We started with 50 bags after KVK training and scaled to 400 bags per month with steady local sales.",
+      imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/women_story_images%2F" + STUDENT_UID + "%2Fphoto.jpg",
+      imagePath: `women_story_images/${STUDENT_UID}/1700000000_photo.jpg`,
+      moderationStatus: "PENDING",
+      status: "HIDDEN",
+      helpfulCount: 0,
+      commentCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Pending story is readable by User A and Admin, but STRICTLY BLOCKED from unauthenticated users and User B
+  await assertSucceeds(userADb.collection("communityPosts").doc("wf_story_user_a").get());
+  await assertSucceeds(adminDb.collection("communityPosts").doc("wf_story_user_a").get());
+  await assertFails(guestDb.collection("communityPosts").doc("wf_story_user_a").get());
+  await assertFails(userBDb.collection("communityPosts").doc("wf_story_user_a").get());
+
+  // User A CANNOT self-approve on create or spoof another user's authorId or imagePath
+  await assertFails(
+    userADb.collection("communityPosts").doc("wf_story_self_approve").set({
+      authorId: STUDENT_UID,
+      authorName: "Ananya Mondal",
+      collegeGroup: "Women Farmer Zone",
+      topic: "FARM_TALK",
+      board: "WOMEN_FARMER",
+      category: "SUCCESS_STORIES",
+      storyCategory: "CROP_FARMING",
+      location: "Nadia",
+      district: "Nadia",
+      title: "Trying to Self-Approve",
+      body: "Regular users must never be allowed to publish directly without Admin moderation.",
+      moderationStatus: "APPROVED",
+      status: "ACTIVE",
+      helpfulCount: 0,
+      commentCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    userADb.collection("communityPosts").doc("wf_story_spoof_uid").set({
+      authorId: FARMER_UID,
+      authorName: "Spoofed User",
+      collegeGroup: "Women Farmer Zone",
+      topic: "FARM_TALK",
+      board: "WOMEN_FARMER",
+      category: "SUCCESS_STORIES",
+      storyCategory: "CROP_FARMING",
+      location: "Nadia",
+      district: "Nadia",
+      title: "Spoofed Ownership Attempt",
+      body: "Attempting to submit a story under User B's UID must be rejected.",
+      moderationStatus: "PENDING",
+      status: "HIDDEN",
+      helpfulCount: 0,
+      commentCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Script / unsafe HTML injection & javascript: URL rejected by Firestore rules
+  await assertFails(
+    userADb.collection("communityPosts").doc("wf_story_xss").set({
+      authorId: STUDENT_UID,
+      authorName: "Ananya",
+      collegeGroup: "Women Farmer Zone",
+      topic: "FARM_TALK",
+      board: "WOMEN_FARMER",
+      category: "SUCCESS_STORIES",
+      storyCategory: "CROP_FARMING",
+      location: "Nadia",
+      district: "Nadia",
+      title: "Safe Title",
+      body: "Hello <script>alert(1)</script> farmers!",
+      moderationStatus: "PENDING",
+      status: "HIDDEN",
+      helpfulCount: 0,
+      commentCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    userADb.collection("communityPosts").doc("wf_story_bad_img").set({
+      authorId: STUDENT_UID,
+      authorName: "Ananya",
+      collegeGroup: "Women Farmer Zone",
+      topic: "FARM_TALK",
+      board: "WOMEN_FARMER",
+      category: "SUCCESS_STORIES",
+      storyCategory: "CROP_FARMING",
+      location: "Nadia",
+      district: "Nadia",
+      title: "Bad Image URL Story",
+      body: "Trying to inject a javascript URL in imageUrl field must fail.",
+      imageUrl: "javascript:alert(1)",
+      moderationStatus: "PENDING",
+      status: "HIDDEN",
+      helpfulCount: 0,
+      commentCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. User A can edit their OWN story (while staying PENDING/HIDDEN, preserving authorId)
+  await assertSucceeds(
+    storyARef.update({
+      title: "How Our Women SHG Scaled an Oyster Mushroom Unit",
+      body: "Updated full story: We started with 50 bags after KVK training and scaled to 500 bags per month.",
+      location: "Kalna II, Purba Bardhaman, West Bengal",
+      district: "Kalna II, Purba Bardhaman, West Bengal",
+      moderationStatus: "PENDING",
+      status: "HIDDEN",
+      updatedAt: pastTime(4000),
+    })
+  );
+  // User A CANNOT change authorId or self-approve during edit
+  await assertFails(
+    storyARef.update({
+      authorId: FARMER_UID,
+      updatedAt: pastTime(3800),
+    })
+  );
+  await assertFails(
+    storyARef.update({
+      moderationStatus: "APPROVED",
+      status: "ACTIVE",
+      updatedAt: pastTime(3700),
+    })
+  );
+
+  // 3. User B submits their OWN story independently (Draft -> Pending)
+  const storyBRef = userBDb.collection("communityPosts").doc("wf_story_user_b");
+  await assertSucceeds(
+    storyBRef.set({
+      authorId: FARMER_UID,
+      authorName: "Ruma Devi",
+      collegeGroup: "Women Farmer Zone",
+      topic: "FARM_TALK",
+      board: "WOMEN_FARMER",
+      category: "SUCCESS_STORIES",
+      storyCategory: "DAIRY_LIVESTOCK",
+      location: "Bankura, West Bengal",
+      district: "Bankura, West Bengal",
+      title: "Expanding Our Family Dairy Cooperative",
+      body: "Started with two cows and dairy cooperative support; now supplying 60 litres daily.",
+      moderationStatus: "DRAFT",
+      status: "HIDDEN",
+      helpfulCount: 0,
+      commentCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 4. User A CANNOT edit or delete User B's story, and User B CANNOT edit or delete User A's story
+  await assertFails(
+    userADb.collection("communityPosts").doc("wf_story_user_b").update({
+      title: "Unauthorized Edit by User A",
+      moderationStatus: "PENDING",
+      status: "HIDDEN",
+      updatedAt: pastTime(3500),
+    })
+  );
+  await assertFails(userADb.collection("communityPosts").doc("wf_story_user_b").delete());
+  await assertFails(
+    userBDb.collection("communityPosts").doc("wf_story_user_a").update({
+      title: "Unauthorized Edit by User B",
+      moderationStatus: "PENDING",
+      status: "HIDDEN",
+      updatedAt: pastTime(3500),
+    })
+  );
+  await assertFails(userBDb.collection("communityPosts").doc("wf_story_user_a").delete());
+
+  // 5. Admin approves User A's story -> now publicly readable by guest and User B!
+  await assertSucceeds(
+    adminDb.collection("communityPosts").doc("wf_story_user_a").update({
+      moderationStatus: "APPROVED",
+      status: "ACTIVE",
+      moderationNote: "",
+      moderatedBy: ADMIN_UID,
+      moderatedAt: pastTime(3000),
+      updatedAt: pastTime(3000),
+    })
+  );
+  await assertSucceeds(guestDb.collection("communityPosts").doc("wf_story_user_a").get());
+  await assertSucceeds(userBDb.collection("communityPosts").doc("wf_story_user_a").get());
+
+  // Admin can edit story content, remove image, hide, reject, and delete ANY story
+  await assertSucceeds(
+    adminDb.collection("communityPosts").doc("wf_story_user_a").update({
+      title: "How Kalna Women SHG Scaled an Oyster Mushroom Unit",
+      imageUrl: "",
+      imagePath: "",
+      updatedAt: pastTime(2500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("communityPosts").doc("wf_story_user_b").update({
+      moderationStatus: "REJECTED",
+      status: "HIDDEN",
+      moderationNote: "Please add a bit more detail about feed management.",
+      moderatedBy: ADMIN_UID,
+      moderatedAt: pastTime(2000),
+      updatedAt: pastTime(2000),
+    })
+  );
+  // Rejected story remains strictly hidden from guests and User A
+  await assertFails(guestDb.collection("communityPosts").doc("wf_story_user_b").get());
+  await assertFails(userADb.collection("communityPosts").doc("wf_story_user_b").get());
+  // Owner User B can still read their rejected story & edit/resubmit it
+  await assertSucceeds(userBDb.collection("communityPosts").doc("wf_story_user_b").get());
+  await assertSucceeds(
+    userBDb.collection("communityPosts").doc("wf_story_user_b").update({
+      body: "Updated with full green fodder and mineral mixture details; supplying 65 litres daily.",
+      moderationStatus: "PENDING",
+      status: "HIDDEN",
+      updatedAt: pastTime(1500),
+    })
+  );
+
+  // Admin can hide approved story -> immediately blocked from unauthenticated read
+  await assertSucceeds(
+    adminDb.collection("communityPosts").doc("wf_story_user_a").update({
+      status: "HIDDEN",
+      updatedAt: pastTime(1000),
+    })
+  );
+  await assertFails(guestDb.collection("communityPosts").doc("wf_story_user_a").get());
+
+  // Admin deletes inappropriate/test story
+  await assertSucceeds(adminDb.collection("communityPosts").doc("wf_story_user_b").delete());
+
+  // Unauthenticated user CANNOT create or delete any story
+  await assertFails(
+    guestDb.collection("communityPosts").doc("guest_story").set({
+      authorId: "guest",
+      authorName: "Guest",
+      collegeGroup: "Women Farmer Zone",
+      topic: "FARM_TALK",
+      board: "WOMEN_FARMER",
+      category: "SUCCESS_STORIES",
+      title: "Unauthenticated Story",
+      body: "Guests must never be able to create stories.",
+      moderationStatus: "PENDING",
+      status: "HIDDEN",
+      helpfulCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(guestDb.collection("communityPosts").doc("legacy_admin_story").delete());
+});
+
+
 
 
 

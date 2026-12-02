@@ -741,9 +741,30 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function hasUnsafeScriptPattern(val) {
+      return val is string &&
+        val.matches('(?is).*(<\\s*(script|iframe|object|embed|svg|style)\\b|javascript\\s*:|\\bon(error|load|click|mouseover|focus)\\s*=).*');
+    }
+
+    function isWomenSuccessStoryData(data) {
+      return ('board' in data) && data.board == 'WOMEN_FARMER' &&
+        ('category' in data) && data.category == 'SUCCESS_STORIES';
+    }
+
+    function isValidStoryImageUrl(val) {
+      return val is string && val.size() <= 600 &&
+        (val == '' || (val.matches('^https://.*') && !hasUnsafeScriptPattern(val)));
+    }
+
+    function isValidStoryImagePath(val) {
+      return val is string && val.size() <= 260 &&
+        (val == '' || val.matches('^women_story_images/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$'));
+    }
+
     function isValidCommunityPost(data) {
       return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        !hasUnsafeScriptPattern(data.authorName) &&
         data.collegeGroup is string && data.collegeGroup.size() >= 1 && data.collegeGroup.size() <= 100 &&
         data.topic in ['DOUBT', 'NOTES_SHARE', 'EXAM_PREP', 'FARM_TALK'] &&
         (!('board' in data) || data.board in ['GENERAL', 'WOMEN_FARMER']) &&
@@ -753,13 +774,130 @@ service cloud.firestore {
           'DAIRY_LIVESTOCK', 'FISHERIES', 'SUCCESS_STORIES'
         ]) &&
         (!('district' in data) || (data.district is string && data.district.size() <= 80)) &&
+        (!('location' in data) || (data.location is string && data.location.size() <= 120 && !hasUnsafeScriptPattern(data.location))) &&
+        (!('storyCategory' in data) || data.storyCategory in [
+          'CROP_FARMING', 'ORGANIC_FARMING', 'DAIRY_LIVESTOCK', 'HORTICULTURE_NURSERY',
+          'POULTRY_FISHERIES', 'SHG_ENTERPRISE', 'AGRI_INNOVATION', 'RURAL_LEADERSHIP', 'GENERAL'
+        ]) &&
+        (!('imageUrl' in data) || isValidStoryImageUrl(data.imageUrl)) &&
+        (!('imagePath' in data) || isValidStoryImagePath(data.imagePath)) &&
+        (!('moderationStatus' in data) || data.moderationStatus in ['DRAFT', 'PENDING', 'APPROVED', 'REJECTED']) &&
+        (!('moderationNote' in data) || (data.moderationNote is string && data.moderationNote.size() <= 300)) &&
+        (!('moderatedBy' in data) || (data.moderatedBy is string && data.moderatedBy.size() <= 128)) &&
+        (!('moderatedAt' in data) || data.moderatedAt == null || isValidTimestamp(data.moderatedAt)) &&
         (!('commentCount' in data) || (data.commentCount is int && data.commentCount >= 0 && data.commentCount <= 1000000)) &&
         data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
-        data.body is string && data.body.size() >= 5 && data.body.size() <= 1500 &&
+        !hasUnsafeScriptPattern(data.title) &&
+        data.body is string && data.body.size() >= 5 && data.body.size() <= 3000 &&
+        !hasUnsafeScriptPattern(data.body) &&
         data.helpfulCount is int && data.helpfulCount >= 0 && data.helpfulCount <= 1000000 &&
         data.status in ['ACTIVE', 'HIDDEN'] &&
+        (!('moderationStatus' in data) ||
+          (data.moderationStatus == 'APPROVED' || data.status == 'HIDDEN')) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    function canCreateCommunityPost(inc) {
+      return inc.authorId == request.auth.uid &&
+        inc.helpfulCount == 0 &&
+        (!('commentCount' in inc) || inc.commentCount == 0) &&
+        inc.keys().hasAll(['authorId', 'authorName', 'collegeGroup', 'topic', 'title', 'body', 'helpfulCount', 'status', 'createdAt', 'updatedAt']) &&
+        inc.keys().hasOnly([
+          'authorId', 'authorName', 'collegeGroup', 'topic', 'board', 'category',
+          'district', 'location', 'storyCategory', 'imageUrl', 'imagePath',
+          'moderationStatus', 'moderationNote', 'moderatedBy', 'moderatedAt',
+          'commentCount', 'title', 'body', 'helpfulCount', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidCommunityPost(inc) &&
+        (
+          isWomenSuccessStoryData(inc)
+            ? (
+                'moderationStatus' in inc && (
+                  (
+                    inc.status == 'HIDDEN' &&
+                    inc.moderationStatus in ['PENDING', 'DRAFT'] &&
+                    !('moderationNote' in inc) &&
+                    !('moderatedBy' in inc) &&
+                    !('moderatedAt' in inc) &&
+                    (!('imagePath' in inc) || inc.imagePath == '' ||
+                      inc.imagePath.matches('^women_story_images/' + request.auth.uid + '/[A-Za-z0-9._-]+$'))
+                  ) ||
+                  (
+                    isAdmin() && (
+                      (inc.status == 'ACTIVE' && inc.moderationStatus == 'APPROVED') ||
+                      (inc.status == 'HIDDEN' && inc.moderationStatus in ['DRAFT', 'PENDING', 'APPROVED', 'REJECTED'])
+                    )
+                  )
+                )
+              )
+            : (
+                inc.status == 'ACTIVE' &&
+                !('moderationStatus' in inc) &&
+                !('moderationNote' in inc) &&
+                !('moderatedBy' in inc) &&
+                !('moderatedAt' in inc)
+              )
+        );
+    }
+
+    function canUpdateCommunityPost(inc, ex, changed) {
+      return inc.authorId == ex.authorId &&
+        inc.createdAt == ex.createdAt &&
+        isValidCommunityPost(inc) &&
+        (
+          (
+            ex.status == 'ACTIVE' &&
+            inc.status == 'ACTIVE' &&
+            inc.helpfulCount == ex.helpfulCount + 1 &&
+            changed.hasOnly(['helpfulCount', 'updatedAt'])
+          ) ||
+          (
+            ex.authorId == request.auth.uid &&
+            inc.helpfulCount == ex.helpfulCount &&
+            (
+              isWomenSuccessStoryData(ex)
+                ? (
+                    isWomenSuccessStoryData(inc) &&
+                    inc.status == 'HIDDEN' &&
+                    'moderationStatus' in inc &&
+                    inc.moderationStatus in ['PENDING', 'DRAFT'] &&
+                    (!('imagePath' in inc) || inc.imagePath == '' ||
+                      (('imagePath' in ex) && inc.imagePath == ex.imagePath) ||
+                      inc.imagePath.matches('^women_story_images/' + request.auth.uid + '/[A-Za-z0-9._-]+$')) &&
+                    changed.hasOnly([
+                      'authorName', 'location', 'district', 'storyCategory',
+                      'title', 'body', 'imageUrl', 'imagePath',
+                      'moderationStatus', 'status', 'updatedAt'
+                    ])
+                  )
+                : (
+                    !isWomenSuccessStoryData(inc) &&
+                    ex.status == 'ACTIVE' &&
+                    inc.status == 'ACTIVE' &&
+                    (!('board' in ex) || inc.board == ex.board) &&
+                    changed.hasOnly(['collegeGroup', 'topic', 'category', 'district', 'title', 'body', 'updatedAt'])
+                  )
+            )
+          ) ||
+          (
+            isAdmin() &&
+            inc.helpfulCount == ex.helpfulCount &&
+            (
+              changed.hasOnly(['status', 'updatedAt']) ||
+              (
+                isWomenSuccessStoryData(ex) &&
+                isWomenSuccessStoryData(inc) &&
+                changed.hasOnly([
+                  'status', 'moderationStatus', 'moderationNote', 'moderatedBy', 'moderatedAt',
+                  'title', 'body', 'authorName', 'location', 'district', 'storyCategory',
+                  'imageUrl', 'imagePath', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
     }
 
     function isValidCommunityComment(data) {
@@ -1398,47 +1536,19 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(careerId) && isAdmin();
     }
 
-    // --- 6. COMMUNITY POSTS (Active Posts Publicly Readable) ---
+    // --- 6. COMMUNITY POSTS & WOMEN SUCCESS STORIES (Active/Approved Posts Publicly Readable) ---
     match /communityPosts/{postId} {
       allow get: if isValidId(postId) &&
-        (existing().status == 'ACTIVE' || (isSignedIn() && existing().authorId == request.auth.uid) || isAdmin());
-      allow list: if existing().status == 'ACTIVE' || (isSignedIn() && existing().authorId == request.auth.uid) || isAdmin();
+        (resource.data.status == 'ACTIVE' || (isSignedIn() && resource.data.authorId == request.auth.uid) || isAdmin());
+      allow list: if resource.data.status == 'ACTIVE' || (isSignedIn() && resource.data.authorId == request.auth.uid) || isAdmin();
 
-      allow create: if isSignedIn() &&
-        isValidId(postId) &&
-        incoming().authorId == request.auth.uid &&
-        incoming().status == 'ACTIVE' &&
-        incoming().helpfulCount == 0 &&
-        (!('commentCount' in incoming()) || incoming().commentCount == 0) &&
-        incoming().keys().hasAll(['authorId', 'authorName', 'collegeGroup', 'topic', 'title', 'body', 'helpfulCount', 'status', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly([
-          'authorId', 'authorName', 'collegeGroup', 'topic', 'board', 'category',
-          'district', 'commentCount', 'title', 'body', 'helpfulCount', 'status',
-          'createdAt', 'updatedAt'
-        ]) &&
-        isValidCommunityPost(incoming());
+      allow create: if isSignedIn() && isValidId(postId) && canCreateCommunityPost(request.resource.data);
 
-      allow update: if isSignedIn() &&
-        isValidId(postId) &&
-        isValidCommunityPost(incoming()) &&
-        incoming().authorId == existing().authorId &&
-        incoming().createdAt == existing().createdAt &&
-        (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-          (existing().authorId == request.auth.uid &&
-           existing().status == 'ACTIVE' &&
-           incoming().status == 'ACTIVE' &&
-           incoming().helpfulCount == existing().helpfulCount &&
-           (!('board' in existing()) || incoming().board == existing().board) &&
-           incoming().diff(existing()).affectedKeys().hasOnly(['collegeGroup', 'topic', 'category', 'district', 'title', 'body', 'updatedAt'])) ||
-          (existing().status == 'ACTIVE' &&
-           incoming().status == 'ACTIVE' &&
-           incoming().helpfulCount == existing().helpfulCount + 1 &&
-           incoming().diff(existing()).affectedKeys().hasOnly(['helpfulCount', 'updatedAt']))
-        );
+      allow update: if isSignedIn() && isValidId(postId) &&
+        canUpdateCommunityPost(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys());
 
       allow delete: if isSignedIn() && isValidId(postId) &&
-        (existing().authorId == request.auth.uid || isAdmin());
+        (resource.data.authorId == request.auth.uid || isAdmin());
 
       // Threaded Comments & Replies under each Community / Women Farmer Discussion Post
       match /comments/{commentId} {

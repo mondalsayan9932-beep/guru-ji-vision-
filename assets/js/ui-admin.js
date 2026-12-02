@@ -22,6 +22,7 @@ import { renderAdminEducationCmsView } from "./edu-cms-admin-ui.js";
 import { renderAdminWomenCmsView } from "./women-cms-admin-ui.js";
 import { renderAdminSkillCmsView } from "./skill-cms-admin-ui.js";
 import { renderAdminHomePromoBannerCard } from "./iywf-banner.js";
+import { getStoryModerationMeta } from "./women-farmer-data.js";
 
 // ----------------------------------------------------------------------------
 // 1. ADMIN DASHBOARD
@@ -737,16 +738,26 @@ function renderAdminProfessors(state) {
 }
 
 function renderAdminModeration(state) {
+  const storyPosts = state.communityPosts.filter((p) => p.board === "WOMEN_FARMER" && p.category === "SUCCESS_STORIES");
+  const pendingStories = storyPosts.filter((p) => getStoryModerationMeta(p).code === "PENDING").length;
   return `
     <div class="gv-card p-5 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h3 class="text-base font-extrabold text-[#14532D]">Community &amp; Women Farmer Moderation (${state.communityPosts.length})</h3>
-        <span class="text-xs font-bold text-[#496052]">
-          ${state.communityPosts.filter((p) => p.board === "WOMEN_FARMER").length} Women Farmer Board • ${state.communityPosts.filter((p) => p.board !== "WOMEN_FARMER").length} Community Forum
-        </span>
+        <div>
+          <h3 class="text-base font-extrabold text-[#14532D]">Community &amp; Women Farmer Moderation (${state.communityPosts.length})</h3>
+          <span class="text-xs font-bold text-[#496052]">
+            ${state.communityPosts.filter((p) => p.board === "WOMEN_FARMER").length} Women Farmer Board (${storyPosts.length} Success Stories${pendingStories ? ` • ${pendingStories} Pending` : ""}) • ${state.communityPosts.filter((p) => p.board !== "WOMEN_FARMER").length} Community Forum
+          </span>
+        </div>
+        <button type="button" data-open-admin-women-stories="1" class="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0C3B20] text-xs font-extrabold">
+          Manage Women Success Stories (${pendingStories} Pending) →
+        </button>
       </div>
       <div class="space-y-2.5">
-        ${state.communityPosts.map((p) => `
+        ${state.communityPosts.map((p) => {
+          const isStory = p.board === "WOMEN_FARMER" && p.category === "SUCCESS_STORIES";
+          const storyMeta = isStory ? getStoryModerationMeta(p) : null;
+          return `
           <div class="rounded-2xl border border-[#CDE0D3] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#F7F9F5]">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#1E7E45]">
@@ -754,18 +765,31 @@ function renderAdminModeration(state) {
                   ${p.board === "WOMEN_FARMER" ? "Women Farmer Board" : "Community"}
                 </span>
                 ${p.category ? `<span class="px-2 py-0.5 rounded-full bg-white border border-[#CDE0D3] text-[10px] text-[#14532D]">${escapeHtml(p.category)}</span>` : ""}
-                <span>${escapeHtml(p.authorName)} • ${escapeHtml(p.collegeGroup)} • ${escapeHtml(p.status)}</span>
+                ${storyMeta ? `<span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${storyMeta.badgeClass}">${escapeHtml(storyMeta.labelEn)}</span>` : ""}
+                <span>${escapeHtml(p.authorName)} • ${escapeHtml(p.location || p.district || p.collegeGroup)} • ${escapeHtml(p.status)}</span>
               </div>
               <div class="text-sm font-bold text-[#132219] truncate mt-0.5">${escapeHtml(p.title)}</div>
             </div>
-            <div class="flex gap-1.5 shrink-0">
-              <button data-mod-post="${escapeHtml(p.id)}" data-mod-status="${p.status === "ACTIVE" ? "HIDDEN" : "ACTIVE"}" class="px-3 py-1.5 rounded-lg bg-amber-100 text-amber-900 text-xs font-bold">
-                ${p.status === "ACTIVE" ? "Hide" : "Restore"}
-              </button>
+            <div class="flex flex-wrap gap-1.5 shrink-0">
+              ${isStory && !storyMeta.isPublic ? `
+                <button type="button" data-wcms-mod-story="${escapeHtml(p.id)}" data-next-mod="APPROVED" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-extrabold">
+                  Approve
+                </button>
+              ` : `
+                <button data-mod-post="${escapeHtml(p.id)}" data-mod-status="${p.status === "ACTIVE" ? "HIDDEN" : "ACTIVE"}" class="px-3 py-1.5 rounded-lg bg-amber-100 text-amber-900 text-xs font-bold">
+                  ${p.status === "ACTIVE" ? "Hide" : "Restore"}
+                </button>
+              `}
+              ${isStory ? `
+                <button type="button" data-open-admin-women-stories="1" class="px-3 py-1.5 rounded-lg bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-xs font-bold">
+                  Full Studio
+                </button>
+              ` : ""}
               <button data-del-post="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold">Delete</button>
             </div>
           </div>
-        `).join("")}
+        `;
+        }).join("")}
       </div>
     </div>
   `;

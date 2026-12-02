@@ -40,12 +40,17 @@ import {
   WOMEN_HELPLINE_CATEGORIES,
   WOMEN_OFFICIAL_HELPLINES,
   WOMEN_RURAL_NON_AGRI_SCHEMES,
+  WOMEN_STORY_CATEGORIES,
   buildCommentThreads,
   filterWomenDiscussions,
+  filterWomenSuccessStories,
   getAdvisorsForWomenCategory,
   getDiscussionCategoryMeta,
+  getStoryCategoryMeta,
+  getStoryModerationMeta,
   getWomenFarmerSchemes,
-  getWomenNonAgriSchemes
+  getWomenNonAgriSchemes,
+  mergeWomenSuccessStories
 } from "./women-farmer-data.js";
 import {
   mergeWomenLearningResources,
@@ -1125,95 +1130,682 @@ function renderWomenTrainingSubView(state, lang) {
 }
 
 // ----------------------------------------------------------------------------
-// 8. WOMEN SUCCESS STORIES (REUSES WOMEN_FARMER SUCCESS_STORIES POSTS)
+// 8. WOMEN SUCCESS STORIES (USER CONTRIBUTION, MODERATION & FULL STORY READER)
+// Reuses /communityPosts (board: "WOMEN_FARMER", category: "SUCCESS_STORIES")
 // ----------------------------------------------------------------------------
+function renderWomenStoryCard(story, state, lang) {
+  const bn = lang === "BN";
+  const wf = state.womenFarmer || {};
+  const uid = state.user?.uid || "";
+  const isOwner = Boolean(uid && story.authorId && story.authorId === uid);
+  const canEdit = Boolean(isOwner || state.isAdmin);
+  const canDelete = Boolean(isOwner || state.isAdmin);
+  const modMeta = getStoryModerationMeta(story);
+  const catMeta = getStoryCategoryMeta(story.storyCategory || "GENERAL");
+  const locationText = String(story.location || story.district || "").trim();
+  const safeImg = story.imageUrl ? safeUrl(story.imageUrl) : "";
+  const dateLabel = formatDateShort(story.createdAtMs || story.updatedAtMs);
+  const bodyText = String(story.body || "");
+  const isLong = bodyText.length > 230;
+  const excerpt = isLong ? `${bodyText.slice(0, 230).trim()}…` : bodyText;
+
+  const likes = wf.likesByPost?.[story.id] || [];
+  const likedByMe = Boolean(uid && likes.some((l) => l.id === uid || l.userId === uid));
+  const likeCount = Math.max(likes.length, Number(story.helpfulCount) || 0);
+
+  return `
+    <article
+      data-wf-story-card="${escapeHtml(story.id)}"
+      data-story-status="${escapeHtml(modMeta.code)}"
+      class="gv-card overflow-hidden flex flex-col justify-between border ${
+        modMeta.code === "PENDING"
+          ? "border-amber-300 bg-amber-50/20"
+          : modMeta.code === "REJECTED"
+            ? "border-rose-300 bg-rose-50/20"
+            : modMeta.code === "DRAFT" || modMeta.code === "HIDDEN"
+              ? "border-slate-300 bg-slate-50/40"
+              : "border-[#CDE0D3] bg-white"
+      }"
+    >
+      <div>
+        ${safeImg ? `
+          <button
+            type="button"
+            data-wf-read-story="${escapeHtml(story.id)}"
+            class="block w-full aspect-[16/9] bg-[#ECFDF5] overflow-hidden text-left group focus:outline-none"
+            aria-label="${escapeHtml(`Read full story: ${story.title}`)}"
+          >
+            <img
+              src="${escapeHtml(safeImg)}"
+              alt="${escapeHtml(story.title || "Women Farmer Success Story")}"
+              loading="lazy"
+              class="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+            />
+          </button>
+        ` : ""}
+
+        <div class="p-4 sm:p-5 space-y-2.5">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-950 border border-amber-200 text-[10px] font-extrabold">
+              ${escapeHtml(bn ? catMeta.bn : catMeta.en)}
+            </span>
+            ${(!modMeta.isPublic || state.isAdmin || isOwner) ? `
+              <span class="px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${modMeta.badgeClass}">
+                ${escapeHtml(bn ? modMeta.labelBn : modMeta.labelEn)}
+              </span>
+            ` : ""}
+            ${isOwner ? `
+              <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200 text-[10px] font-bold">
+                ${bn ? "আপনার গল্প" : "Your Story"}
+              </span>
+            ` : ""}
+          </div>
+
+          <button
+            type="button"
+            data-wf-read-story="${escapeHtml(story.id)}"
+            class="block text-left w-full group"
+          >
+            <h4 class="font-display text-base sm:text-lg font-bold text-[#14532D] group-hover:text-[#1E7E45] leading-snug transition-colors">
+              ${escapeHtml(story.title || "")}
+            </h4>
+          </button>
+
+          <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-semibold text-[#496052]">
+            <span>👤 ${escapeHtml(story.authorName || "Women Farmer Member")}</span>
+            ${locationText ? `<span>📍 ${escapeHtml(locationText)}</span>` : ""}
+            ${dateLabel ? `<span>🗓 ${escapeHtml(dateLabel)}</span>` : ""}
+          </div>
+
+          <p class="text-xs sm:text-sm text-[#1F2F25] leading-relaxed whitespace-pre-line">
+            ${escapeHtml(excerpt)}
+          </p>
+
+          ${(story.moderationNote && (isOwner || state.isAdmin)) ? `
+            <div class="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-900">
+              <span class="font-extrabold">${bn ? "অ্যাডমিন মন্তব্য:" : "Admin Review Note:"}</span>
+              ${escapeHtml(story.moderationNote)}
+            </div>
+          ` : ""}
+        </div>
+      </div>
+
+      <div class="px-4 sm:px-5 pb-4 pt-2 border-t border-[#E6EFE9] flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-wf-read-story="${escapeHtml(story.id)}"
+            class="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold transition-colors"
+          >
+            ${bn ? "সম্পূর্ণ গল্প পড়ুন →" : "Read Full Story →"}
+          </button>
+
+          ${modMeta.isPublic ? `
+            <button
+              type="button"
+              data-wf-like-post="${escapeHtml(story.id)}"
+              data-wf-liked="${likedByMe ? "1" : "0"}"
+              class="min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
+                likedByMe
+                  ? "bg-rose-50 border-rose-300 text-rose-800"
+                  : "bg-[#F8FAFC] hover:bg-[#ECFDF5] border-[#CDE0D3] text-[#14532D]"
+              }"
+            >
+              ${likedByMe ? "♥" : "♡"} ${likeCount}
+            </button>
+          ` : ""}
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${state.isAdmin && modMeta.code !== "APPROVED" ? `
+            <button
+              type="button"
+              data-wf-admin-story-mod="${escapeHtml(story.id)}"
+              data-next-mod="APPROVED"
+              class="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold"
+            >
+              ✓ Approve
+            </button>
+          ` : ""}
+          ${state.isAdmin && modMeta.code === "PENDING" ? `
+            <button
+              type="button"
+              data-wf-admin-story-mod="${escapeHtml(story.id)}"
+              data-next-mod="REJECTED"
+              class="min-h-[34px] px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-900 text-[11px] font-extrabold"
+            >
+              Reject
+            </button>
+          ` : ""}
+          ${canEdit ? `
+            <button
+              type="button"
+              data-wf-edit-story="${escapeHtml(story.id)}"
+              class="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-[11px] font-extrabold"
+            >
+              ${bn ? "সম্পাদনা" : "Edit"}
+            </button>
+          ` : ""}
+          ${canDelete ? `
+            <button
+              type="button"
+              data-wf-del-story="${escapeHtml(story.id)}"
+              class="min-h-[34px] px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold"
+            >
+              ${bn ? "মুছুন" : "Delete"}
+            </button>
+          ` : ""}
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function renderWomenStoryDetailModal(story, state, lang) {
+  if (!story) return "";
+  const bn = lang === "BN";
+  const wf = state.womenFarmer || {};
+  const uid = state.user?.uid || "";
+  const isOwner = Boolean(uid && story.authorId && story.authorId === uid);
+  const modMeta = getStoryModerationMeta(story);
+  const catMeta = getStoryCategoryMeta(story.storyCategory || "GENERAL");
+  const locationText = String(story.location || story.district || "").trim();
+  const safeImg = story.imageUrl ? safeUrl(story.imageUrl) : "";
+  const dateLabel = formatDateShort(story.createdAtMs || story.updatedAtMs);
+  const likes = wf.likesByPost?.[story.id] || [];
+  const likedByMe = Boolean(uid && likes.some((l) => l.id === uid || l.userId === uid));
+  const likeCount = Math.max(likes.length, Number(story.helpfulCount) || 0);
+
+  return `
+    <div
+      data-wf-story-backdrop="1"
+      role="dialog"
+      aria-modal="true"
+      aria-label="${escapeHtml(story.title || "Success Story")}"
+      class="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+    >
+      <div class="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl bg-white border border-[#CDE0D3] shadow-2xl">
+        <div class="sticky top-0 z-10 flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 bg-white/95 backdrop-blur border-b border-[#E6EFE9]">
+          <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-950 border border-amber-200 text-[11px] font-extrabold">
+              ${escapeHtml(bn ? catMeta.bn : catMeta.en)}
+            </span>
+            ${(!modMeta.isPublic || state.isAdmin || isOwner) ? `
+              <span class="px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold ${modMeta.badgeClass}">
+                ${escapeHtml(bn ? modMeta.labelBn : modMeta.labelEn)}
+              </span>
+            ` : ""}
+          </div>
+          <button
+            type="button"
+            data-wf-close-story-reader="1"
+            aria-label="Close full story"
+            class="min-h-[40px] min-w-[40px] px-3 rounded-xl bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-extrabold shrink-0"
+          >
+            ✕ ${bn ? "বন্ধ করুন" : "Close"}
+          </button>
+        </div>
+
+        ${safeImg ? `
+          <div class="w-full max-h-[360px] bg-[#0C3B20]/5 overflow-hidden">
+            <img
+              src="${escapeHtml(safeImg)}"
+              alt="${escapeHtml(story.title || "Success Story Photo")}"
+              class="w-full max-h-[360px] object-contain mx-auto bg-slate-50"
+            />
+          </div>
+        ` : ""}
+
+        <div class="p-5 sm:p-6 space-y-4">
+          <div class="space-y-2">
+            <h3 class="font-display text-xl sm:text-2xl font-bold text-[#14532D] leading-snug">
+              ${escapeHtml(story.title || "")}
+            </h3>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold text-[#496052]">
+              <span>👤 ${escapeHtml(story.authorName || "Women Farmer Member")}</span>
+              ${locationText ? `<span>📍 ${escapeHtml(locationText)}</span>` : ""}
+              ${dateLabel ? `<span>🗓 ${escapeHtml(dateLabel)}</span>` : ""}
+            </div>
+          </div>
+
+          ${(story.moderationNote && (isOwner || state.isAdmin)) ? `
+            <div class="rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+              <span class="font-extrabold">${bn ? "অ্যাডমিন মন্তব্য:" : "Admin Review Note:"}</span>
+              ${escapeHtml(story.moderationNote)}
+            </div>
+          ` : ""}
+
+          <div class="rounded-2xl bg-[#F8FBF9] border border-[#E2EFE6] p-4 sm:p-5 text-sm sm:text-[15px] text-[#132219] leading-relaxed whitespace-pre-line">
+            ${escapeHtml(story.body || "")}
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E6EFE9]">
+            <div class="flex flex-wrap items-center gap-2">
+              ${modMeta.isPublic ? `
+                <button
+                  type="button"
+                  data-wf-like-post="${escapeHtml(story.id)}"
+                  data-wf-liked="${likedByMe ? "1" : "0"}"
+                  class="min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-extrabold ${
+                    likedByMe
+                      ? "bg-rose-50 border-rose-300 text-rose-800"
+                      : "bg-[#ECFDF5] hover:bg-[#DCFCE7] border-[#BBF7D0] text-[#14532D]"
+                  }"
+                >
+                  ${likedByMe ? "♥" : "♡"} ${bn ? "অনুপ্রেরণাদায়ক" : "Inspiring"} (${likeCount})
+                </button>
+              ` : ""}
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              ${(isOwner || state.isAdmin) ? `
+                <button
+                  type="button"
+                  data-wf-edit-story="${escapeHtml(story.id)}"
+                  class="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold"
+                >
+                  ${bn ? "গল্প সম্পাদনা করুন" : "Edit Story"}
+                </button>
+              ` : ""}
+              <button
+                type="button"
+                data-wf-close-story-reader="1"
+                class="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold"
+              >
+                ${bn ? "তালিকায় ফিরুন" : "Back to Stories"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderWomenSuccessStoriesSubView(state, lang) {
   const bn = lang === "BN";
   const wf = state.womenFarmer || {};
+  const uid = state.user?.uid || "";
+  const isAdmin = Boolean(state.isAdmin);
   const search = wf.storySearch || "";
-  const editingPostId = wf.editingPostId || "";
-  const editingPost = editingPostId
-    ? (state.communityPosts || []).find((p) => p.id === editingPostId && p.board === "WOMEN_FARMER")
+  const activeCat = wf.storyCategoryFilter || "ALL";
+  const activeStatusFilter = wf.storyStatusFilter || "ALL";
+
+  const allAccessibleStories = filterWomenSuccessStories({
+    publicPosts: state.communityPosts || [],
+    myPosts: state.myCommunityPosts || [],
+    storyCategory: "ALL",
+    statusFilter: "ALL",
+    search: "",
+    currentUid: uid,
+    isAdmin
+  });
+
+  const approvedCount = allAccessibleStories.filter((s) => getStoryModerationMeta(s).isPublic).length;
+  const myStoriesCount = uid ? allAccessibleStories.filter((s) => s.authorId === uid).length : 0;
+  const pendingCount = isAdmin ? allAccessibleStories.filter((s) => getStoryModerationMeta(s).code === "PENDING").length : 0;
+
+  const visibleStories = filterWomenSuccessStories({
+    publicPosts: state.communityPosts || [],
+    myPosts: state.myCommunityPosts || [],
+    storyCategory: activeCat,
+    statusFilter: activeStatusFilter,
+    search,
+    currentUid: uid,
+    isAdmin
+  });
+
+  const editingStoryId = wf.editingStoryId || "";
+  const editingStory = editingStoryId
+    ? allAccessibleStories.find((s) => s.id === editingStoryId && (isAdmin || (uid && s.authorId === uid)))
     : null;
 
-  const stories = filterWomenDiscussions(
-    state.communityPosts || [],
-    { category: "SUCCESS_STORIES", search },
-    Boolean(state.isAdmin)
-  );
+  const readingStoryId = wf.readingStoryId || "";
+  const readingStory = readingStoryId
+    ? allAccessibleStories.find((s) => s.id === readingStoryId)
+    : null;
+
+  const isFormOpen = Boolean(wf.storyFormOpen || editingStory);
+  const defaultAuthor = editingStory?.authorName || state.userProfile?.displayName || state.user?.displayName || "";
+  const defaultLocation = editingStory?.location || editingStory?.district || "";
+  const existingImageUrl = wf.storyImageRemoved ? "" : (wf.storyPendingPreviewUrl || editingStory?.imageUrl || "");
+  const feedback = wf.storyFeedback || null;
 
   return `
-    <div data-wf-section="stories" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      <!-- Left Column: Share a Success Story Form -->
-      <div class="lg:col-span-4 space-y-3 h-fit">
-        <div class="gv-card p-4 sm:p-5 space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <h3 class="text-base font-extrabold text-[#14532D]">
-              ${editingPost
-                ? (bn ? "সাফল্যের গল্প সম্পাদনা করুন" : "Edit Your Success Story")
-                : (bn ? "আপনার সাফল্যের গল্প শেয়ার করুন" : "Share a Women Farmer Success Story")}
-            </h3>
-            ${editingPost ? `
-              <button type="button" data-wf-cancel-edit-post="1" class="text-xs font-extrabold text-rose-600 hover:underline">
+    <div data-wf-section="stories" class="space-y-5">
+      <!-- Top Hero Banner + Primary "Add Your Success Story" CTA -->
+      <section class="gv-card p-4 sm:p-5 bg-gradient-to-r from-amber-50/90 via-white to-[#ECFDF5] border border-amber-200/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div class="space-y-1">
+          <div class="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-amber-900">
+            <span>🏆 ${bn ? "নারী কৃষকদের বাস্তব সাফল্যের গল্প" : "Inspiring Women Farmer Achievements"}</span>
+          </div>
+          <h3 class="font-display text-lg sm:text-xl font-bold text-[#14532D]">
+            ${bn ? "আপনার সাফল্যের গল্প অন্যদের অনুপ্রেরণা দিক" : "Inspire Fellow Women Farmers with Your Journey"}
+          </h3>
+          <p class="text-xs sm:text-sm text-[#496052] max-w-2xl">
+            ${bn
+              ? "চাষাবাদ, জৈব কৃষি, পশুপালন, মাশরুম, নার্সারি বা SHG উদ্যোগে আপনার বাস্তব সাফল্য শেয়ার করুন। অ্যাডমিন যাচাইয়ের পর গল্পটি সকলের জন্য প্রকাশিত হবে।"
+              : "Share your real achievement in crop farming, dairy, SHG enterprise, mushroom cultivation, or rural leadership. Submitted stories are reviewed by Admin before public display."}
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          ${state.user ? `
+            <button
+              type="button"
+              data-wf-open-story-form="1"
+              class="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs sm:text-sm font-extrabold shadow-sm transition-colors"
+            >
+              ${isFormOpen && !editingStory
+                ? (bn ? "✕ ফর্ম বন্ধ করুন" : "✕ Close Story Form")
+                : (bn ? "＋ আপনার সাফল্যের গল্প যোগ করুন" : "＋ Add Your Success Story")}
+            </button>
+          ` : `
+            <button
+              type="button"
+              data-action="open-auth"
+              class="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs sm:text-sm font-extrabold shadow-sm transition-colors"
+            >
+              ${bn ? "＋ গল্প যোগ করতে সাইন ইন করুন" : "＋ Add Your Success Story (Sign In)"}
+            </button>
+          `}
+
+          ${isAdmin ? `
+            <button
+              type="button"
+              data-wf-open-admin-stories="1"
+              class="min-h-[46px] px-3.5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0C3B20] text-xs font-extrabold transition-colors"
+            >
+              Admin Moderation (${pendingCount} Pending) ↗
+            </button>
+          ` : ""}
+        </div>
+      </section>
+
+      ${feedback?.text ? `
+        <div
+          role="status"
+          class="rounded-2xl border px-4 py-3 text-xs sm:text-sm font-bold flex items-center justify-between gap-3 ${
+            feedback.isError
+              ? "bg-rose-50 border-rose-300 text-rose-900"
+              : "bg-emerald-50 border-emerald-300 text-emerald-900"
+          }"
+        >
+          <span>${escapeHtml(feedback.text)}</span>
+          <button type="button" data-wf-dismiss-story-feedback="1" class="text-xs font-extrabold underline shrink-0">
+            ${bn ? "বন্ধ করুন" : "Dismiss"}
+          </button>
+        </div>
+      ` : ""}
+
+      <!-- Collapsible "Add / Edit Your Success Story" Form -->
+      ${(isFormOpen && state.user) ? `
+        <section class="gv-card p-5 sm:p-6 border-2 border-[#14532D]/25 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="font-display text-lg font-bold text-[#14532D]">
+                ${editingStory
+                  ? (bn ? "আপনার সাফল্যের গল্প সম্পাদনা করুন" : "Edit Your Success Story")
+                  : (bn ? "আপনার সাফল্যের গল্প যোগ করুন" : "Add Your Success Story")}
+              </h4>
+              <p class="text-[11px] text-[#496052]">
+                ${isAdmin
+                  ? "Admin submissions can be published immediately or saved as a draft."
+                  : (bn
+                      ? "আপনার গল্পটি জমা দেওয়ার পর অ্যাডমিন অনুমোদনের জন্য অপেক্ষমাণ থাকবে। আপনি যেকোনো সময় 'আমার গল্প' থেকে সম্পাদনা করতে পারবেন।"
+                      : "Your story will be submitted for Admin approval before public display. You can view and edit your submission anytime under My Stories.")}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-wf-cancel-story-form="1"
+              class="min-h-[38px] px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold"
+            >
+              ${bn ? "বাতিল করুন" : "Cancel"}
+            </button>
+          </div>
+
+          <form id="wfStoryForm" class="space-y-4">
+            <input id="wfStoryEditId" type="hidden" value="${escapeHtml(editingStory?.id || "")}" />
+            <input id="wfStorySubmitIntent" type="hidden" value="SUBMIT" />
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <label class="block md:col-span-2">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "গল্পের শিরোনাম *" : "Story Title *"}</span>
+                <input
+                  id="wfStoryTitle"
+                  type="text"
+                  required
+                  minlength="3"
+                  maxlength="140"
+                  value="${escapeHtml(editingStory?.title || "")}"
+                  placeholder="${bn ? "যেমন: স্বনির্ভর গোষ্ঠীর মাধ্যমে মাশরুম চাষে মাসিক আয় বৃদ্ধি" : "e.g., How Our Women SHG Built a Profitable Mushroom Enterprise"}"
+                  class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white"
+                />
+              </label>
+
+              <label class="block">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "লেখক / নারী কৃষকের নাম *" : "Author Name *"}</span>
+                <input
+                  id="wfStoryAuthorName"
+                  type="text"
+                  required
+                  minlength="2"
+                  maxlength="80"
+                  value="${escapeHtml(defaultAuthor)}"
+                  placeholder="${bn ? "আপনার নাম লিখুন" : "Your full name or SHG name"}"
+                  class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white"
+                />
+              </label>
+
+              <label class="block">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "স্থান (গ্রাম / ব্লক / জেলা / রাজ্য) *" : "Location (Village / District / State) *"}</span>
+                <input
+                  id="wfStoryLocation"
+                  type="text"
+                  required
+                  minlength="2"
+                  maxlength="120"
+                  value="${escapeHtml(defaultLocation)}"
+                  placeholder="${bn ? "যেমন: কালনা, পূর্ব বর্ধমান, পশ্চিমবঙ্গ" : "e.g., Kalna, Purba Bardhaman, West Bengal"}"
+                  class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white"
+                />
+              </label>
+
+              <label class="block">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "গল্পের বিভাগ *" : "Story Category *"}</span>
+                <select id="wfStoryCategory" required class="mt-1 w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white">
+                  ${WOMEN_STORY_CATEGORIES.map((c) => {
+                    const sel = (editingStory?.storyCategory || "CROP_FARMING") === c.key;
+                    return `<option value="${escapeHtml(c.key)}" ${sel ? "selected" : ""}>${escapeHtml(bn ? `${c.bn} (${c.en})` : `${c.en} | ${c.bn}`)}</option>`;
+                  }).join("")}
+                </select>
+              </label>
+
+              <div class="block">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "গল্পের ছবি আপলোড (ঐচ্ছিক — JPG/PNG/WEBP, সর্বোচ্চ ৫ MB)" : "Optional Story Photo (JPG, PNG, or WEBP • Max 5 MB)"}</span>
+                <input
+                  id="wfStoryImageInput"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  class="mt-1 block w-full text-xs text-[#496052] file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-extrabold file:bg-[#ECFDF5] file:text-[#14532D] hover:file:bg-[#DCFCE7] border border-[#CDE0D3] rounded-xl p-1.5 bg-white"
+                />
+                ${wf.storyImageError ? `
+                  <p class="mt-1 text-[11px] font-bold text-rose-700">${escapeHtml(wf.storyImageError)}</p>
+                ` : ""}
+              </div>
+            </div>
+
+            ${existingImageUrl ? `
+              <div class="flex flex-wrap items-center gap-3 p-3 rounded-2xl bg-[#F8FAFC] border border-[#CDE0D3]">
+                <img src="${escapeHtml(existingImageUrl)}" alt="Story preview" class="w-24 h-16 rounded-xl object-cover border border-[#CDE0D3]" />
+                <div class="flex-1 min-w-[160px] text-xs text-[#496052]">
+                  <div class="font-bold text-[#14532D]">${wf.storyPendingFileName ? escapeHtml(wf.storyPendingFileName) : (bn ? "বর্তমান গল্পের ছবি" : "Current Story Photo")}</div>
+                  <div class="text-[11px]">${bn ? "সংরক্ষণ করলে এই ছবিটি গল্পের সাথে যুক্ত হবে।" : "This photo will be displayed with your story."}</div>
+                </div>
+                <button
+                  type="button"
+                  data-wf-clear-story-image="1"
+                  class="min-h-[36px] px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold"
+                >
+                  ${bn ? "ছবি সরান" : "Remove Photo"}
+                </button>
+              </div>
+            ` : ""}
+
+            <label class="block">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-[#132219]">${bn ? "বিস্তারিত সাফল্যের গল্প লিখুন *" : "Story Content *"}</span>
+                <span id="wfStoryBodyCount" class="text-[11px] font-semibold text-[#496052]">
+                  ${(editingStory?.body || "").length} / 3000
+                </span>
+              </div>
+              <textarea
+                id="wfStoryBody"
+                rows="6"
+                required
+                minlength="20"
+                maxlength="3000"
+                placeholder="${bn ? "কীভাবে শুরু করেছিলেন, কী কী চ্যালেঞ্জ পার হলেন, কোন প্রশিক্ষণ বা সরকারি প্রকল্প সাহায্য করেছে এবং অন্যান্য নারী কৃষকদের জন্য আপনার পরামর্শ লিখুন..." : "Share how you started, challenges you overcame, training or schemes that helped, and practical tips for other women farmers..."}"
+                class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm bg-white leading-relaxed"
+              >${escapeHtml(editingStory?.body || "")}</textarea>
+            </label>
+
+            <div class="text-[11px] text-[#496052] bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-2.5">
+              ${bn
+                ? "নিরাপত্তা নির্দেশিকা: ব্যক্তিগত ফোন নম্বর, আধার নম্বর বা ব্যাংক অ্যাকাউন্ট নম্বর গল্পে লিখবেন না। বাংলা বা English যেকোনো ভাষায় লিখতে পারেন।"
+                : "Safety Note: Never include private phone numbers, Aadhaar, or bank details in your story. You may write in Bengali or English."}
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="submit"
+                data-story-intent="SUBMIT"
+                class="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs sm:text-sm font-extrabold transition-colors"
+              >
+                ${isAdmin
+                  ? (editingStory ? "Save & Publish Story" : "Publish Success Story")
+                  : (editingStory ? (bn ? "পরিবর্তন জমা দিন (অনুমোদনের জন্য)" : "Save & Resubmit for Approval") : (bn ? "গল্প জমা দিন (অনুমোদনের জন্য)" : "Submit Story for Approval"))}
+              </button>
+
+              <button
+                type="button"
+                data-wf-story-save-draft="1"
+                class="min-h-[46px] px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs sm:text-sm font-extrabold transition-colors"
+              >
+                ${bn ? "খসড়া হিসেবে সংরক্ষণ করুন" : "Save as Draft"}
+              </button>
+
+              <button
+                type="button"
+                data-wf-cancel-story-form="1"
+                class="min-h-[46px] px-4 py-2.5 rounded-xl bg-white hover:bg-rose-50 border border-[#CDE0D3] text-[#496052] text-xs sm:text-sm font-bold"
+              >
                 ${bn ? "বাতিল" : "Cancel"}
+              </button>
+            </div>
+          </form>
+        </section>
+      ` : ""}
+
+      <!-- Search, Scope Tabs (All / My Stories / Admin Queue) & Category Filter -->
+      <section class="gv-card p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap gap-1.5" role="tablist" aria-label="Story Scope Filter">
+            <button
+              type="button"
+              data-wf-story-status="ALL"
+              class="px-3.5 py-1.5 min-h-[38px] rounded-xl text-xs font-extrabold transition-colors ${
+                activeStatusFilter === "ALL"
+                  ? "bg-[#14532D] text-white shadow-sm"
+                  : "bg-[#F8FAFC] hover:bg-[#ECFDF5] border border-[#CDE0D3] text-[#14532D]"
+              }"
+            >
+              🏆 ${bn ? `প্রকাশিত গল্প (${approvedCount})` : `Published Stories (${approvedCount})`}
+            </button>
+
+            ${state.user ? `
+              <button
+                type="button"
+                data-wf-story-status="MINE"
+                class="px-3.5 py-1.5 min-h-[38px] rounded-xl text-xs font-extrabold transition-colors ${
+                  activeStatusFilter === "MINE"
+                    ? "bg-[#14532D] text-white shadow-sm"
+                    : "bg-[#F8FAFC] hover:bg-[#ECFDF5] border border-[#CDE0D3] text-[#14532D]"
+                }"
+              >
+                ✍️ ${bn ? `আমার গল্প (${myStoriesCount})` : `My Stories (${myStoriesCount})`}
+              </button>
+            ` : ""}
+
+            ${isAdmin ? `
+              <button
+                type="button"
+                data-wf-story-status="PENDING"
+                class="px-3.5 py-1.5 min-h-[38px] rounded-xl text-xs font-extrabold transition-colors ${
+                  activeStatusFilter === "PENDING"
+                    ? "bg-amber-600 text-white shadow-sm"
+                    : "bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950"
+                }"
+              >
+                ⏳ Pending (${pendingCount})
               </button>
             ` : ""}
           </div>
-          <p class="text-[11px] text-[#475569] leading-relaxed bg-amber-50/70 border border-amber-200 rounded-xl p-2.5">
-            ${bn
-              ? "চাষে সাফল্য, মাশরুম/নার্সারি/SHG উদ্যোগ, বা সরকারি প্রকল্পের সুফল — আপনার বাস্তব অভিজ্ঞতা অন্য নারী কৃষকদের অনুপ্রাণিত করবে। ব্যক্তিগত ফোন নম্বর বা ব্যাংক তথ্য লিখবেন না।"
-              : "Share real achievements in crop cultivation, SHG enterprise, dairy, fisheries, or organic farming to inspire fellow women farmers. Never include private phone or bank details."}
-          </p>
 
-          ${!state.user ? `
-            <button type="button" data-action="open-auth" class="w-full min-h-[46px] py-2.5 px-4 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs sm:text-sm font-extrabold">
-              ${bn ? "গল্প শেয়ার করতে Google দিয়ে সাইন ইন করুন" : "Sign In with Google to Share Your Story"}
-            </button>
-          ` : `
-            <form id="wfStoryForm" class="space-y-3">
-              <input id="wfStoryEditId" type="hidden" value="${escapeHtml(editingPost?.id || "")}" />
-              <label class="block">
-                <span class="text-xs font-bold text-[#132219]">${bn ? "জেলা / ব্লক / রাজ্য (ঐচ্ছিক)" : "District / Block / State (Optional)"}</span>
-                <input id="wfStoryDistrict" type="text" maxlength="80" value="${escapeHtml(editingPost?.district || "")}" placeholder="${bn ? "যেমন: পূর্ব বর্ধমান, পশ্চিমবঙ্গ" : "e.g., Purba Bardhaman, West Bengal"}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
-              </label>
-              <label class="block">
-                <span class="text-xs font-bold text-[#132219]">${bn ? "সাফল্যের শিরোনাম *" : "Story Headline *"}</span>
-                <input id="wfStoryTitle" type="text" required minlength="3" maxlength="140" value="${escapeHtml(editingPost?.title || "")}" placeholder="${bn ? "যেমন: স্বনির্ভর গোষ্ঠীর মাধ্যমে মাশরুম চাষে স্বাবলম্বী" : "e.g., How Our Women SHG Built a Mushroom Unit"}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
-              </label>
-              <label class="block">
-                <span class="text-xs font-bold text-[#132219]">${bn ? "আপনার গল্প লিখুন *" : "Your Real Story *"}</span>
-                <textarea id="wfStoryBody" rows="4" required minlength="5" maxlength="1500" placeholder="${bn ? "কীভাবে শুরু করেছিলেন, কী চ্যালেঞ্জ ছিল এবং কীভাবে সফল হলেন লিখুন..." : "Describe how you started, what helped you succeed, and tips for other women farmers..."}" class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm bg-white">${escapeHtml(editingPost?.body || "")}</textarea>
-              </label>
-              <button type="submit" class="w-full min-h-[48px] py-3 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold transition-colors">
-                ${editingPost ? (bn ? "পরিবর্তন সংরক্ষণ করুন" : "Save Story Changes") : (bn ? "সাফল্যের গল্প প্রকাশ করুন" : "Publish Success Story")}
-              </button>
-            </form>
-          `}
-        </div>
-      </div>
-
-      <!-- Right Column: Search & Real Community Success Stories Feed -->
-      <div class="lg:col-span-8 space-y-4">
-        <div class="gv-card p-3.5 sm:p-4 flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
-          <input id="wfStorySearch" type="search" value="${escapeHtml(search)}" placeholder="${bn ? "সাফল্যের গল্প খুঁজুন..." : "Search success stories..."}" class="flex-1 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
-          <span class="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs font-extrabold text-amber-950 text-center shrink-0">
-            🏆 ${stories.length} ${bn ? "টি গল্প" : (stories.length === 1 ? "Story" : "Stories")}
+          <span class="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-extrabold text-amber-950">
+            ${visibleStories.length} ${bn ? "টি গল্প প্রদর্শিত" : (visibleStories.length === 1 ? "Story Shown" : "Stories Shown")}
           </span>
         </div>
 
-        ${stories.length === 0 ? `
-          <div class="gv-card p-8 text-center space-y-2">
-            <div class="text-base font-extrabold text-[#14532D]">
-              ${bn ? "এখনো কোনো সাফল্যের গল্প প্রকাশিত হয়নি।" : "No success stories published yet."}
-            </div>
-            <p class="text-xs sm:text-sm text-[#496052]">
-              ${bn
-                ? "বাম দিকের ফর্মে আপনার বা আপনার স্বনির্ভর গোষ্ঠীর সাফল্যের গল্প লিখে প্রথম অনুপ্রেরণা দিন।"
-                : "Share your farming journey, SHG achievement, or agri-business milestone using the form to inspire the community."}
-            </p>
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <input
+            id="wfStorySearch"
+            type="search"
+            value="${escapeHtml(search)}"
+            placeholder="${bn ? "শিরোনাম, লেখক, জেলা বা বিষয় লিখে খুঁজুন..." : "Search stories by title, author, location, or topic..."}"
+            class="flex-1 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white"
+          />
+          <select
+            id="wfStoryCategoryFilter"
+            aria-label="Filter stories by category"
+            class="sm:w-64 px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white font-semibold text-[#14532D]"
+          >
+            <option value="ALL" ${activeCat === "ALL" ? "selected" : ""}>${bn ? "সব বিভাগ (All Categories)" : "All Categories"}</option>
+            ${WOMEN_STORY_CATEGORIES.map((c) => `
+              <option value="${escapeHtml(c.key)}" ${activeCat === c.key ? "selected" : ""}>
+                ${escapeHtml(bn ? c.bn : c.en)}
+              </option>
+            `).join("")}
+          </select>
+        </div>
+      </section>
+
+      <!-- Stories Grid -->
+      ${visibleStories.length === 0 ? `
+        <div class="gv-card p-8 text-center space-y-3">
+          <div class="text-base font-extrabold text-[#14532D]">
+            ${activeStatusFilter === "MINE"
+              ? (bn ? "আপনি এখনো কোনো সাফল্যের গল্প জমা দেননি।" : "You have not submitted a success story yet.")
+              : (bn ? "কোনো সাফল্যের গল্প পাওয়া যায়নি।" : "No matching success stories found.")}
           </div>
-        ` : stories.map((story) => renderWomenPostCard(story, state, lang)).join("")}
-      </div>
+          <p class="text-xs sm:text-sm text-[#496052] max-w-lg mx-auto">
+            ${bn
+              ? "উপরের 'আপনার সাফল্যের গল্প যোগ করুন' বাটনে ক্লিক করে আপনার কৃষি বা SHG সাফল্যের অভিজ্ঞতা শেয়ার করুন।"
+              : "Click \"Add Your Success Story\" above to share your farming journey, SHG achievement, or rural enterprise milestone."}
+          </p>
+          ${state.user && !isFormOpen ? `
+            <button type="button" data-wf-open-story-form="1" class="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs sm:text-sm font-extrabold">
+              ${bn ? "＋ আপনার সাফল্যের গল্প যোগ করুন" : "＋ Add Your Success Story"}
+            </button>
+          ` : ""}
+        </div>
+      ` : `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          ${visibleStories.map((story) => renderWomenStoryCard(story, state, lang)).join("")}
+        </div>
+      `}
+
+      ${readingStory ? renderWomenStoryDetailModal(readingStory, state, lang) : ""}
     </div>
   `;
 }
@@ -1531,7 +2123,12 @@ export function renderWomenFarmerZoneView(state) {
   // Women Farmer Zone Home (dashboard)
   const allAgriSchemes = getWomenFarmerSchemes(state.agricultureSchemes || [], { mode: "ALL" });
   const discussionPosts = filterWomenDiscussions(state.communityPosts || [], { category: "ALL" }, Boolean(state.isAdmin));
-  const storiesPosts = filterWomenDiscussions(state.communityPosts || [], { category: "SUCCESS_STORIES" }, Boolean(state.isAdmin));
+  const storiesPosts = filterWomenSuccessStories({
+    publicPosts: state.communityPosts || [],
+    myPosts: state.myCommunityPosts || [],
+    currentUid: state.user?.uid || "",
+    isAdmin: Boolean(state.isAdmin)
+  });
   const totalVideos = mergeWomenVideos(state.womenVideos || [], false).length;
   const totalLearning = mergeWomenLearningResources(state.womenLearningResources || [], false).length;
 
