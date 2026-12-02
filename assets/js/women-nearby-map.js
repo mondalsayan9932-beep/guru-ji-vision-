@@ -133,25 +133,20 @@ export function syncWomenNearbyLeafletMap(state) {
 
   if (mode === "nearby") {
     const activePin = nb.activePin || "";
-    const resolvedDistrict = apiRes?.postal?.district || "";
-    const verifiedShops = (state.nearbyServiceListings || []).filter(
-      (x) => x.published === true && !x.isArchived
-    );
-    const surroundingPins = activePin ? getSurroundingPinSuggestions(activePin, verifiedShops, resolvedDistrict) : [];
     const filtered = filterNearbyListings({
       verifiedListings: state.nearbyServiceListings || [],
-      liveDirectoryListings: apiRes?.liveListings || [],
+      liveDirectoryListings: [],
       myPendingListings: [],
       pinCode: activePin,
-      surroundingPins,
-      district: resolvedDistrict,
-      districtFilter: nb.districtFilter || "ALL",
+      surroundingPins: [],
+      district: "",
+      districtFilter: !activePin ? (nb.districtFilter || "ALL") : "ALL",
       category: nb.category || "ALL",
       search: nb.search || "",
-      radiusKm,
       userCoords: gpsCoords,
       selectedCoords,
-      pinCenterCoords
+      pinCenterCoords,
+      strictPinOnly: true
     });
     shopMarkers = filtered.allResults.filter((x) => isValidIndiaCoordinate(x.lat, x.lng));
     focusId = nb.selectedMapId || "";
@@ -217,17 +212,8 @@ export function syncWomenNearbyLeafletMap(state) {
 
     const boundsPoints = [];
 
-    // Draw active search point & radius circle in Nearby Services mode
+    // Draw active reference point marker in Nearby Services mode
     if (mode === "nearby" && originCoords) {
-      L.circle([Number(originCoords.lat), Number(originCoords.lng)], {
-        radius: radiusKm * 1000,
-        color: "#15803D",
-        fillColor: "#22C55E",
-        fillOpacity: 0.08,
-        weight: 1.5,
-        dashArray: "6, 4"
-      }).addTo(map);
-
       L.circleMarker([Number(originCoords.lat), Number(originCoords.lng)], {
         radius: 8,
         color: "#1D4ED8",
@@ -237,7 +223,7 @@ export function syncWomenNearbyLeafletMap(state) {
       })
         .addTo(map)
         .bindPopup(
-          `<strong>${escapeHtml(originCoords.label || (bn ? "নির্বাচিত অনুসন্ধান অবস্থান" : "Selected Search Centre"))}</strong><br/><span style="font-size:11px;">${radiusKm} km radius</span>`
+          `<strong>${escapeHtml(originCoords.label || (bn ? "রেফারেন্স অবস্থান" : "Reference Location"))}</strong>`
         );
       boundsPoints.push([Number(originCoords.lat), Number(originCoords.lng)]);
     }
