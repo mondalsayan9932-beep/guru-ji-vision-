@@ -54,6 +54,7 @@ class FirebaseService {
     this.authInitialized = false;
     this.publicSubScopeKey = null;
     this.nearbySubScopeKey = null;
+    this.shgSubScopeKey = null;
     this.lastPublicOnUpdate = null;
     this.privateSubKey = null;
     this.financialProfileSubKey = null;
@@ -455,7 +456,7 @@ class FirebaseService {
       "studyMaterials", "quizzes", "careerOpportunities", "communityPosts",
       "announcements", "meetings", "professors", "appSettings", "homePromoBanner", "firestoreMarketPrices",
       "agricultureSchemes", "universitySyllabi", "discoveredStudyResources", "mockTests",
-      "nearbyServiceListings", "nearbySyncMeta"
+      "nearbyServiceListings", "nearbySyncMeta", "shgDirectoryListings"
     ]);
     for (const [key, unsub] of this.activeUnsubs.entries()) {
       if (!publicKeys.has(key)) {
@@ -478,6 +479,7 @@ class FirebaseService {
     this.activeUnsubs.clear();
     this.publicSubScopeKey = null;
     this.nearbySubScopeKey = null;
+    this.shgSubScopeKey = null;
     this.privateSubKey = null;
     this.financialProfileSubKey = null;
     this.migratedFinancialScopeKeys.clear();
@@ -647,9 +649,10 @@ class FirebaseService {
     if (!this.ready || !onUpdate) return;
     this.lastPublicOnUpdate = onUpdate;
 
-    // Always synchronize Nearby Services after auth initialization so auth transitions
+    // Always synchronize Nearby Services & SHG Directory after auth initialization so auth transitions
     // (INIT -> GUEST -> AUTHENTICATED USER -> ADMIN) never stay stuck on a dead pre-auth listener.
     this.subscribeNearbyServicesCollections({ isAdmin, onUpdate });
+    this.subscribeShgDirectoryCollections({ isAdmin, onUpdate });
 
     const scopeKey = `${Boolean(isAdmin)}|${Boolean(isSuperAdmin)}|${Boolean(isAuthorizedMeetingHost)}`;
     const requiredPublicKeys = [
@@ -657,7 +660,7 @@ class FirebaseService {
       "announcements", "meetings", "professors", "firestoreMarketPrices", "agricultureSchemes",
       "universitySyllabi", "discoveredStudyResources", "mockTests",
       "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
-      "shgDirectoryListings", "appSettings", "homePromoBanner"
+      "appSettings", "homePromoBanner"
     ];
     // Prevent duplicate tear-down and re-subscription when the public query scope has not changed
     if (this.publicSubScopeKey === scopeKey && requiredPublicKeys.every((k) => this.activeUnsubs.has(k))) {
@@ -887,24 +890,8 @@ class FirebaseService {
     // Nearby Services (/nearbyServiceListings & /nearbySyncMeta/latest) are managed
     // by subscribeNearbyServicesCollections() once Firebase Auth state is initialized.
 
-    // Phase 5: Women Farmer SHG Directory (/shgDirectoryListings)
-    const shgQ = isAdmin
-      ? query(collection(this.db, "shgDirectoryListings"), limit(300))
-      : query(
-          collection(this.db, "shgDirectoryListings"),
-          where("verificationStatus", "==", "ADMIN_VERIFIED"),
-          where("published", "==", true),
-          limit(250)
-        );
-    this.setSub("shgDirectoryListings", onSnapshot(shgQ, (snap) => {
-      const list = snap.docs.map((d) => ({
-        id: d.id,
-        ...d.data(),
-        createdAtMs: getTimestampMs(d.data().createdAt),
-        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
-      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-      onUpdate("shgDirectoryListings", list, true);
-    }, () => {}));
+    // Phase 5: Women Farmer SHG Directory (/shgDirectoryListings) is managed by
+    // subscribeShgDirectoryCollections() with loading, error & retry lifecycle handling.
 
     // Phase 6: Skill Zone Training Programs (/skillPrograms)
     const skillProgQ = isAdmin
@@ -1040,6 +1027,62 @@ class FirebaseService {
 
   refreshNearbyServiceListings({ isAdmin = false, onUpdate } = {}) {
     this.subscribeNearbyServicesCollections({ isAdmin, onUpdate, force: true });
+  }
+
+  /**
+   * Dedicated real-time subscription for /shgDirectoryListings with explicit
+   * loading, error, and manual-retry states so the SHG directory stays synced
+   * without redundant reads or silent failures.
+   */
+  subscribeShgDirectoryCollections({ isAdmin = false, onUpdate, force = false } = {}) {
+    if (!this.ready) return;
+    const cb = onUpdate || this.lastPublicOnUpdate;
+    if (!cb) return;
+    this.lastPublicOnUpdate = cb;
+
+    const uid = this.auth?.currentUser?.uid || "GUEST";
+    const scopeKey = `${this.authInitialized ? "AUTH_READY" : "INIT"}|${uid}|${Boolean(isAdmin)}`;
+    if (!force && this.shgSubScopeKey === scopeKey && this.activeUnsubs.has("shgDirectoryListings")) {
+      return;
+    }
+
+    const hadActiveSub = this.activeUnsubs.has("shgDirectoryListings");
+    this.shgSubScopeKey = scopeKey;
+    if (!hadActiveSub || force) {
+      cb("shgDirectoryLoading", true);
+      cb("shgDirectoryError", "");
+    }
+
+    const { collection, query, where, limit, onSnapshot } = this.mods.fsMod;
+    const shgQ = isAdmin
+      ? query(collection(this.db, "shgDirectoryListings"), limit(300))
+      : query(
+          collection(this.db, "shgDirectoryListings"),
+          where("verificationStatus", "==", "ADMIN_VERIFIED"),
+          where("published", "==", true),
+          limit(250)
+        );
+
+    this.setSub("shgDirectoryListings", onSnapshot(shgQ, (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        createdAtMs: getTimestampMs(d.data().createdAt),
+        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
+      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      cb("shgDirectoryError", "");
+      cb("shgDirectoryLoading", false);
+      cb("shgDirectoryListings", list, true);
+    }, (err) => {
+      this.activeUnsubs.delete("shgDirectoryListings");
+      this.shgSubScopeKey = null;
+      cb("shgDirectoryLoading", false);
+      cb("shgDirectoryError", err?.message || "Unable to load SHG directory from Firestore.");
+    }));
+  }
+
+  refreshShgDirectoryListings({ isAdmin = false, onUpdate } = {}) {
+    this.subscribeShgDirectoryCollections({ isAdmin, onUpdate, force: true });
   }
 
   // --------------------------------------------------------------------------
@@ -3738,7 +3781,11 @@ class FirebaseService {
     const villageVal = String(data.village || data.area || "").trim().slice(0, 120);
     const blockVal = String(data.block || "").trim().slice(0, 100);
     const gpVal = String(data.gramPanchayat || "").trim().slice(0, 120);
-    const areaVal = String(data.area || villageVal || blockVal || "West Bengal").trim().slice(0, 120);
+    const stateVal = String(data.state || "West Bengal").trim().slice(0, 60) || "West Bengal";
+    const districtVal = String(data.district || "").trim().slice(0, 80);
+    if (districtVal.length < 2) throw new Error("Please enter a valid District name.");
+    const areaVal = String(data.area || villageVal || blockVal || districtVal).trim().slice(0, 120);
+    const nowMs = Date.now();
 
     const base = {
       shgName: String(data.shgName || "").trim().slice(0, 150),
@@ -3747,8 +3794,8 @@ class FirebaseService {
       village: villageVal,
       gramPanchayat: gpVal,
       block: blockVal,
-      district: String(data.district || "Nadia").trim().slice(0, 80),
-      state: String(data.state || "West Bengal").trim().slice(0, 60),
+      district: districtVal,
+      state: stateVal,
       address: String(data.address || "").trim().slice(0, 280),
       pinCode: cleanPin,
       lat: validLat,
@@ -3781,11 +3828,21 @@ class FirebaseService {
         pinCode: cleanPin,
         summary: `Admin updated SHG (${status}, published=${published}).`
       });
+      return {
+        id: editId,
+        action: "UPDATED",
+        savedRecord: {
+          ...base,
+          id: editId,
+          updatedAtMs: nowMs
+        }
+      };
     } else {
+      const submittedByName = String(submitterName || "Contributor").trim().slice(0, 80);
       const ref = await addDoc(collection(this.db, "shgDirectoryListings"), {
         ...base,
         submittedBy: uid,
-        submittedByName: String(submitterName || "Contributor").trim().slice(0, 80),
+        submittedByName,
         createdAt: serverTimestamp()
       });
       await this.recordDirectoryAuditLog(uid, submitterName, {
@@ -3796,6 +3853,18 @@ class FirebaseService {
         pinCode: cleanPin,
         summary: isAdmin ? `Admin added verified SHG (${base.district}).` : `Community SHG submission queued as PENDING_REVIEW (${base.district}).`
       });
+      return {
+        id: ref.id,
+        action: "CREATED",
+        savedRecord: {
+          ...base,
+          id: ref.id,
+          submittedBy: uid,
+          submittedByName,
+          createdAtMs: nowMs,
+          updatedAtMs: nowMs
+        }
+      };
     }
   }
 

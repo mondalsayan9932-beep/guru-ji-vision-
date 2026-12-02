@@ -1021,21 +1021,168 @@ export function filterNearbyListings({
 }
 
 /**
- * Filters verified SHGs by PIN Code, Village / Locality, Block, District & keyword.
+ * Builds a deterministic deduplication key for an SHG listing using normalized
+ * SHG name, 6-digit PIN Code, and Block so duplicate records are never rendered.
+ */
+function buildShgDedupKey(item = {}) {
+  const normName = String(item.shgName || item.shgNameBn || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0980-\u09ff]+/g, " ")
+    .trim();
+  const pin = normalizePinCode(item.pinCode || "");
+  const blk = String(item.block || item.village || item.area || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0980-\u09ff]+/g, " ")
+    .trim();
+  if (!normName) return "";
+  return `${normName}|${pin}|${blk}`;
+}
+
+/**
+ * Deduplicates SHG records by document ID and normalized (name + PIN + block),
+ * always keeping the highest-trust / most recently updated record.
+ */
+export function deduplicateShgListings(list = []) {
+  const statusRank = (s) => {
+    if (s?.verificationStatus === "ADMIN_VERIFIED" && s?.published === true) return 0;
+    if (s?.verificationStatus === "ADMIN_VERIFIED") return 1;
+    if (s?.verificationStatus === "PENDING_REVIEW") return 2;
+    return 3;
+  };
+
+  const sorted = (Array.isArray(list) ? list : [])
+    .filter((item) => item && typeof item === "object")
+    .sort((a, b) => {
+      const rDiff = statusRank(a) - statusRank(b);
+      if (rDiff !== 0) return rDiff;
+      return (Number(b.updatedAtMs) || 0) - (Number(a.updatedAtMs) || 0);
+    });
+
+  const seenIds = new Set();
+  const seenKeys = new Set();
+  const unique = [];
+
+  for (const item of sorted) {
+    const id = String(item.id || "").trim();
+    if (id && seenIds.has(id)) continue;
+    const key = buildShgDedupKey(item);
+    if (key && seenKeys.has(key)) continue;
+    if (id) seenIds.add(id);
+    if (key) seenKeys.add(key);
+    unique.push(item);
+  }
+  return unique;
+}
+
+/**
+ * Finds an existing SHG record matching the same normalized name + PIN Code
+ * (and optional block) to prevent creating duplicate SHG entries.
+ */
+export function findMatchingExistingShg(existingList = [], candidate = {}) {
+  const candPin = normalizePinCode(candidate.pinCode || "");
+  const candName = String(candidate.shgName || candidate.shgNameBn || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0980-\u09ff]+/g, " ")
+    .trim();
+  if (!candName || !candPin) return null;
+
+  const candBlock = String(candidate.block || "").toLowerCase().trim();
+  return (Array.isArray(existingList) ? existingList : []).find((item) => {
+    if (!item) return false;
+    if (normalizePinCode(item.pinCode || "") !== candPin) return false;
+    const itemName = String(item.shgName || item.shgNameBn || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\u0980-\u09ff]+/g, " ")
+      .trim();
+    if (itemName !== candName) return false;
+    if (candBlock && item.block) {
+      return String(item.block).toLowerCase().trim() === candBlock;
+    }
+    return true;
+  }) || null;
+}
+
+/**
+ * Returns unmistakable origin & verification badge metadata distinguishing
+ * Officially Verified (Admin-verified) records from User-Submitted records.
+ */
+export function getShgRecordOriginMeta(shg = {}) {
+  const status = String(shg?.verificationStatus || "PENDING_REVIEW").toUpperCase();
+  if (status === "ADMIN_VERIFIED" && shg?.published !== false) {
+    const communityOrigin = Boolean(
+      shg.submittedBy && shg.verifiedBy && shg.submittedBy !== shg.verifiedBy
+    );
+    return {
+      kind: "OFFICIALLY_VERIFIED",
+      isOfficialVerified: true,
+      isUserSubmitted: false,
+      en: "Officially Verified",
+      bn: "অফিশিয়ালি যাচাইকৃত",
+      subEn: communityOrigin ? "Community Contributed • Admin Verified" : "Admin Verified Record",
+      subBn: communityOrigin ? "কমিউনিটি জমা • অ্যাডমিন যাচাইকৃত" : "অ্যাডমিন যাচাইকৃত তথ্য",
+      cls: "bg-emerald-50 text-emerald-900 border-emerald-300"
+    };
+  }
+  if (status === "PENDING_REVIEW") {
+    return {
+      kind: "USER_SUBMITTED",
+      isOfficialVerified: false,
+      isUserSubmitted: true,
+      en: "User-Submitted (Pending Verification)",
+      bn: "ব্যবহারকারী জমা (যাচাইয়ের অপেক্ষায়)",
+      subEn: "Submitted by community member — awaiting Admin verification",
+      subBn: "ব্যবহারকারী কর্তৃক জমা — অ্যাডমিন যাচাইয়ের অপেক্ষায়",
+      cls: "bg-amber-50 text-amber-900 border-amber-300"
+    };
+  }
+  if (status === "REJECTED") {
+    return {
+      kind: "REJECTED",
+      isOfficialVerified: false,
+      isUserSubmitted: true,
+      en: "User-Submitted (Not Approved)",
+      bn: "অনুমোদিত নয়",
+      subEn: "Submission did not pass verification",
+      subBn: "যাচাইকরণে অনুমোদিত হয়নি",
+      cls: "bg-rose-50 text-rose-800 border-rose-200"
+    };
+  }
+  return {
+    kind: "UNPUBLISHED_VERIFIED",
+    isOfficialVerified: true,
+    isUserSubmitted: false,
+    en: "Verified (Unpublished)",
+    bn: "যাচাইকৃত (অপ্রকাশিত)",
+    subEn: "Currently hidden from public directory",
+    subBn: "বর্তমানে তালিকায় অপ্রকাশিত",
+    cls: "bg-slate-100 text-slate-800 border-slate-300"
+  };
+}
+
+/**
+ * Filters deduplicated SHGs by State, District, Block, Locality/Village, PIN Code & keyword.
+ * Only exposes filter metadata for fields supported by the available SHG records.
  */
 export function filterShgListings({
   verifiedShgs = [],
   myPendingShgs = [],
+  state = "ALL",
   pinCode = "",
   surroundingPins = [],
   district = "ALL",
   block = "",
   village = "",
   search = "",
-  userCoords = null
+  userCoords = null,
+  strictPinOnly = true
 } = {}) {
-  const cleanPin = String(pinCode || "").trim();
-  const surroundingSet = new Set((surroundingPins || []).map((x) => (typeof x === "string" ? x : x?.pin)).filter(Boolean));
+  const cleanState = String(state || "ALL").trim();
+  const cleanDistrict = String(district || "ALL").trim();
+  const cleanPin = normalizePinCode(pinCode || "");
+  const hasValidPin = /^[1-9][0-9]{5}$/.test(cleanPin);
+  const surroundingSet = new Set(
+    (surroundingPins || []).map((x) => normalizePinCode(typeof x === "string" ? x : x?.pin)).filter(Boolean)
+  );
   const blockQ = String(block || "").trim().toLowerCase();
   const villageQ = String(village || "").trim().toLowerCase();
   const q = String(search || "").trim().toLowerCase();
@@ -1045,21 +1192,87 @@ export function filterShgListings({
     const dist = hasUserGps && isValidIndiaCoordinate(item.lat, item.lng)
       ? computeReliableDistanceKm(userCoords.lat, userCoords.lng, item.lat, item.lng)
       : null;
+    const normalizedPin = normalizePinCode(item.pinCode || "");
+    const villageVal = String(item.village || item.locality || item.area || "").trim();
+    const regDetails = String(
+      item.registrationNumber || item.registrationDetails || item.nrlmCode || item.shgCode || ""
+    ).trim();
     return {
       ...item,
-      village: String(item.village || item.area || "").trim(),
+      pinCode: normalizedPin || String(item.pinCode || "").trim(),
+      state: String(item.state || "").trim(),
+      district: String(item.district || "").trim(),
+      village: villageVal,
+      area: String(item.area || villageVal).trim(),
       gramPanchayat: String(item.gramPanchayat || "").trim(),
       block: String(item.block || "").trim(),
+      registrationDetails: regDetails,
       approvalStatus: item.approvalStatus || (item.verificationStatus === "ADMIN_VERIFIED" ? "APPROVED" : item.verificationStatus === "REJECTED" ? "REJECTED" : "PENDING"),
+      originMeta: getShgRecordOriginMeta(item),
       distanceKm: dist,
       distanceBasis: dist !== null ? "GPS" : "NONE"
     };
   };
 
+  // Deduplicate public verified SHGs first
+  const dedupedVerified = deduplicateShgListings(
+    (verifiedShgs || [])
+      .filter((s) => s && s.verificationStatus === "ADMIN_VERIFIED" && s.published === true)
+      .map(normalizeShg)
+  );
+
+  // Deduplicate user's own pending submissions AND exclude any record already promoted to verified
+  const verifiedIds = new Set(dedupedVerified.map((s) => s.id).filter(Boolean));
+  const verifiedKeys = new Set(dedupedVerified.map((s) => buildShgDedupKey(s)).filter(Boolean));
+  const dedupedPending = deduplicateShgListings(
+    (myPendingShgs || [])
+      .filter((s) => s && s.verificationStatus === "PENDING_REVIEW")
+      .map(normalizeShg)
+  ).filter((s) => {
+    if (s.id && verifiedIds.has(s.id)) return false;
+    const k = buildShgDedupKey(s);
+    if (k && verifiedKeys.has(k)) return false;
+    return true;
+  });
+
+  // Compute supported filter options strictly from existing records (verified + own pending)
+  const allAccessibleRecords = [...dedupedVerified, ...dedupedPending];
+  const stateSet = new Set();
+  const districtSet = new Set();
+  const blockSet = new Set();
+  let hasVillage = false;
+  let hasPinCode = false;
+
+  for (const r of allAccessibleRecords) {
+    if (r.state) stateSet.add(r.state);
+    if (r.village || r.area || r.gramPanchayat) hasVillage = true;
+    if (r.pinCode) hasPinCode = true;
+    const stateMatchForCascade =
+      cleanState === "ALL" ||
+      String(r.state || "").toLowerCase() === cleanState.toLowerCase();
+    if (stateMatchForCascade && r.district) districtSet.add(r.district);
+    const distMatchForCascade =
+      stateMatchForCascade &&
+      (cleanDistrict === "ALL" || String(r.district || "").toLowerCase() === cleanDistrict.toLowerCase());
+    if (distMatchForCascade && r.block) blockSet.add(r.block);
+  }
+
   const matches = (item) => {
     if (!item) return false;
-    if (district !== "ALL" && String(item.district || "").trim().toLowerCase() !== district.trim().toLowerCase()) return false;
-    if (cleanPin && item.pinCode !== cleanPin && !surroundingSet.has(item.pinCode)) return false;
+    if (cleanState !== "ALL" && String(item.state || "").trim().toLowerCase() !== cleanState.toLowerCase()) {
+      return false;
+    }
+    if (cleanDistrict !== "ALL" && String(item.district || "").trim().toLowerCase() !== cleanDistrict.toLowerCase()) {
+      return false;
+    }
+    if (hasValidPin) {
+      const exactMatch = item.pinCode === cleanPin;
+      if (strictPinOnly) {
+        if (!exactMatch) return false;
+      } else if (!exactMatch && !surroundingSet.has(item.pinCode)) {
+        return false;
+      }
+    }
     if (blockQ) {
       const blkHay = [item.block, item.area, item.address].filter(Boolean).join(" ").toLowerCase();
       if (!blkHay.includes(blockQ)) return false;
@@ -1071,7 +1284,8 @@ export function filterShgListings({
     if (q) {
       const hay = [
         item.shgName, item.shgNameBn, item.village, item.area, item.gramPanchayat,
-        item.block, item.district, item.address, item.pinCode,
+        item.block, item.district, item.state, item.address, item.pinCode,
+        item.registrationDetails, item.contactName,
         ...(item.activities || []), ...(item.services || []), ...(item.products || []),
         item.entrepreneurshipInfo, item.govtSupport
       ].filter(Boolean).join(" ").toLowerCase();
@@ -1080,25 +1294,37 @@ export function filterShgListings({
     return true;
   };
 
-  const publicShgs = (verifiedShgs || [])
-    .filter((s) => s && s.verificationStatus === "ADMIN_VERIFIED" && s.published === true)
-    .map(normalizeShg)
-    .filter(matches)
-    .sort((a, b) => {
-      const aExact = cleanPin && a.pinCode === cleanPin ? 0 : 1;
-      const bExact = cleanPin && b.pinCode === cleanPin ? 0 : 1;
-      return aExact - bExact;
+  const sortShgs = (list) =>
+    [...list].sort((a, b) => {
+      const aExact = hasValidPin && a.pinCode === cleanPin ? 0 : 1;
+      const bExact = hasValidPin && b.pinCode === cleanPin ? 0 : 1;
+      if (aExact !== bExact) return aExact - bExact;
+      if (a.distanceKm !== null && b.distanceKm !== null && a.distanceKm !== b.distanceKm) {
+        return a.distanceKm - b.distanceKm;
+      }
+      return String(a.shgName || "").localeCompare(String(b.shgName || ""));
     });
 
-  const ownPending = (myPendingShgs || [])
-    .filter((s) => s && s.verificationStatus === "PENDING_REVIEW")
-    .map(normalizeShg)
-    .filter(matches);
+  const publicShgs = sortShgs(dedupedVerified.filter(matches));
+  const ownPending = sortShgs(dedupedPending.filter(matches));
 
   return {
-    exactPinShgs: cleanPin ? publicShgs.filter((s) => s.pinCode === cleanPin) : publicShgs,
-    surroundingShgs: cleanPin ? publicShgs.filter((s) => s.pinCode !== cleanPin) : [],
+    exactPinShgs: hasValidPin ? publicShgs.filter((s) => s.pinCode === cleanPin) : publicShgs,
+    surroundingShgs: !strictPinOnly && hasValidPin ? publicShgs.filter((s) => s.pinCode !== cleanPin) : [],
     allShgs: publicShgs,
-    myPendingShgs: ownPending
+    myPendingShgs: ownPending,
+    totalVerifiedCount: dedupedVerified.length,
+    totalPendingCount: dedupedPending.length,
+    supportedFilters: {
+      hasState: stateSet.size > 0,
+      states: Array.from(stateSet).sort((a, b) => a.localeCompare(b)),
+      hasDistrict: districtSet.size > 0,
+      districts: Array.from(districtSet).sort((a, b) => a.localeCompare(b)),
+      hasBlock: blockSet.size > 0 || allAccessibleRecords.length > 0,
+      blocks: Array.from(blockSet).sort((a, b) => a.localeCompare(b)),
+      hasVillage: hasVillage || allAccessibleRecords.length > 0,
+      hasPinCode: hasPinCode || allAccessibleRecords.length > 0
+    }
   };
 }
+

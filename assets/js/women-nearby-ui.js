@@ -30,6 +30,7 @@ import {
   filterShgListings,
   formatShopCountLabel,
   getShopSourceBadgeMeta,
+  getShgRecordOriginMeta,
   getSurroundingPinSuggestions,
   getVerificationBadgeMeta,
   isValidIndiaCoordinate,
@@ -889,46 +890,53 @@ function renderNearbyContributorForm(state, lang, activePin, isWomenDash = true)
 }
 
 // ----------------------------------------------------------------------------
-// 2. DEDICATED SHG SEARCH SUB-VIEW (PIN, VILLAGE, BLOCK, DISTRICT + MAP/LIST)
+// 2. DEDICATED SHG SEARCH SUB-VIEW (STATE, DISTRICT, BLOCK, LOCALITY, PIN + SYNC)
 // ----------------------------------------------------------------------------
 export function renderWomenShgDiscoverySubView(state, lang) {
   const bn = lang === "BN";
   const nb = state.womenNearby || {};
-  const shgPin = nb.shgPin || "";
+  const shgState = nb.shgState || "ALL";
   const shgDistrict = nb.shgDistrict || "ALL";
   const shgBlock = nb.shgBlock || "";
   const shgVillage = nb.shgVillage || "";
+  const shgPin = nb.shgPin || "";
   const shgSearch = nb.shgSearch || "";
   const shgViewMode = nb.shgViewMode === "MAP" ? "MAP" : "LIST";
   const showShgSubmit = Boolean(nb.showShgSubmitForm);
   const gpsCoords = nb.gpsCoords || null;
+  const shgLoading = Boolean(state.shgDirectoryLoading);
+  const shgError = String(state.shgDirectoryError || "").trim();
 
-  const verifiedShgs = (state.shgDirectoryListings || []).filter(
-    (x) => x.verificationStatus === "ADMIN_VERIFIED" && x.published
-  );
   const validPin = validatePinCode(shgPin);
-  const surroundingPins = validPin.valid
-    ? getSurroundingPinSuggestions(validPin.pin, verifiedShgs, shgDistrict !== "ALL" ? shgDistrict : "")
-    : [];
-
   const filtered = filterShgListings({
     verifiedShgs: state.shgDirectoryListings || [],
     myPendingShgs: state.myPendingShgListings || [],
+    state: shgState,
     pinCode: validPin.valid ? validPin.pin : "",
-    surroundingPins,
     district: shgDistrict,
     block: shgBlock,
     village: shgVillage,
     search: shgSearch,
-    userCoords: gpsCoords
+    userCoords: gpsCoords,
+    strictPinOnly: true
   });
 
-  const wbDistricts = Array.from(
-    new Set([
-      ...WEST_BENGAL_PIN_HUBS.map((h) => h.district),
-      ...verifiedShgs.map((s) => s.district).filter(Boolean)
-    ])
-  ).sort();
+  const sf = filtered.supportedFilters || {};
+  const verifiedShgsAll = (state.shgDirectoryListings || []).filter(
+    (x) => x && x.verificationStatus === "ADMIN_VERIFIED" && x.published
+  );
+  const surroundingPins = validPin.valid && filtered.allShgs.length === 0
+    ? getSurroundingPinSuggestions(validPin.pin, verifiedShgsAll, shgDistrict !== "ALL" ? shgDistrict : "")
+    : [];
+
+  const hasAnyActiveFilter = Boolean(
+    shgState !== "ALL" ||
+    shgDistrict !== "ALL" ||
+    shgBlock.trim() ||
+    shgVillage.trim() ||
+    shgPin.trim() ||
+    shgSearch.trim()
+  );
 
   const mappedShgs = filtered.allShgs.filter((s) => isValidIndiaCoordinate(s.lat, s.lng));
   const selectedShg = mappedShgs.find((s) => s.id === nb.selectedShgMapId) || mappedShgs[0] || null;
@@ -938,21 +946,29 @@ export function renderWomenShgDiscoverySubView(state, lang) {
     <div data-wf-section="shg-search" class="space-y-5">
       <div class="rounded-2xl border border-fuchsia-200 bg-gradient-to-r from-[#FDF4FF] via-white to-[#ECFDF5] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div class="space-y-1">
-          <span class="inline-block px-2.5 py-0.5 rounded-full bg-fuchsia-800 text-white text-[10px] font-extrabold uppercase tracking-wider">
-            ${bn ? "স্বনির্ভর গোষ্ঠী (SHG) অনুসন্ধান • পশ্চিমবঙ্গ" : "Verified SHG Discovery • West Bengal"}
-          </span>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="inline-block px-2.5 py-0.5 rounded-full bg-fuchsia-800 text-white text-[10px] font-extrabold uppercase tracking-wider">
+              ${bn ? "নারী স্বনির্ভর গোষ্ঠী (SHG) ডিরেক্টরি" : "Women Self Help Group (SHG) Directory"}
+            </span>
+            <span class="inline-block px-2.5 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-extrabold">
+              ● ${bn ? "রিয়েল-টাইম ফায়ারস্টোর সিঙ্ক" : "Live Firestore Auto-Sync"}
+            </span>
+          </div>
           <h3 class="font-display text-lg sm:text-xl font-bold text-[#14532D]">
-            ${bn ? "নারী স্বনির্ভর গোষ্ঠী (SHG) ও উৎপাদক দল খুঁজুন" : "Self Help Group (SHG) Search — PIN, Village, Block & District"}
+            ${bn ? "নারী স্বনির্ভর গোষ্ঠী (SHG) খুঁজুন" : "Find Women Self Help Groups (SHGs)"}
           </h3>
           <p class="text-xs text-[#334155] leading-relaxed max-w-2xl">
             ${bn
-              ? "পিন কোড, গ্রাম/এলাকা, গ্রাম পঞ্চায়েত, ব্লক ও জেলা অনুযায়ী অ্যাডমিন-যাচাইকৃত নারী স্বনির্ভর গোষ্ঠী (SHG), প্রধান কার্যক্রম, পণ্য/পরিষেবা এবং যাচাইকৃত যোগাযোগ খুঁজুন।"
-              : "Search Admin-verified Women Self Help Groups by PIN Code, Village, Block, or District — including Gram Panchayat, verified contact details, main activities, products/services & OpenStreetMap location."}
+              ? "রাজ্য, জেলা, ব্লক, গ্রাম/এলাকা এবং পিন কোড অনুযায়ী অফিশিয়ালি যাচাইকৃত নারী স্বনির্ভর গোষ্ঠী (SHG), প্রধান কার্যক্রম, পণ্য/পরিষেবা এবং যাচাইকৃত যোগাযোগ খুঁজুন।"
+              : "Search officially verified Women Self Help Groups by State, District, Block, Village/Locality, or PIN Code — with clear distinction between Officially Verified and User-Submitted records."}
           </p>
         </div>
         <div class="flex flex-wrap gap-2 shrink-0">
+          <button type="button" data-wf-shg-refresh="1" class="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#CDE0D3] hover:bg-[#ECFDF5] text-[#14532D] text-xs font-extrabold">
+            ↻ ${bn ? "রিফ্রেশ" : "Refresh"}
+          </button>
           <button type="button" data-wf-toggle-shg-submit="1" class="min-h-[42px] px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">
-            + ${bn ? "SHG নথিভুক্তির আবেদন" : "Submit an SHG"}
+            + ${bn ? "SHG জমা দিন" : "Submit an SHG"}
           </button>
           ${state.isAdmin ? `
             <button type="button" data-nav="admin" data-open-admin-sub="women-cms" data-open-wcms-section="shg-admin" class="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0C3B20] text-xs font-extrabold">
@@ -962,40 +978,88 @@ export function renderWomenShgDiscoverySubView(state, lang) {
         </div>
       </div>
 
-      <!-- SHG Search Controls: PIN Code, District, Block, Village & Keyword + List/Map Toggle -->
-      <div class="gv-card p-4 space-y-3">
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <label class="block">
-            <span class="text-[11px] font-bold text-[#496052]">${bn ? "৬ সংখ্যার পিন কোড" : "PIN Code"}</span>
-            <input id="wfShgPinInput" type="text" inputmode="numeric" maxlength="6" value="${escapeHtml(shgPin)}" placeholder="${bn ? "যেমন: 741249" : "e.g., 741249"}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm font-bold bg-white" />
-          </label>
-          <label class="block">
-            <span class="text-[11px] font-bold text-[#496052]">${bn ? "জেলা (District)" : "District"}</span>
-            <select id="wfShgDistrict" class="mt-1 w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white">
-              <option value="ALL">${bn ? "সকল জেলা" : "All Districts"}</option>
-              ${wbDistricts.map((d) => `<option value="${escapeHtml(d)}" ${shgDistrict === d ? "selected" : ""}>${escapeHtml(d)}</option>`).join("")}
-            </select>
-          </label>
-          <label class="block">
-            <span class="text-[11px] font-bold text-[#496052]">${bn ? "ব্লক (Block)" : "Block"}</span>
-            <input id="wfShgBlockInput" type="search" value="${escapeHtml(shgBlock)}" placeholder="${bn ? "যেমন: Haringhata, Memari..." : "e.g., Haringhata, Memari..."}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
-          </label>
-          <label class="block">
-            <span class="text-[11px] font-bold text-[#496052]">${bn ? "গ্রাম / এলাকা (Village / Locality)" : "Village / Locality"}</span>
-            <input id="wfShgVillageInput" type="search" value="${escapeHtml(shgVillage)}" placeholder="${bn ? "গ্রাম বা গ্রাম পঞ্চায়েত..." : "Village or Gram Panchayat..."}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
-          </label>
+      <!-- SHG Search Controls: Only filters supported by existing records -->
+      <div class="gv-card p-4 space-y-3" data-wf-shg-filters="1">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          ${sf.hasState ? `
+            <label class="block">
+              <span class="text-[11px] font-bold text-[#496052]">${bn ? "রাজ্য (State)" : "State"}</span>
+              <select id="wfShgState" class="mt-1 w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white">
+                <option value="ALL">${bn ? "সকল রাজ্য" : "All States"}</option>
+                ${sf.states.map((st) => `<option value="${escapeHtml(st)}" ${shgState === st ? "selected" : ""}>${escapeHtml(st)}</option>`).join("")}
+              </select>
+            </label>
+          ` : ""}
+          ${sf.hasDistrict ? `
+            <label class="block">
+              <span class="text-[11px] font-bold text-[#496052]">${bn ? "জেলা (District)" : "District"}</span>
+              <select id="wfShgDistrict" class="mt-1 w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white">
+                <option value="ALL">${bn ? "সকল জেলা" : "All Districts"}</option>
+                ${sf.districts.map((d) => `<option value="${escapeHtml(d)}" ${shgDistrict === d ? "selected" : ""}>${escapeHtml(d)}</option>`).join("")}
+              </select>
+            </label>
+          ` : ""}
+          ${sf.hasBlock ? `
+            <label class="block">
+              <span class="text-[11px] font-bold text-[#496052]">${bn ? "ব্লক (Block)" : "Block"}</span>
+              <input id="wfShgBlockInput" list="wfShgBlockOptions" type="search" value="${escapeHtml(shgBlock)}" placeholder="${bn ? "ব্লকের নাম..." : "Filter by Block..."}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+              ${sf.blocks?.length ? `
+                <datalist id="wfShgBlockOptions">
+                  ${sf.blocks.map((b) => `<option value="${escapeHtml(b)}"></option>`).join("")}
+                </datalist>
+              ` : ""}
+            </label>
+          ` : ""}
+          ${sf.hasVillage ? `
+            <label class="block">
+              <span class="text-[11px] font-bold text-[#496052]">${bn ? "গ্রাম / এলাকা (Locality / Village)" : "Locality / Village"}</span>
+              <input id="wfShgVillageInput" type="search" value="${escapeHtml(shgVillage)}" placeholder="${bn ? "গ্রাম বা গ্রাম পঞ্চায়েত..." : "Village, area or GP..."}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+            </label>
+          ` : ""}
+          ${sf.hasPinCode ? `
+            <label class="block">
+              <span class="text-[11px] font-bold text-[#496052]">${bn ? "৬ সংখ্যার পিন কোড (PIN Code)" : "PIN Code"}</span>
+              <input id="wfShgPinInput" type="text" inputmode="numeric" maxlength="6" value="${escapeHtml(shgPin)}" placeholder="${bn ? "যেমন: 741249" : "e.g., 741249"}" class="mt-1 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm font-bold bg-white" />
+            </label>
+          ` : ""}
         </div>
 
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <input id="wfShgSearchInput" type="search" value="${escapeHtml(shgSearch)}" placeholder="${bn ? "SHG-র নাম, কার্যক্রম, পণ্য বা সরকারি সহায়তা দিয়ে খুঁজুন..." : "Search by SHG name, main activities, products or services..."}" class="flex-1 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
-          <div class="inline-flex items-center gap-1 bg-[#F8FBF8] border border-[#CDE0D3] p-1 rounded-xl shrink-0">
-            <button type="button" data-wf-shg-view="LIST" class="px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-extrabold ${shgViewMode === "LIST" ? "bg-fuchsia-800 text-white" : "text-[#14532D]"}">
-              ☰ ${bn ? "তালিকা" : "List View"}
-            </button>
-            <button type="button" data-wf-shg-view="MAP" class="px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-extrabold ${shgViewMode === "MAP" ? "bg-fuchsia-800 text-white" : "text-[#14532D]"}">
-              🗺️ ${bn ? "ম্যাপ" : "Map View"}
-            </button>
+          <input id="wfShgSearchInput" type="search" value="${escapeHtml(shgSearch)}" placeholder="${bn ? "SHG-র নাম, কার্যক্রম, পণ্য বা সরকারি সহায়তা দিয়ে খুঁজুন..." : "Search by SHG name, activities, products, services, or registration..."}" class="flex-1 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#CDE0D3] text-sm bg-white" />
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            ${hasAnyActiveFilter ? `
+              <button type="button" data-wf-shg-clear-filters="1" class="px-3 py-2 min-h-[40px] rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-extrabold">
+                ✕ ${bn ? "ফিল্টার মুছুন" : "Clear Filters"}
+              </button>
+            ` : ""}
+            <div class="inline-flex items-center gap-1 bg-[#F8FBF8] border border-[#CDE0D3] p-1 rounded-xl">
+              <button type="button" data-wf-shg-view="LIST" class="px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-extrabold ${shgViewMode === "LIST" ? "bg-fuchsia-800 text-white" : "text-[#14532D]"}">
+                ☰ ${bn ? "তালিকা" : "List View"}
+              </button>
+              <button type="button" data-wf-shg-view="MAP" class="px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-extrabold ${shgViewMode === "MAP" ? "bg-fuchsia-800 text-white" : "text-[#14532D]"}">
+                🗺️ ${bn ? "ম্যাপ" : "Map View"}
+              </button>
+            </div>
           </div>
+        </div>
+
+        <!-- Record Legend & Honest Directory Summary -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EDF4EE] text-[11px]">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-900 font-extrabold">
+              ✓ ${bn ? `অফিশিয়ালি যাচাইকৃত: ${filtered.allShgs.length}` : `Officially Verified: ${filtered.allShgs.length}`}
+            </span>
+            ${filtered.myPendingShgs.length ? `
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 font-extrabold">
+                ⏳ ${bn ? `আপনার জমা (যাচাইয়ের অপেক্ষায়): ${filtered.myPendingShgs.length}` : `User-Submitted (Pending): ${filtered.myPendingShgs.length}`}
+              </span>
+            ` : ""}
+          </div>
+          <span class="text-[#64748B]">
+            ${bn
+              ? "নতুন যাচাইকৃত বা জমা দেওয়া SHG স্বয়ংক্রিয়ভাবে আপডেট হয়।"
+              : "Directory updates automatically when new SHG records are added or verified."}
+          </span>
         </div>
       </div>
 
@@ -1005,9 +1069,32 @@ export function renderWomenShgDiscoverySubView(state, lang) {
         </div>
       ` : ""}
 
+      ${shgError ? `
+        <div data-wf-shg-error="1" role="alert" class="gv-card p-5 border-2 border-rose-200 bg-rose-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-1">
+            <div class="text-sm font-extrabold text-rose-900">
+              ${bn ? "SHG ডিরেক্টরি লোড করতে সমস্যা হয়েছে" : "Unable to Load SHG Directory"}
+            </div>
+            <p class="text-xs text-rose-800">${escapeHtml(shgError)}</p>
+          </div>
+          <button type="button" data-wf-retry-shg-directory="1" class="min-h-[40px] px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold shrink-0">
+            ↻ ${bn ? "আবার চেষ্টা করুন" : "Retry"}
+          </button>
+        </div>
+      ` : ""}
+
+      ${shgLoading && filtered.totalVerifiedCount === 0 && !shgError ? `
+        <div data-wf-shg-loading="1" class="gv-card p-6 text-center space-y-2">
+          <div class="inline-block w-7 h-7 rounded-full border-3 border-fuchsia-200 border-t-fuchsia-800 animate-spin" aria-hidden="true"></div>
+          <p class="text-xs font-bold text-[#496052]">
+            ${bn ? "যাচাইকৃত নারী স্বনির্ভর গোষ্ঠীর তালিকা লোড হচ্ছে..." : "Loading verified Women Self Help Groups directory..."}
+          </p>
+        </div>
+      ` : ""}
+
       ${surroundingPins.length ? `
         <div class="flex flex-wrap items-center gap-1.5 text-xs">
-          <span class="font-bold text-[#496052]">${bn ? "একই জেলার অন্যান্য পিন:" : "Same-District PINs:"}</span>
+          <span class="font-bold text-[#496052]">${bn ? "একই জেলার অন্যান্য পিন কোড দেখুন:" : "Other PIN Codes with Verified SHGs:"}</span>
           ${surroundingPins.slice(0, 6).map((sp) => `
             <button type="button" data-wf-shg-quick-pin="${escapeHtml(sp.pin)}" class="px-2.5 py-1 rounded-lg bg-[#EDF4EE] hover:bg-[#DCFCE7] text-[#14532D] font-extrabold">${escapeHtml(sp.pin)}</button>
           `).join("")}
@@ -1044,22 +1131,29 @@ export function renderWomenShgDiscoverySubView(state, lang) {
       ` : ""}
 
       <!-- Verified SHG Cards OR Honest Empty State -->
-      ${filtered.allShgs.length === 0 ? `
+      ${!shgLoading || filtered.allShgs.length > 0 ? (filtered.allShgs.length === 0 ? `
         <div data-wf-shg-empty="1" class="gv-card p-6 sm:p-8 text-center space-y-3">
           <div class="text-2xl" aria-hidden="true">🤝</div>
           <h4 class="text-sm sm:text-base font-extrabold text-[#14532D]">
             ${validPin.valid
-              ? (bn ? `পিন ${escapeHtml(validPin.pin)}-এ এখনো কোনো অ্যাডমিন-যাচাইকৃত SHG তালিকা নেই` : `No Admin-verified SHG listings are currently available for PIN ${escapeHtml(validPin.pin)}`)
-              : (bn ? "আপনার খোঁজার সাথে মিলে এমন কোনো যাচাইকৃত SHG এখনো নেই" : "No verified SHG listings match your filter yet")}
+              ? (bn ? `পিন ${escapeHtml(validPin.pin)}-এ এখনো কোনো অফিশিয়ালি যাচাইকৃত SHG নেই` : `No Officially Verified SHG records found for PIN ${escapeHtml(validPin.pin)}`)
+              : hasAnyActiveFilter
+                ? (bn ? "আপনার নির্বাচিত ফিল্টারে কোনো যাচাইকৃত SHG পাওয়া যায়নি" : "No Officially Verified SHGs match your current filters")
+                : (bn ? "এই ডিরেক্টরিতে এখনো কোনো অফিশিয়ালি যাচাইকৃত SHG যুক্ত হয়নি" : "No Officially Verified SHG records are listed yet")}
           </h4>
           <p class="text-xs text-[#475569] max-w-xl mx-auto leading-relaxed">
             ${bn
-              ? "আমরা কখনোই ভুয়া SHG-র নাম, ঠিকানা বা ফোন নম্বর তৈরি করি না। আপনার গ্রামের স্বীকৃত আনন্দধারা / DAY-NRLM স্বনির্ভর গোষ্ঠীর তথ্য জমা দিন — অ্যাডমিন যাচাই ও অনুমোদনের পর এখানে প্রকাশিত হবে।"
-              : "We never fabricate SHG names, addresses, or phone numbers. Submit your recognized Anandadhara / DAY-NRLM Women SHG for Admin approval, or verify village Sanghas via official WBSRLM / DAY-NRLM portals."}
+              ? "আমরা কখনোই ভুয়া SHG-র নাম, ঠিকানা, ফোন নম্বর বা নিবন্ধন তথ্য তৈরি করি না। আপনার এলাকার প্রকৃত স্বনির্ভর গোষ্ঠীর তথ্য জমা দিন (অ্যাডমিন যাচাইয়ের পর প্রকাশিত হবে), অথবা সরকারি DAY-NRLM / আনন্দধারা পোর্টাল দেখুন।"
+              : "We never fabricate SHG names, addresses, phone numbers, or registration numbers. Submit a real Women SHG for Admin verification (public government NRLM/Anandadhara databases do not provide an open client API), or check official DAY-NRLM / Anandadhara portals directly."}
           </p>
           <div class="flex flex-wrap justify-center gap-2">
+            ${hasAnyActiveFilter ? `
+              <button type="button" data-wf-shg-clear-filters="1" class="min-h-[42px] px-4 py-2 rounded-xl bg-white border border-[#CDE0D3] text-[#14532D] text-xs font-extrabold">
+                ${bn ? "সব ফিল্টার রিসেট করুন" : "Reset Filters"}
+              </button>
+            ` : ""}
             <button type="button" data-wf-toggle-shg-submit="1" class="min-h-[42px] px-4 py-2 rounded-xl bg-[#14532D] text-white text-xs font-extrabold">
-              + ${bn ? "প্রকৃত SHG জমা দিন" : "Submit Verified SHG"}
+              + ${bn ? "প্রকৃত SHG জমা দিন" : "Submit an SHG"}
             </button>
             <a href="https://aajeevika.gov.in/" target="_blank" rel="noopener noreferrer" class="min-h-[42px] inline-flex items-center px-4 py-2 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold">
               DAY-NRLM / Anandadhara Portal ↗
@@ -1067,15 +1161,27 @@ export function renderWomenShgDiscoverySubView(state, lang) {
           </div>
         </div>
       ` : `
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          ${filtered.allShgs.map((shg) => renderShgCard(shg, bn, gpsCoords)).join("")}
-        </div>
-      `}
+        <section class="space-y-3" aria-label="${bn ? "অফিশিয়ালি যাচাইকৃত SHG" : "Officially Verified SHGs"}">
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-emerald-900">
+              ✓ ${bn ? `অফিশিয়ালি যাচাইকৃত স্বনির্ভর গোষ্ঠী (${filtered.allShgs.length})` : `Officially Verified SHGs (${filtered.allShgs.length})`}
+            </h4>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${filtered.allShgs.map((shg) => renderShgCard(shg, bn, gpsCoords)).join("")}
+          </div>
+        </section>
+      `) : ""}
 
       ${filtered.myPendingShgs.length ? `
-        <section class="gv-card p-4 border-amber-300 bg-amber-50/50 space-y-3">
-          <div class="text-xs font-extrabold text-amber-950">
-            ⏳ ${bn ? `আপনার জমা দেওয়া SHG (${filtered.myPendingShgs.length}) — অ্যাডমিন অনুমোদনের অপেক্ষায়` : `Your Private Pending SHG Submissions (${filtered.myPendingShgs.length}) — Awaiting Admin Approval`}
+        <section data-wf-shg-user-submitted="1" class="gv-card p-4 border-2 border-amber-300 bg-amber-50/50 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs font-extrabold text-amber-950">
+              ⏳ ${bn ? `ব্যবহারকারী জমা দেওয়া SHG (${filtered.myPendingShgs.length}) — অ্যাডমিন যাচাইয়ের অপেক্ষায়` : `User-Submitted SHG Records (${filtered.myPendingShgs.length}) — Pending Official Verification`}
+            </div>
+            <span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[10px] font-extrabold text-amber-900">
+              ${bn ? "শুধুমাত্র আপনি দেখতে পাচ্ছেন" : "Visible only to you until verified"}
+            </span>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             ${filtered.myPendingShgs.map((shg) => renderShgCard(shg, bn, null)).join("")}
@@ -1089,22 +1195,23 @@ export function renderWomenShgDiscoverySubView(state, lang) {
 }
 
 function renderShgCard(shg, bn, originCoords) {
-  const badge = getVerificationBadgeMeta(shg.verificationStatus);
-  const isVerified = shg.verificationStatus === "ADMIN_VERIFIED";
+  const origin = shg.originMeta || getShgRecordOriginMeta(shg);
+  const isVerified = origin.isOfficialVerified;
   const cleanTel = String(shg.contactPhone || "").replace(/[^+\d]/g, "");
   const hasCoords = isValidIndiaCoordinate(shg.lat, shg.lng);
   const dirUrl = hasCoords ? safeUrl(buildDirectionsUrl(shg, originCoords)) : "";
   const productsOrServices = [...(shg.products || []), ...(shg.services || [])].filter(Boolean);
+  const locDistrictState = [shg.district, shg.state].filter(Boolean).join(", ");
 
   return `
-    <article data-wf-shg-card="${escapeHtml(shg.id || "")}" class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+    <article data-wf-shg-card="${escapeHtml(shg.id || "")}" data-wf-shg-origin="${escapeHtml(origin.kind)}" class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3 ${isVerified ? "border-[#CDE0D3]" : "border-amber-300"}">
       <div class="space-y-2.5">
         <div class="flex flex-wrap items-center gap-1.5">
-          <span class="px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${escapeHtml(badge.cls)}">
-            ${escapeHtml(bn ? badge.bn : badge.en)}
+          <span class="px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${escapeHtml(origin.cls)}">
+            ${isVerified ? "✓ " : "⏳ "}${escapeHtml(bn ? origin.bn : origin.en)}
           </span>
           <span class="px-2 py-0.5 rounded-full bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-900 text-[10px] font-bold">
-            PIN ${escapeHtml(shg.pinCode || "—")} • ${escapeHtml(shg.district || "West Bengal")}
+            PIN ${escapeHtml(shg.pinCode || "—")}${locDistrictState ? ` • ${escapeHtml(locDistrictState)}` : ""}
           </span>
           ${shg.distanceKm !== null && shg.distanceKm !== undefined ? `
             <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200 text-[10px] font-extrabold">
@@ -1116,16 +1223,24 @@ function renderShgCard(shg, bn, originCoords) {
         <div>
           <h4 class="text-base font-extrabold text-[#132219] leading-snug">${escapeHtml(bn && shg.shgNameBn ? shg.shgNameBn : shg.shgName)}</h4>
           ${shg.shgNameBn && shg.shgNameBn !== shg.shgName ? `<div class="text-xs text-[#496052]">${escapeHtml(bn ? shg.shgName : shg.shgNameBn)}</div>` : ""}
+          <div class="text-[10px] font-semibold text-[#64748B] mt-0.5">${escapeHtml(bn ? origin.subBn : origin.subEn)}</div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs text-[#334155] bg-[#F8FBF8] border border-[#E2ECE5] rounded-xl p-2.5">
-          <div><strong class="text-[#14532D]">${bn ? "গ্রাম/এলাকা:" : "Village / Locality:"}</strong> ${escapeHtml(shg.village || shg.area || "—")}</div>
-          <div><strong class="text-[#14532D]">${bn ? "গ্রাম পঞ্চায়েত:" : "Gram Panchayat:"}</strong> ${escapeHtml(shg.gramPanchayat || "—")}</div>
+          <div><strong class="text-[#14532D]">${bn ? "গ্রাম/এলাকা:" : "Locality / Village:"}</strong> ${escapeHtml(shg.village || shg.area || "—")}</div>
           <div><strong class="text-[#14532D]">${bn ? "ব্লক:" : "Block:"}</strong> ${escapeHtml(shg.block || "—")}</div>
-          <div><strong class="text-[#14532D]">${bn ? "জেলা ও পিন:" : "District & PIN:"}</strong> ${escapeHtml(shg.district || "—")} (${escapeHtml(shg.pinCode || "—")})</div>
+          <div><strong class="text-[#14532D]">${bn ? "জেলা:" : "District:"}</strong> ${escapeHtml(shg.district || "—")}</div>
+          <div><strong class="text-[#14532D]">${bn ? "রাজ্য ও পিন:" : "State & PIN:"}</strong> ${escapeHtml(shg.state || "—")} (${escapeHtml(shg.pinCode || "—")})</div>
+          ${shg.gramPanchayat ? `<div class="sm:col-span-2"><strong class="text-[#14532D]">${bn ? "গ্রাম পঞ্চায়েত:" : "Gram Panchayat:"}</strong> ${escapeHtml(shg.gramPanchayat)}</div>` : ""}
         </div>
 
         ${shg.address ? `<p class="text-xs text-[#475569]">📍 ${escapeHtml(shg.address)}</p>` : ""}
+
+        ${shg.registrationDetails ? `
+          <div class="rounded-xl bg-sky-50 border border-sky-200 px-2.5 py-1.5 text-xs text-sky-950">
+            <strong>${bn ? "নিবন্ধন তথ্য:" : "Registration:"}</strong> ${escapeHtml(shg.registrationDetails)}
+          </div>
+        ` : ""}
 
         ${(shg.contactName || shg.contactPhone) ? `
           <div class="rounded-xl bg-[#F8FBF8] border border-[#E2ECE5] p-2.5 text-xs">
@@ -1137,7 +1252,7 @@ function renderShgCard(shg, bn, originCoords) {
 
         ${shg.activities?.length ? `
           <div class="space-y-1">
-            <div class="text-[11px] font-extrabold text-[#14532D]">${bn ? "প্রধান কার্যক্রম (Main Activities):" : "Main Activities:"}</div>
+            <div class="text-[11px] font-extrabold text-[#14532D]">${bn ? "প্রধান কার্যক্রম (Group Activities):" : "Group Activities:"}</div>
             <div class="flex flex-wrap gap-1">
               ${shg.activities.map((a) => `<span class="px-2 py-0.5 rounded-lg bg-[#EDF4EE] text-[#14532D] text-[11px] font-bold">${escapeHtml(a)}</span>`).join("")}
             </div>
@@ -1158,7 +1273,7 @@ function renderShgCard(shg, bn, originCoords) {
 
         ${shg.govtSupport ? `
           <div class="rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] p-2.5 text-xs text-[#14532D]">
-            <strong>${bn ? "সংশ্লিষ্ট সরকারি সহায়তা:" : "Relevant Government Support:"}</strong> ${escapeHtml(shg.govtSupport)}
+            <strong>${bn ? "সংশ্লিষ্ট সরকারি সহায়তা:" : "Government Support / Scheme Linkage:"}</strong> ${escapeHtml(shg.govtSupport)}
           </div>
         ` : ""}
       </div>
@@ -1194,7 +1309,7 @@ function renderShgContributorForm(state, lang, activePin) {
             ${bn ? "নারী স্বনির্ভর গোষ্ঠী (SHG) জমা দিন (অ্যাডমিন অনুমোদন সাপেক্ষে)" : "Submit a Women Self Help Group (Admin Approval Required)"}
           </h4>
           <p class="text-[11px] text-[#496052]">
-            ${bn ? "জমা দেওয়া SHG তথ্য ব্যক্তিগত থাকবে এবং অ্যাডমিন যাচাই না করা পর্যন্ত জনসাধারণের তালিকায় প্রকাশিত হবে না।" : "Submitted SHGs stay private & pending until verified and approved by an authorized Admin."}
+            ${bn ? "জমা দেওয়া SHG তথ্য ব্যবহারকারী-জমা হিসেবে ব্যক্তিগত থাকবে এবং অ্যাডমিন যাচাই করার পর অফিশিয়ালি যাচাইকৃত তালিকায় প্রকাশিত হবে।" : "Submitted SHGs appear immediately in your private User-Submitted queue and become publicly visible once Officially Verified by an Admin."}
           </p>
         </div>
         <button type="button" data-wf-toggle-shg-submit="1" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold">✕</button>
@@ -1209,15 +1324,16 @@ function renderShgContributorForm(state, lang, activePin) {
         <form id="wfShgSubmitForm" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <input id="wfShgName" type="text" required minlength="2" maxlength="150" placeholder="${bn ? "SHG-র নাম (English) *" : "SHG Name *"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
           <input id="wfShgNameBn" type="text" maxlength="190" placeholder="${bn ? "SHG-র বাংলা নাম (ঐচ্ছিক)" : "SHG Bengali Name (optional)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
-          <input id="wfShgVillage" type="text" required minlength="2" maxlength="120" placeholder="${bn ? "গ্রাম / এলাকা (Village / Locality) *" : "Village / Locality *"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          <input id="wfShgVillage" type="text" required minlength="2" maxlength="120" placeholder="${bn ? "গ্রাম / এলাকা (Locality / Village) *" : "Locality / Village *"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
           <input id="wfShgGramPanchayat" type="text" maxlength="120" placeholder="${bn ? "গ্রাম পঞ্চায়েত (Gram Panchayat)" : "Gram Panchayat (optional)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
           <input id="wfShgBlock" type="text" required minlength="2" maxlength="100" placeholder="${bn ? "ব্লক (Block) *" : "Block *"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-          <input id="wfShgFormDistrict" type="text" required minlength="2" maxlength="80" value="Nadia" placeholder="${bn ? "জেলা (District) *" : "District *"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-          <input id="wfShgAddress" type="text" required minlength="3" maxlength="280" placeholder="${bn ? "সম্পূর্ণ ঠিকানা *" : "Full Address *"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          <input id="wfShgFormDistrict" type="text" required minlength="2" maxlength="80" placeholder="${bn ? "জেলা (District) * (যেমন: Nadia)" : "District * (e.g., Nadia)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          <input id="wfShgStateInput" type="text" required minlength="2" maxlength="60" value="West Bengal" placeholder="${bn ? "রাজ্য (State) *" : "State * (e.g., West Bengal)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
           <input id="wfShgPin" type="text" inputmode="numeric" required maxlength="6" pattern="[1-9][0-9]{5}" value="${escapeHtml(activePin)}" placeholder="${bn ? "৬ সংখ্যার পিন কোড *" : "6-Digit PIN Code *"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs font-bold" />
+          <input id="wfShgAddress" type="text" required minlength="3" maxlength="280" placeholder="${bn ? "সম্পূর্ণ ঠিকানা *" : "Full Address *"}" class="sm:col-span-2 px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
           <input id="wfShgContactName" type="text" maxlength="80" placeholder="${bn ? "দলনেত্রী / যোগাযোগকারীর নাম" : "Contact Person Name (optional)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
           <input id="wfShgContactPhone" type="tel" maxlength="32" placeholder="${bn ? "ফোন নম্বর (যদি প্রকাশের অনুমতি থাকে)" : "Contact Phone (only with consent)"}" class="px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-          <input id="wfShgActivities" type="text" required placeholder="${bn ? "প্রধান কার্যক্রম (কমা দিয়ে লিখুন, যেমন: সবজি চাষ, মশলা তৈরি) *" : "Main Activities (comma-separated, e.g., Vegetables, Pickles) *"}" class="sm:col-span-2 px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          <input id="wfShgActivities" type="text" required placeholder="${bn ? "প্রধান কার্যক্রম (কমা দিয়ে লিখুন, যেমন: সবজি চাষ, মশলা তৈরি) *" : "Group Activities (comma-separated, e.g., Vegetables, Pickles) *"}" class="sm:col-span-2 px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
           <input id="wfShgServices" type="text" placeholder="${bn ? "পণ্য বা পরিষেবা (যেমন: জৈব সার, হলুদ গুঁড়ো, বীজ সরবরাহ)" : "Products or Services Offered (comma-separated)"}" class="sm:col-span-2 px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
           <textarea id="wfShgEnterprise" rows="2" maxlength="600" placeholder="${bn ? "নারী উদ্যোক্তা ও পণ্যের তথ্য" : "Women Entrepreneurship Details (optional)"}" class="sm:col-span-2 px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs"></textarea>
           <select id="wfShgGovtSupport" class="sm:col-span-2 px-3 py-2 rounded-xl border border-[#CDE0D3] bg-white text-xs font-bold">

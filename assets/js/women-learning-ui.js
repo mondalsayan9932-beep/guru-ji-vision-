@@ -7,7 +7,7 @@
 // ============================================================================
 
 import { escapeHtml, safeUrl } from "./calculators.js";
-import { extractYouTubeInfo } from "./edu-cms-utils.js";
+import { extractYouTubeInfo, resolveVideoYouTubeInfo } from "./edu-cms-utils.js";
 import {
   SCHEME_CATEGORY_MAP,
   evaluateSchemeVerification
@@ -192,40 +192,190 @@ export function renderWomenSchemeDetailPanel(scheme, classification, lang) {
 }
 
 // ----------------------------------------------------------------------------
-// 2. SAFE INLINE YOUTUBE VIDEO MODAL (youtube-nocookie.com ONLY)
+// 2. RESPONSIVE INLINE YOUTUBE VIDEO MODAL WITH EMBED FALLBACK & ERROR STATES
 // ----------------------------------------------------------------------------
 export function renderWomenVideoPlayerModal(wf = {}, lang = "EN") {
-  if (!wf.activeVideoUrl) return "";
-  const yt = extractYouTubeInfo(wf.activeVideoUrl);
-  if (!yt.ok) return "";
+  if (!wf.activeVideoUrl && !wf.activeVideoId) return "";
+  const yt = resolveVideoYouTubeInfo({
+    youtubeUrl: wf.activeVideoUrl,
+    videoId: wf.activeVideoId
+  });
   const bn = lang === "BN";
   const title = wf.activeVideoTitle || (bn ? "নারী কৃষক শিক্ষামূলক ভিডিও" : "Women Farmer Educational Video");
+  const status = wf.activeVideoStatus || "IDLE";
+  const usePrivacyEmbed = Boolean(wf.activeVideoPrivacyEmbed);
+  const embedSrc = yt.ok
+    ? (usePrivacyEmbed ? yt.embedUrl : (yt.standardEmbedUrl || yt.embedUrl))
+    : "";
+  const exactWatchHref = yt.ok ? safeUrl(yt.watchUrl || yt.canonicalUrl) : "";
+  const thumbSrc = safeUrl(wf.activeVideoThumb || (yt.ok ? yt.thumbnailUrl : ""));
+
+  const isUnavailable = yt.ok && status === "UNAVAILABLE";
+  const isEmbedDisabled = yt.ok && status === "EMBED_DISABLED";
+  const showIframe = yt.ok && Boolean(embedSrc) && !isUnavailable && !isEmbedDisabled;
 
   return `
-    <div id="wfVideoModal" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
-      <div class="w-full max-w-3xl bg-[#0F1F16] rounded-3xl overflow-hidden shadow-2xl border border-white/15">
-        <div class="flex items-center justify-between gap-3 px-4 py-3 bg-[#14532D] text-white">
-          <h3 class="text-sm font-extrabold truncate">${escapeHtml(title)}</h3>
+    <div
+      id="wfVideoModal"
+      data-wf-video-backdrop="1"
+      class="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5"
+      role="dialog"
+      aria-modal="true"
+      aria-label="${escapeHtml(title)}"
+    >
+      <div class="w-full max-w-4xl bg-[#0F1F16] rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl border border-white/15">
+        <div class="flex items-center justify-between gap-2.5 px-4 py-3 bg-[#14532D] text-white">
+          <div class="min-w-0">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-200">
+              ${bn ? "নারী কৃষি প্রশিক্ষণ ভিডিও প্লেয়ার" : "Women Agriculture Training Player"}
+            </div>
+            <h3 class="text-sm font-extrabold truncate">${escapeHtml(title)}</h3>
+          </div>
           <div class="flex items-center gap-2 shrink-0">
-            <a href="${escapeHtml(yt.watchUrl)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold">
-              YouTube ↗
-            </a>
-            <button type="button" data-wf-close-video="1" aria-label="Close video player" class="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-extrabold">
+            ${exactWatchHref ? `
+              <a
+                href="${escapeHtml(exactWatchHref)}"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-wf-modal-youtube-link="1"
+                class="min-h-[36px] inline-flex items-center px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold"
+              >
+                ${bn ? "YouTube-এ দেখুন ↗" : "Watch on YouTube ↗"}
+              </a>
+            ` : ""}
+            <button
+              type="button"
+              data-wf-close-video="1"
+              aria-label="${bn ? "ভিডিও প্লেয়ার বন্ধ করুন" : "Close video player"}"
+              class="min-h-[36px] min-w-[36px] px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-extrabold"
+            >
               ✕
             </button>
           </div>
         </div>
-        <div class="aspect-video w-full bg-black">
-          <iframe
-            src="${escapeHtml(yt.embedUrl)}"
-            title="${escapeHtml(title)}"
-            class="w-full h-full"
-            frameborder="0"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            referrerpolicy="strict-origin-when-cross-origin"
-            allowfullscreen
-          ></iframe>
-        </div>
+
+        ${showIframe ? `
+          <div class="relative aspect-video w-full bg-black">
+            <iframe
+              src="${escapeHtml(embedSrc)}"
+              title="${escapeHtml(title)}"
+              class="w-full h-full border-0"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerpolicy="strict-origin-when-cross-origin"
+              allowfullscreen
+            ></iframe>
+          </div>
+          <div class="px-4 py-3 bg-[#F4F8F5] border-t border-[#D9EAE0] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+            <span class="text-[#334155]">
+              ${bn
+                ? "ভিডিও প্লে না হলে বা এমবেড সীমাবদ্ধ থাকলে প্লেয়ার পরিবর্তন করুন অথবা সরাসরি YouTube-এ খুলুন।"
+                : "If playback is restricted on your device or embedding is limited by the uploader, switch player or open directly on YouTube."}
+            </span>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-wf-toggle-video-embed="1"
+                class="min-h-[36px] px-3 py-1.5 rounded-lg bg-white border border-[#CDE0D3] hover:bg-[#ECFDF5] text-[#14532D] text-xs font-extrabold"
+              >
+                ${usePrivacyEmbed
+                  ? (bn ? "স্ট্যান্ডার্ড প্লেয়ার ব্যবহার করুন" : "Use Standard Player")
+                  : (bn ? "প্রাইভেসি প্লেয়ার চেষ্টা করুন" : "Try Privacy Player")}
+              </button>
+              ${exactWatchHref ? `
+                <a
+                  href="${escapeHtml(exactWatchHref)}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="min-h-[36px] inline-flex items-center px-3.5 py-1.5 rounded-lg bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold"
+                >
+                  ${bn ? "YouTube-এ দেখুন ↗" : "Watch on YouTube ↗"}
+                </a>
+              ` : ""}
+            </div>
+          </div>
+        ` : isEmbedDisabled ? `
+          <div data-wf-video-embed-fallback="1" class="bg-[#F8FAF8] p-5 sm:p-8 text-center space-y-4">
+            ${thumbSrc ? `
+              <div class="max-w-md mx-auto aspect-video rounded-2xl overflow-hidden border border-[#CDE0D3] shadow-sm relative bg-slate-900">
+                <img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(title)}" class="w-full h-full object-cover opacity-85" />
+                <div class="absolute inset-0 bg-black/35 flex items-center justify-center">
+                  <span class="px-3 py-1.5 rounded-full bg-black/75 text-white text-xs font-extrabold">
+                    ${bn ? "YouTube-এ দেখার জন্য প্রস্তুত" : "Available directly on YouTube"}
+                  </span>
+                </div>
+              </div>
+            ` : ""}
+            <div class="space-y-1.5 max-w-lg mx-auto">
+              <h4 class="text-sm sm:text-base font-extrabold text-[#14532D]">
+                ${bn ? "এই ভিডিওটি অ্যাপের ভেতর এমবেড করার অনুমতি বন্ধ আছে" : "In-App Embedding Is Disabled for This Video"}
+              </h4>
+              <p class="text-xs sm:text-sm text-[#496052]">
+                ${escapeHtml(
+                  wf.activeVideoStatusReason ||
+                  (bn
+                    ? "ভিডিও নির্মাতা অন্যান্য অ্যাপে এমবেড প্লেব্যাক বন্ধ রেখেছেন। নিচের বাটনে ক্লিক করে সরাসরি এই নির্দিষ্ট ভিডিওটি YouTube-এ দেখুন।"
+                    : "The video owner has disabled playback inside third-party apps. Open this exact training video directly on YouTube below.")
+                )}
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center justify-center gap-2.5">
+              ${exactWatchHref ? `
+                <a
+                  href="${escapeHtml(exactWatchHref)}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="min-h-[44px] inline-flex items-center px-5 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs sm:text-sm font-extrabold shadow-sm"
+                >
+                  ▶ ${bn ? "YouTube-এ ভিডিও দেখুন ↗" : "Watch on YouTube ↗"}
+                </a>
+              ` : ""}
+              <button
+                type="button"
+                data-wf-force-embed="1"
+                class="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-[#CDE0D3] text-[#14532D] text-xs font-extrabold"
+              >
+                ${bn ? "তবুও প্লেয়ার চেষ্টা করুন" : "Try Embedded Player Anyway"}
+              </button>
+            </div>
+          </div>
+        ` : `
+          <div data-wf-video-error="1" class="bg-[#F8FAF8] p-6 sm:p-8 text-center space-y-3.5">
+            <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-rose-100 text-rose-700 text-xl font-black" aria-hidden="true">!</div>
+            <h4 class="text-base font-extrabold text-[#14532D]">
+              ${isUnavailable
+                ? (bn ? "এই ভিডিওটি বর্তমানে উপলব্ধ নয়" : "Video Unavailable on YouTube")
+                : (bn ? "ভিডিও লিংকটি সঠিক নয়" : "Unable to Play Video Link")}
+            </h4>
+            <p class="text-xs sm:text-sm text-[#496052] max-w-md mx-auto">
+              ${escapeHtml(
+                wf.activeVideoStatusReason ||
+                (!yt.ok ? yt.error : "") ||
+                (bn
+                  ? "ভিডিওটি ব্যক্তিগত (Private), মুছে ফেলা হয়েছে অথবা বর্তমানে উপলব্ধ নয়।"
+                  : "This video may be private, deleted, restricted, or have an invalid YouTube link.")
+              )}
+            </p>
+            <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+              ${exactWatchHref ? `
+                <a
+                  href="${escapeHtml(exactWatchHref)}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="min-h-[42px] inline-flex items-center px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold"
+                >
+                  ${bn ? "YouTube-এ যাচাই করুন ↗" : "Check on YouTube ↗"}
+                </a>
+              ` : ""}
+              <button
+                type="button"
+                data-wf-close-video="1"
+                class="min-h-[42px] px-4 py-2 rounded-xl bg-white border border-[#CDE0D3] text-[#14532D] text-xs font-extrabold"
+              >
+                ${bn ? "বন্ধ করুন" : "Close"}
+              </button>
+            </div>
+          </div>
+        `}
       </div>
     </div>
   `;
@@ -442,30 +592,56 @@ export function renderWomenYouTubeLibrarySubView(state, lang) {
       ` : `
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           ${filtered.map((v) => {
-            const yt = extractYouTubeInfo(v.youtubeUrl);
+            const yt = resolveVideoYouTubeInfo(v);
             const thumb = safeUrl(v.thumbnailUrl || (yt.ok ? yt.thumbnailUrl : ""));
-            const watchHref = safeUrl(yt.ok ? yt.watchUrl : v.youtubeUrl);
+            const exactWatchHref = yt.ok ? safeUrl(yt.watchUrl || yt.canonicalUrl) : "";
+            const playUrl = yt.ok ? (yt.watchUrl || yt.canonicalUrl) : String(v.youtubeUrl || v.originalYoutubeUrl || "");
+            const resolvedId = yt.ok ? (yt.videoId || yt.playlistId || "") : String(v.videoId || "");
             const catMeta = WOMEN_VIDEO_CATEGORY_MAP[v.category] || { en: v.category, bn: v.category };
             const title = bn && v.titleBn ? v.titleBn : v.title;
             const desc = bn && v.descriptionBn ? v.descriptionBn : v.description;
             return `
-              <article data-wf-video-id="${escapeHtml(v.videoId || v.id)}" class="gv-card overflow-hidden flex flex-col justify-between hover:shadow-md transition-shadow">
+              <article data-wf-video-id="${escapeHtml(resolvedId || v.id)}" class="gv-card overflow-hidden flex flex-col justify-between hover:shadow-md transition-shadow">
                 <div>
-                  <div class="relative aspect-video bg-slate-900 overflow-hidden">
+                  <button
+                    type="button"
+                    data-wf-play-video="${escapeHtml(playUrl)}"
+                    data-wf-play-video-id="${escapeHtml(resolvedId)}"
+                    data-wf-play-title="${escapeHtml(title)}"
+                    data-wf-play-thumb="${escapeHtml(thumb)}"
+                    aria-label="${escapeHtml((bn ? "ভিডিও চালু করুন: " : "Play video: ") + title)}"
+                    class="group relative block w-full text-left aspect-video bg-slate-900 overflow-hidden focus:outline-none focus:ring-2 focus:ring-[#14532D]"
+                  >
                     ${thumb ? `
-                      <img src="${escapeHtml(thumb)}" alt="${escapeHtml(title)}" class="w-full h-full object-cover" loading="lazy" />
+                      <img src="${escapeHtml(thumb)}" alt="${escapeHtml(title)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
                     ` : `
-                      <div class="w-full h-full flex items-center justify-center text-white text-xs font-extrabold">YouTube Video</div>
+                      <div class="w-full h-full flex items-center justify-center text-white text-xs font-extrabold bg-gradient-to-br from-[#14532D] to-slate-900">
+                        ${bn ? "কৃষি প্রশিক্ষণ ভিডিও" : "Training Video"}
+                      </div>
                     `}
+                    <div class="absolute inset-0 bg-black/25 group-hover:bg-black/40 transition-colors flex items-center justify-center">
+                      <span class="w-12 h-12 rounded-full bg-white/95 text-[#14532D] shadow-lg flex items-center justify-center text-lg font-black group-hover:scale-110 transition-transform">
+                        ▶
+                      </span>
+                    </div>
                     <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-extrabold">
                       ${escapeHtml(bn ? catMeta.bn : catMeta.en)}
                     </span>
                     <span class="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-[#14532D]/90 text-white text-[10px] font-extrabold">
                       ${escapeHtml(v.language === "BILINGUAL" ? "BN/EN" : v.language)}
                     </span>
-                  </div>
+                  </button>
                   <div class="p-4 space-y-2">
-                    <h4 class="text-sm font-extrabold text-[#132219] leading-snug">${escapeHtml(title)}</h4>
+                    <button
+                      type="button"
+                      data-wf-play-video="${escapeHtml(playUrl)}"
+                      data-wf-play-video-id="${escapeHtml(resolvedId)}"
+                      data-wf-play-title="${escapeHtml(title)}"
+                      data-wf-play-thumb="${escapeHtml(thumb)}"
+                      class="text-left block w-full hover:text-[#14532D] transition-colors"
+                    >
+                      <h4 class="text-sm font-extrabold text-[#132219] hover:text-[#14532D] leading-snug">${escapeHtml(title)}</h4>
+                    </button>
                     ${desc ? `<p class="text-xs text-[#496052] leading-relaxed line-clamp-3">${escapeHtml(desc)}</p>` : ""}
                     <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#64748B]">
                       <span class="truncate max-w-[180px]">${escapeHtml(v.sourceName || "YouTube")}</span>
@@ -477,16 +653,33 @@ export function renderWomenYouTubeLibrarySubView(state, lang) {
                   ${yt.ok ? `
                     <button
                       type="button"
-                      data-wf-play-video="${escapeHtml(yt.watchUrl)}"
+                      data-wf-play-video="${escapeHtml(playUrl)}"
+                      data-wf-play-video-id="${escapeHtml(resolvedId)}"
                       data-wf-play-title="${escapeHtml(title)}"
+                      data-wf-play-thumb="${escapeHtml(thumb)}"
                       class="flex-1 min-h-[42px] px-3 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold"
                     >▶ ${bn ? "ভিডিও দেখুন" : "Watch Video"}</button>
-                  ` : ""}
-                  ${watchHref ? `
-                    <a href="${escapeHtml(watchHref)}" target="_blank" rel="noopener noreferrer" class="min-h-[42px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-xs font-extrabold">
-                      YouTube ↗
-                    </a>
-                  ` : ""}
+                    ${exactWatchHref ? `
+                      <a
+                        href="${escapeHtml(exactWatchHref)}"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="min-h-[42px] inline-flex items-center justify-center px-3 py-2 rounded-xl bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-xs font-extrabold"
+                      >
+                        ${bn ? "YouTube ↗" : "YouTube ↗"}
+                      </a>
+                    ` : ""}
+                  ` : `
+                    <button
+                      type="button"
+                      data-wf-play-video="${escapeHtml(playUrl || "invalid")}"
+                      data-wf-play-video-id=""
+                      data-wf-play-title="${escapeHtml(title)}"
+                      class="w-full min-h-[42px] px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-extrabold"
+                    >
+                      ! ${bn ? "ভিডিও লিংক অনুপলব্ধ — বিস্তারিত দেখুন" : "Video Link Unavailable — Details"}
+                    </button>
+                  `}
                 </div>
               </article>
             `;

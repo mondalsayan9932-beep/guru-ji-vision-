@@ -152,21 +152,16 @@ export function syncWomenNearbyLeafletMap(state) {
     focusId = nb.selectedMapId || "";
   } else {
     const validPin = validatePinCode(nb.shgPin || "");
-    const verifiedShgs = (state.shgDirectoryListings || []).filter(
-      (x) => x.verificationStatus === "ADMIN_VERIFIED" && x.published
-    );
-    const surroundingPins = validPin.valid
-      ? getSurroundingPinSuggestions(validPin.pin, verifiedShgs, nb.shgDistrict !== "ALL" ? nb.shgDistrict : "")
-      : [];
     const shgFiltered = filterShgListings({
       verifiedShgs: state.shgDirectoryListings || [],
+      state: nb.shgState || "ALL",
       pinCode: validPin.valid ? validPin.pin : "",
-      surroundingPins,
       district: nb.shgDistrict || "ALL",
       block: nb.shgBlock || "",
       village: nb.shgVillage || "",
       search: nb.shgSearch || "",
-      userCoords: gpsCoords
+      userCoords: gpsCoords,
+      strictPinOnly: true
     });
     shgMarkers = shgFiltered.allShgs.filter((x) => isValidIndiaCoordinate(x.lat, x.lng));
     focusId = nb.selectedShgMapId || "";

@@ -22,6 +22,7 @@ import {
   reverseGeocodeCoordinatesDirect
 } from "./nearby-discovery-service.js";
 import {
+  findMatchingExistingShg,
   findMatchingExistingShop,
   isValidIndiaCoordinate,
   normalizePinCode,
@@ -66,7 +67,8 @@ export function createInitialWomenNearbyState() {
     adminSyncRadiusKm: 10,
     adminSyncLoading: false,
     adminSyncMessage: "",
-    // SHG Search state (PIN, District, Block, Village & Keyword + List/Map View)
+    // SHG Search state (State, District, Block, Locality/Village, PIN & Keyword + List/Map View)
+    shgState: "ALL",
     shgPin: "",
     shgDistrict: "ALL",
     shgBlock: "",
@@ -125,6 +127,34 @@ export function bindWomenNearbyEvents({
       }
     }
     state.nearbyServiceListings = list;
+  };
+
+  /**
+   * Immediately reflects newly created/updated/verified SHG records into local state
+   * so the SHG directory auto-refreshes instantaneously alongside Firestore onSnapshot.
+   */
+  const upsertShgIntoState = (docItem) => {
+    if (!docItem?.id) return;
+    const isPublicOrAdmin = Boolean(state.isAdmin) || (docItem.verificationStatus === "ADMIN_VERIFIED" && docItem.published === true);
+    if (isPublicOrAdmin) {
+      const list = Array.isArray(state.shgDirectoryListings) ? [...state.shgDirectoryListings] : [];
+      const idx = list.findIndex((x) => x?.id === docItem.id);
+      if (idx >= 0) list[idx] = { ...list[idx], ...docItem };
+      else list.unshift(docItem);
+      state.shgDirectoryListings = list;
+    }
+    if (docItem.verificationStatus === "PENDING_REVIEW") {
+      const pending = Array.isArray(state.myPendingShgListings) ? [...state.myPendingShgListings] : [];
+      const pIdx = pending.findIndex((x) => x?.id === docItem.id);
+      if (pIdx >= 0) pending[pIdx] = { ...pending[pIdx], ...docItem };
+      else pending.unshift(docItem);
+      state.myPendingShgListings = pending;
+    } else {
+      // Remove from pending queue once verified or rejected
+      if (Array.isArray(state.myPendingShgListings)) {
+        state.myPendingShgListings = state.myPendingShgListings.filter((x) => x?.id !== docItem.id);
+      }
+    }
   };
 
   /**
@@ -265,7 +295,8 @@ export function bindWomenNearbyEvents({
       "[data-wf-focus-map], [data-wf-toggle-nearby-submit], [data-wf-edit-shop], [data-wf-cancel-shop-edit], " +
       "[data-wf-retry-directory], #wfNbUseGpsForShopBtn, #wfNbPickMapForShopBtn, " +
       "#wfNearbyUseGpsBtn, [data-wf-shg-quick-pin], [data-wf-toggle-shg-submit], " +
-      "[data-wf-shg-view], [data-wf-focus-shg-map], " +
+      "[data-wf-shg-view], [data-wf-focus-shg-map], [data-wf-shg-clear-filters], " +
+      "[data-wf-shg-refresh], [data-wf-retry-shg-directory], " +
       "[data-open-wcms-section], #adminRunOsmSyncBtn, [data-wcms-verify-nearby], " +
       "[data-wcms-archive-nearby], [data-wcms-merge-primary], [data-wcms-edit-nearby], " +
       "[data-wcms-del-nearby], #awnCancelEdit, [data-wcms-verify-shg], " +
@@ -579,6 +610,23 @@ export function bindWomenNearbyEvents({
       renderActiveView();
       return;
     }
+    if (target.dataset.wfShgClearFilters) {
+      nb.shgState = "ALL";
+      nb.shgDistrict = "ALL";
+      nb.shgBlock = "";
+      nb.shgVillage = "";
+      nb.shgPin = "";
+      nb.shgSearch = "";
+      nb.selectedShgMapId = "";
+      renderActiveView();
+      return;
+    }
+    if (target.dataset.wfShgRefresh || target.dataset.wfRetryShgDirectory) {
+      firebaseService.refreshShgDirectoryListings({ isAdmin: Boolean(state.isAdmin) });
+      showToast("Refreshing SHG directory from Firestore...");
+      renderActiveView();
+      return;
+    }
 
     // 6. Admin Manual OpenStreetMap Synchronization
     if (target.id === "adminRunOsmSyncBtn") {
@@ -803,6 +851,18 @@ export function bindWomenNearbyEvents({
           entityName: shg?.shgName || id,
           pinCode: shg?.pinCode || ""
         });
+        if (shg) {
+          upsertShgIntoState({
+            ...shg,
+            verificationStatus: status,
+            approvalStatus: status === "ADMIN_VERIFIED" ? "APPROVED" : (status === "REJECTED" ? "REJECTED" : "PENDING"),
+            published: status === "ADMIN_VERIFIED" && pub,
+            verifiedBy: status === "ADMIN_VERIFIED" ? state.user.uid : "",
+            lastVerifiedDate: status === "ADMIN_VERIFIED" ? new Date().toISOString().slice(0, 10) : "",
+            updatedAtMs: Date.now()
+          });
+          renderActiveView();
+        }
         showToast(status === "ADMIN_VERIFIED" ? (pub ? "SHG approved & published!" : "SHG unpublished.") : `SHG marked ${status}.`);
       } catch (err) {
         showToast(err.message || "Unable to update SHG status.", true);
@@ -820,6 +880,7 @@ export function bindWomenNearbyEvents({
       setV("awsGramPanchayat", shg.gramPanchayat || "");
       setV("awsBlock", shg.block || "");
       setV("awsDistrict", shg.district);
+      setV("awsState", shg.state || "West Bengal");
       setV("awsAddress", shg.address);
       setV("awsPin", shg.pinCode);
       setV("awsLat", shg.lat ?? "");
@@ -913,6 +974,12 @@ export function bindWomenNearbyEvents({
     const nb = ensureNb();
     if (e.target.id === "wfNearbyDistrictFilter") {
       nb.districtFilter = e.target.value || "ALL";
+      renderActiveView();
+      return;
+    }
+    if (e.target.id === "wfShgState") {
+      nb.shgState = e.target.value || "ALL";
+      nb.shgDistrict = "ALL";
       renderActiveView();
       return;
     }
@@ -1068,22 +1135,41 @@ export function bindWomenNearbyEvents({
       if (!state.user) { openAuthModal(); return; }
       await withBusySubmit(form, async () => {
         try {
-          const villageVal = document.getElementById("wfShgVillage")?.value || "";
+          const shgNameVal = document.getElementById("wfShgName")?.value || "";
+          const pinVal = normalizePinCode(document.getElementById("wfShgPin")?.value || "");
           const blockVal = document.getElementById("wfShgBlock")?.value || "";
-          await firebaseService.saveShgDirectoryListing(
+          const villageVal = document.getElementById("wfShgVillage")?.value || "";
+          const stateVal = document.getElementById("wfShgStateInput")?.value?.trim() || "West Bengal";
+
+          // Prevent duplicate SHG submissions matching an existing verified or pending record
+          const existingAll = [
+            ...(state.shgDirectoryListings || []),
+            ...(state.myPendingShgListings || [])
+          ];
+          const duplicate = findMatchingExistingShg(existingAll, {
+            shgName: shgNameVal,
+            pinCode: pinVal,
+            block: blockVal
+          });
+          if (duplicate) {
+            showToast("An SHG with this name and PIN Code already exists in the directory.", true);
+            return;
+          }
+
+          const res = await firebaseService.saveShgDirectoryListing(
             state.user.uid,
             state.userProfile?.displayName || state.user.displayName || "Contributor",
             {
-              shgName: document.getElementById("wfShgName")?.value,
+              shgName: shgNameVal,
               shgNameBn: document.getElementById("wfShgNameBn")?.value,
               area: villageVal || blockVal,
               village: villageVal,
               gramPanchayat: document.getElementById("wfShgGramPanchayat")?.value,
               block: blockVal,
               district: document.getElementById("wfShgFormDistrict")?.value,
-              state: "West Bengal",
+              state: stateVal,
               address: document.getElementById("wfShgAddress")?.value,
-              pinCode: document.getElementById("wfShgPin")?.value,
+              pinCode: pinVal,
               contactName: document.getElementById("wfShgContactName")?.value,
               contactPhone: document.getElementById("wfShgContactPhone")?.value,
               activities: document.getElementById("wfShgActivities")?.value,
@@ -1093,9 +1179,10 @@ export function bindWomenNearbyEvents({
             },
             { isAdmin: false }
           );
+          if (res?.savedRecord) upsertShgIntoState(res.savedRecord);
           form.reset();
           nb.showShgSubmitForm = false;
-          showToast("SHG submitted! It stays private until verified & published by an Admin.");
+          showToast("SHG submitted! Added to your User-Submitted queue until Officially Verified by an Admin.");
           renderActiveView();
         } catch (err) {
           showToast(err.message || "Unable to submit SHG.", true);
@@ -1165,23 +1252,37 @@ export function bindWomenNearbyEvents({
       if (!state.user || !state.isAdmin) { showToast("Admin access required.", true); return; }
       await withBusySubmit(form, async () => {
         try {
-          const editId = document.getElementById("awsEditId")?.value?.trim() || "";
+          let editId = document.getElementById("awsEditId")?.value?.trim() || "";
+          const shgNameVal = document.getElementById("awsName")?.value || "";
+          const pinVal = normalizePinCode(document.getElementById("awsPin")?.value || "");
           const villageVal = document.getElementById("awsVillage")?.value || "";
           const blockVal = document.getElementById("awsBlock")?.value || "";
-          await firebaseService.saveShgDirectoryListing(
+          const stateVal = document.getElementById("awsState")?.value?.trim() || "West Bengal";
+
+          // If adding a new SHG that already exists (same name + PIN + block), update existing record instead of duplicating
+          if (!editId) {
+            const matched = findMatchingExistingShg(state.shgDirectoryListings || [], {
+              shgName: shgNameVal,
+              pinCode: pinVal,
+              block: blockVal
+            });
+            if (matched?.id) editId = matched.id;
+          }
+
+          const res = await firebaseService.saveShgDirectoryListing(
             state.user.uid,
             state.userProfile?.displayName || "Admin",
             {
-              shgName: document.getElementById("awsName")?.value,
+              shgName: shgNameVal,
               shgNameBn: document.getElementById("awsNameBn")?.value,
               area: villageVal || blockVal,
               village: villageVal,
               gramPanchayat: document.getElementById("awsGramPanchayat")?.value,
               block: blockVal,
               district: document.getElementById("awsDistrict")?.value,
-              state: "West Bengal",
+              state: stateVal,
               address: document.getElementById("awsAddress")?.value,
-              pinCode: document.getElementById("awsPin")?.value,
+              pinCode: pinVal,
               lat: document.getElementById("awsLat")?.value,
               lng: document.getElementById("awsLng")?.value,
               contactName: document.getElementById("awsContactName")?.value,
@@ -1195,11 +1296,13 @@ export function bindWomenNearbyEvents({
             },
             { isAdmin: true, editId }
           );
+          if (res?.savedRecord) upsertShgIntoState(res.savedRecord);
           form.reset();
           const el = document.getElementById("awsEditId");
           if (el) el.value = "";
           document.getElementById("awsCancelEdit")?.classList.add("hidden");
-          showToast(editId ? "SHG updated!" : "Verified SHG saved!");
+          showToast(editId ? "Verified SHG record updated & refreshed!" : "Verified SHG saved & published!");
+          renderActiveView();
         } catch (err) {
           showToast(err.message || "Unable to save SHG.", true);
         }

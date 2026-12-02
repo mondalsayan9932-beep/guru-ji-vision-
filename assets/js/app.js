@@ -249,6 +249,8 @@ const state = {
   nearbySyncMeta: null,
   nearbySyncRuns: [],
   shgDirectoryListings: [],
+  shgDirectoryLoading: true,
+  shgDirectoryError: "",
   myPendingNearbyListings: [],
   myPendingShgListings: [],
   directoryAuditLogs: [],
@@ -580,7 +582,7 @@ const ROUTE_DATA_DEPS = {
     "agricultureSchemes", "communityPosts", "meetings",
     "womenVideos", "womenLearningResources",
     "nearbyServiceListings", "nearbyDirectoryLoading", "nearbyDirectoryError",
-    "nearbySyncMeta", "shgDirectoryListings",
+    "nearbySyncMeta", "shgDirectoryListings", "shgDirectoryLoading", "shgDirectoryError",
     "myPendingNearbyListings", "myPendingShgListings",
     "professors", "studentDoubtThreads", "professorDoubtThreads", "activeDoubtMessages"
   ]),
@@ -619,7 +621,8 @@ const ROUTE_DATA_DEPS = {
     "announcements", "careerOpportunities", "farmerQueries", "professors", "firestoreMarketPrices",
     "agricultureSchemes", "agricultureSchemeHistory", "communityPosts",
     "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
-    "nearbyServiceListings", "nearbySyncMeta", "nearbySyncRuns", "shgDirectoryListings", "directoryAuditLogs",
+    "nearbyServiceListings", "nearbySyncMeta", "nearbySyncRuns",
+    "shgDirectoryListings", "shgDirectoryLoading", "shgDirectoryError", "directoryAuditLogs",
     "skillPrograms", "skillCareerResources"
   ]),
   owner: new Set([
@@ -3515,6 +3518,11 @@ if (firebaseService.hasPendingRedirect()) {
 }
 
 firebaseService.init(handleAuthStateChange, handleCollectionUpdate, handleRedirectOutcome);
+
+// Cleanly detach real-time Firestore listeners when the page/tab session closes
+window.addEventListener("pagehide", () => {
+  try { firebaseService.unsubscribeAll(); } catch (_) {}
+});
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", async () => {

@@ -10,7 +10,9 @@
 // ============================================================================
 
 import { firebaseService } from "./firebase-service.js";
+import { resolveVideoYouTubeInfo } from "./edu-cms-utils.js";
 import { filterWomenDiscussions } from "./women-farmer-data.js";
+import { checkYouTubeVideoEmbeddability } from "./women-learning-data.js";
 
 export function createInitialWomenFarmerState() {
   return {
@@ -31,7 +33,12 @@ export function createInitialWomenFarmerState() {
     videoLanguage: "ALL",
     videoSearch: "",
     activeVideoUrl: "",
+    activeVideoId: "",
     activeVideoTitle: "",
+    activeVideoThumb: "",
+    activeVideoPrivacyEmbed: false,
+    activeVideoStatus: "IDLE", // "IDLE" | "CHECKING" | "EMBEDDABLE" | "EMBED_DISABLED" | "UNAVAILABLE" | "INVALID" | "UNKNOWN"
+    activeVideoStatusReason: "",
     discussionCategory: "ALL",
     discussionSearch: "",
     storySearch: "",
@@ -66,10 +73,22 @@ export function bindWomenFarmerEvents({
   openConsultationRoom
 }) {
   const subscribedLikePostIds = new Set();
+  let activeVideoCheckSeq = 0;
 
   const ensureWfState = () => {
     if (!state.womenFarmer) state.womenFarmer = createInitialWomenFarmerState();
     return state.womenFarmer;
+  };
+
+  const closeActiveVideoPlayer = (wf) => {
+    activeVideoCheckSeq += 1;
+    wf.activeVideoUrl = "";
+    wf.activeVideoId = "";
+    wf.activeVideoTitle = "";
+    wf.activeVideoThumb = "";
+    wf.activeVideoPrivacyEmbed = false;
+    wf.activeVideoStatus = "IDLE";
+    wf.activeVideoStatusReason = "";
   };
 
   const renderSearchPreservingFocus = (inputId, selectionStart, selectionEnd) => {
@@ -153,12 +172,22 @@ export function bindWomenFarmerEvents({
       "[data-wf-nonagri-mode], [data-wf-reset-scheme-filters], [data-wf-open-scheme-detail], [data-wf-close-scheme-detail], " +
       "[data-wf-helpline-cat], [data-wf-training-tab], [data-wf-expert-cat], [data-wf-select-advisor], " +
       "[data-wf-learning-pillar], [data-wf-reset-learning], [data-wf-video-cat], [data-wf-reset-videos], " +
-      "[data-wf-play-video], [data-wf-close-video], [data-wf-disc-cat], " +
+      "[data-wf-play-video], [data-wf-close-video], [data-wf-toggle-video-embed], [data-wf-force-embed], " +
+      "[data-wf-disc-cat], " +
       "[data-wf-like-post], [data-wf-toggle-comments], [data-wf-edit-post], [data-wf-cancel-edit-post], " +
       "[data-wf-del-post], [data-wf-mod-post], [data-wf-report-post], [data-wf-reply-comment], " +
       "[data-wf-cancel-reply], [data-wf-edit-comment], [data-wf-cancel-edit-comment], " +
       "[data-wf-del-comment], [data-wf-mod-comment], [data-wf-report-comment]"
     );
+    // Allow clicking directly on the dark video modal backdrop to close playback cleanly
+    if (!target && e.target?.dataset?.wfVideoBackdrop) {
+      const wf = ensureWfState();
+      if (wf.activeVideoUrl || wf.activeVideoId) {
+        closeActiveVideoPlayer(wf);
+        renderActiveView();
+      }
+      return;
+    }
     if (!target) return;
     const wf = ensureWfState();
 
@@ -185,6 +214,9 @@ export function bindWomenFarmerEvents({
       }
       if (wf.subTab !== "expert") {
         state.activeDoubtChat = null;
+      }
+      if (wf.activeVideoUrl || wf.activeVideoId) {
+        closeActiveVideoPlayer(wf);
       }
       wf.editingPostId = "";
       renderActiveView();
@@ -275,6 +307,9 @@ export function bindWomenFarmerEvents({
 
     // 4C. Women Agriculture Training internal sub-toggle (guides vs videos)
     if (target.dataset.wfTrainingTab) {
+      if (wf.activeVideoUrl || wf.activeVideoId) {
+        closeActiveVideoPlayer(wf);
+      }
       wf.trainingSubTab = target.dataset.wfTrainingTab === "videos" ? "videos" : "guides";
       renderActiveView();
       return;
@@ -334,15 +369,47 @@ export function bindWomenFarmerEvents({
       renderActiveView();
       return;
     }
-    if (target.dataset.wfPlayVideo) {
-      wf.activeVideoUrl = target.dataset.wfPlayVideo;
+    if (target.dataset.wfPlayVideo !== undefined) {
+      const rawUrl = target.dataset.wfPlayVideo || "";
+      const rawId = target.dataset.wfPlayVideoId || "";
+      const yt = resolveVideoYouTubeInfo({ youtubeUrl: rawUrl, videoId: rawId });
+
+      wf.activeVideoUrl = yt.ok ? (yt.watchUrl || yt.canonicalUrl) : rawUrl;
+      wf.activeVideoId = yt.ok ? (yt.videoId || yt.playlistId || "") : rawId;
       wf.activeVideoTitle = target.dataset.wfPlayTitle || "Women Farmer Educational Video";
+      wf.activeVideoThumb = target.dataset.wfPlayThumb || (yt.ok ? yt.thumbnailUrl : "");
+      wf.activeVideoPrivacyEmbed = false;
+      wf.activeVideoStatus = yt.ok ? "CHECKING" : "INVALID";
+      wf.activeVideoStatusReason = yt.ok ? "" : (yt.error || "Invalid YouTube link.");
+      renderActiveView();
+
+      if (yt.ok && yt.watchUrl) {
+        const seq = ++activeVideoCheckSeq;
+        checkYouTubeVideoEmbeddability(yt.watchUrl).then((check) => {
+          if (seq !== activeVideoCheckSeq) return;
+          if (!wf.activeVideoUrl && !wf.activeVideoId) return;
+          wf.activeVideoStatus = check.status || "UNKNOWN";
+          wf.activeVideoStatusReason = check.reason || "";
+          if (check.status === "EMBED_DISABLED" || check.status === "UNAVAILABLE") {
+            renderActiveView();
+          }
+        });
+      }
+      return;
+    }
+    if (target.dataset.wfToggleVideoEmbed) {
+      wf.activeVideoPrivacyEmbed = !wf.activeVideoPrivacyEmbed;
+      renderActiveView();
+      return;
+    }
+    if (target.dataset.wfForceEmbed) {
+      wf.activeVideoStatus = "EMBEDDABLE";
+      wf.activeVideoStatusReason = "";
       renderActiveView();
       return;
     }
     if (target.dataset.wfCloseVideo) {
-      wf.activeVideoUrl = "";
-      wf.activeVideoTitle = "";
+      closeActiveVideoPlayer(wf);
       renderActiveView();
       return;
     }
@@ -843,6 +910,16 @@ export function bindWomenFarmerEvents({
         }
       });
       return;
+    }
+  });
+
+  // Close video modal cleanly when user presses Escape
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const wf = state.womenFarmer;
+    if (wf && (wf.activeVideoUrl || wf.activeVideoId)) {
+      closeActiveVideoPlayer(wf);
+      renderActiveView();
     }
   });
 }

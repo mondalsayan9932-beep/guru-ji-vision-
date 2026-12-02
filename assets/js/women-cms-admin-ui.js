@@ -132,7 +132,7 @@ function renderAdminWomenVideosSection(state, allVideos) {
           <button id="awvCancelEdit" type="button" class="hidden text-xs font-bold text-rose-600">Cancel Edit</button>
         </div>
         <input id="awvEditId" type="hidden" value="" />
-        <input id="awvUrl" type="url" required placeholder="YouTube URL * (e.g. https://youtu.be/St_38fwwE1M)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
+        <input id="awvUrl" type="text" required placeholder="YouTube URL * (watch?v=, youtu.be/, embed/, or shorts/)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
         <input id="awvTitle" type="text" required minlength="2" maxlength="160" placeholder="Video Title (English) *" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
         <input id="awvTitleBn" type="text" maxlength="200" placeholder="Video Title (Bengali / বাংলা)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
         <div class="grid grid-cols-2 gap-2">
@@ -881,12 +881,13 @@ function renderAdminShgDirectorySection(state, allShgs) {
         </div>
         <div class="grid grid-cols-2 gap-2">
           <input id="awsBlock" type="text" maxlength="120" placeholder="Block / Municipality" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-          <input id="awsDistrict" type="text" required minlength="2" maxlength="80" value="Nadia" placeholder="District *" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          <input id="awsDistrict" type="text" required minlength="2" maxlength="80" placeholder="District * (e.g., Nadia)" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
         </div>
-        <div class="grid grid-cols-3 gap-2">
-          <input id="awsAddress" type="text" required minlength="3" maxlength="280" placeholder="Full Address *" class="col-span-2 px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+        <div class="grid grid-cols-2 gap-2">
+          <input id="awsState" type="text" required minlength="2" maxlength="60" value="West Bengal" placeholder="State * (e.g., West Bengal)" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
           <input id="awsPin" type="text" inputmode="numeric" required maxlength="6" pattern="[1-9][0-9]{5}" placeholder="6-Digit PIN *" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs font-bold" />
         </div>
+        <input id="awsAddress" type="text" required minlength="3" maxlength="280" placeholder="Full Address *" class="w-full px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
         <div class="grid grid-cols-2 gap-2">
           <input id="awsContactName" type="text" maxlength="80" placeholder="Leader / Contact Name" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
           <input id="awsContactPhone" type="tel" maxlength="32" placeholder="Verified Contact Phone" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />

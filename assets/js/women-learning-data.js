@@ -13,7 +13,7 @@
 // - All external YouTube links are strictly validated via extractYouTubeInfo.
 // ============================================================================
 
-import { extractYouTubeInfo } from "./edu-cms-utils.js";
+import { extractYouTubeInfo, resolveVideoYouTubeInfo } from "./edu-cms-utils.js";
 
 // ----------------------------------------------------------------------------
 // 1. YOUTUBE LEARNING LIBRARY — 10 REQUIRED CATEGORIES (BILINGUAL EN + BN)
@@ -309,9 +309,10 @@ export const BASELINE_WOMEN_LEARNING_RESOURCES = [
 // 5. MERGE & FILTER HELPERS (PRESERVING BASELINE + LIVE FIRESTORE OVERRIDES)
 // ----------------------------------------------------------------------------
 export function normalizeWomenVideo(doc = {}) {
-  const rawUrl = String(doc.youtubeUrl || doc.url || "").trim();
-  const yt = extractYouTubeInfo(rawUrl);
+  const rawUrl = String(doc.youtubeUrl || doc.resourceUrl || doc.sourceUrl || doc.url || "").trim();
+  const yt = resolveVideoYouTubeInfo(doc);
   const category = WOMEN_VIDEO_CATEGORY_MAP[doc.category] ? doc.category : "WOMEN_FARMER_TRAINING";
+  const resolvedVideoId = yt.ok && yt.videoId ? yt.videoId : String(doc.videoId || doc.youtubeVideoId || "").trim();
   return {
     id: String(doc.id || ""),
     title: String(doc.title || "").trim(),
@@ -321,8 +322,12 @@ export function normalizeWomenVideo(doc = {}) {
     category,
     language: ["EN", "BN", "HI", "BILINGUAL"].includes(doc.language) ? doc.language : "BILINGUAL",
     youtubeUrl: yt.ok ? yt.watchUrl : rawUrl,
-    videoId: yt.ok ? yt.videoId : String(doc.videoId || ""),
+    originalYoutubeUrl: rawUrl,
+    videoId: resolvedVideoId,
+    isPlaylist: Boolean(yt.ok && yt.isPlaylist),
+    playlistId: yt.ok ? (yt.playlistId || "") : "",
     embedUrl: yt.ok ? yt.embedUrl : String(doc.embedUrl || ""),
+    standardEmbedUrl: yt.ok ? (yt.standardEmbedUrl || yt.embedUrl) : String(doc.embedUrl || ""),
     thumbnailUrl: String(doc.thumbnailUrl || (yt.ok ? yt.thumbnailUrl : "")),
     sourceName: String(doc.sourceName || "Verified Agricultural Video").trim(),
     audience: ["WOMEN_FARMER", "BOTH"].includes(doc.audience) ? doc.audience : "BOTH",
@@ -332,6 +337,72 @@ export function normalizeWomenVideo(doc = {}) {
     isBaseline: Boolean(doc.isBaseline),
     updatedAtMs: Number(doc.updatedAtMs) || 0
   };
+}
+
+/**
+ * Checks YouTube video availability and third-party embed permission using
+ * YouTube's free public oEmbed endpoint (zero API keys, zero paid APIs).
+ * - HTTP 200 -> EMBEDDABLE
+ * - HTTP 401/403 -> EMBED_DISABLED (creator disabled embedding -> show Watch on YouTube fallback)
+ * - HTTP 400/404 -> UNAVAILABLE (private, deleted, or invalid video)
+ * - Network/CORS/timeout error -> UNKNOWN (never falsely blocks playback)
+ */
+export async function checkYouTubeVideoEmbeddability(watchUrl = "", fetchImpl = null) {
+  const yt = extractYouTubeInfo(watchUrl);
+  if (!yt.ok) {
+    return {
+      status: "INVALID",
+      reason: yt.error || "Invalid YouTube URL or Video ID."
+    };
+  }
+  const doFetch = fetchImpl || (typeof fetch === "function" ? fetch : null);
+  if (!doFetch) {
+    return { status: "UNKNOWN", watchUrl: yt.watchUrl, videoId: yt.videoId };
+  }
+
+  const endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(yt.watchUrl)}&format=json`;
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 4500) : null;
+
+  try {
+    const res = await doFetch(endpoint, {
+      method: "GET",
+      mode: "cors",
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    if (res.ok) {
+      let meta = null;
+      try { meta = await res.json(); } catch (_) {}
+      return {
+        status: "EMBEDDABLE",
+        videoId: yt.videoId,
+        watchUrl: yt.watchUrl,
+        title: meta?.title || "",
+        authorName: meta?.author_name || ""
+      };
+    }
+    if (res.status === 401 || res.status === 403) {
+      return {
+        status: "EMBED_DISABLED",
+        videoId: yt.videoId,
+        watchUrl: yt.watchUrl,
+        reason: "The video owner has disabled embedded playback outside YouTube. Please use 'Watch on YouTube' below."
+      };
+    }
+    if (res.status === 400 || res.status === 404) {
+      return {
+        status: "UNAVAILABLE",
+        videoId: yt.videoId,
+        watchUrl: yt.watchUrl,
+        reason: "This video appears to be private, deleted, or unavailable on YouTube."
+      };
+    }
+    return { status: "UNKNOWN", videoId: yt.videoId, watchUrl: yt.watchUrl };
+  } catch (_) {
+    return { status: "UNKNOWN", videoId: yt.videoId, watchUrl: yt.watchUrl };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export function mergeWomenVideos(cloudVideos = [], includeDrafts = false) {
