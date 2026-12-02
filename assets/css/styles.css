@@ -944,6 +944,10 @@ button, a.gv-btn, select, input[type="submit"] {
   box-shadow: 0 7px 20px -13px rgba(13, 148, 136, 0.2), 0 1px 2px rgba(15, 45, 28, 0.05);
 }
 
+.fnc-card[data-zone-theme="entrepreneur"] {
+  box-shadow: 0 7px 20px -13px rgba(77, 124, 15, 0.22), 0 1px 2px rgba(15, 45, 28, 0.05);
+}
+
 /* Feature-Specific Complementary Accent Tokens (Agriculture-Green Harmony) */
 .fnc-card[data-card-accent="emerald"] {
   --fnc-surface: #ECFDF5;

@@ -52,6 +52,10 @@ import {
   renderFeatureNavCard,
   renderFeatureNavGrid
 } from "./zone-nav-card.js";
+import {
+  AGRIBUSINESS_IDEAS,
+  getAgriEntrepreneurshipSchemes
+} from "./agri-entrepreneurship-data.js";
 
 const GREEN_HEAVEN_LOGO_SVG = `
   <span class="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-[#14532D] to-[#15803D] text-[#DCFCE7] shadow-sm shrink-0" aria-hidden="true">
@@ -90,7 +94,8 @@ const AGRI_ICONS = {
   rights: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
   briefcase: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>`,
   women: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5.5 21a6.5 6.5 0 0 1 13 0"/><path d="M18 4a3 3 0 0 1 2 5"/><path d="M6 4a3 3 0 0 0-2 5"/></svg>`,
-  skill: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>`
+  skill: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>`,
+  entrepreneur: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09Z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2Z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>`
 };
 
 // Lightweight Precision Agriculture Landscape Background Illustration (Inline SVG — 0 network requests)
@@ -167,6 +172,7 @@ export function renderHomeView(state) {
   const upcomingMeetings = state.meetings.filter((m) => m.published !== false && isUpcomingMeeting(m));
   const womenEligibleSchemesCount = getWomenFarmerSchemes(state.agricultureSchemes || [], { mode: "ALL" }).length;
   const womenDiscussionCount = filterWomenDiscussions(state.communityPosts || [], { category: "ALL" }, Boolean(state.isAdmin)).length;
+  const entrepreneurSchemesCount = getAgriEntrepreneurshipSchemes(state.agricultureSchemes || []).length;
   const activeCareersCount = (state.careerOpportunities || []).filter((c) => c.published !== false).length;
   const waDirect = buildWhatsAppDirectUrl(settings.whatsappNumber, "Namaskar Guru Ji Vision Team, I need help regarding agriculture / B.Sc Agriculture.");
   const waGroup = safeUrl(settings.whatsappGroupInviteUrl);
@@ -300,18 +306,62 @@ export function renderHomeView(state) {
         ${renderHomePromoBanner(state.homePromoBanner)}
       </div>
 
-      <!-- ==================== PRIMARY FOUR-ZONE DASHBOARD CARDS ==================== -->
+      <!-- ==================== PRIMARY FIVE-ZONE DASHBOARD CARDS ==================== -->
       <section class="space-y-4">
         <div class="flex flex-wrap items-end justify-between gap-2 px-1">
           <div>
             <h3 class="text-lg sm:text-xl font-extrabold text-[#14532D] tracking-tight">Choose Your Zone</h3>
-            <p class="text-xs sm:text-sm text-[#475569]">Four independent primary Zones tailored for Agriculture Students, Farmers, Women Farmers, and Skill Development — all connected to 5 unified Common Services.</p>
+            <p class="text-xs sm:text-sm text-[#475569]">Five independent primary Zones tailored for Women Farmers, Agriculture Students, Farmers, Skill Development, and Agri-Entrepreneurship — all connected to 5 unified Common Services.</p>
           </div>
-          <span class="px-3 py-1 rounded-full bg-[#ECFDF5] border border-[#BBF7D0] text-[11px] font-extrabold text-[#14532D]">4 Independent Zones</span>
+          <span class="px-3 py-1 rounded-full bg-[#ECFDF5] border border-[#BBF7D0] text-[11px] font-extrabold text-[#14532D]">5 Independent Zones</span>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <!-- ZONE 1: STUDENT ZONE -->
+          <!-- ZONE 1: WOMEN FARMER ZONE -->
+          <button data-nav="women-farmer" data-zone-card="women-farmer" type="button" class="group text-left rounded-3xl bg-white border-2 border-[#D9EAE0] hover:border-fuchsia-600 shadow-[0_8px_28px_-12px_rgba(134,25,143,0.16)] hover:shadow-[0_14px_34px_-12px_rgba(134,25,143,0.26)] overflow-hidden transition-all duration-200 flex flex-col justify-between">
+            <div class="h-2 w-full bg-gradient-to-r from-[#86198F] via-[#C026D3] to-[#15803D]"></div>
+            <div class="p-5 sm:p-6 space-y-4 flex-1 flex flex-col justify-between w-full">
+              <div class="space-y-3.5">
+                <div class="flex items-start justify-between gap-3">
+                  <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-[#86198F] to-[#A21CAF] text-white flex items-center justify-center shadow-md shrink-0">
+                    <svg class="w-7 h-7 sm:w-8 sm:h-8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="12" cy="8" r="4"/>
+                      <path d="M5.5 21a6.5 6.5 0 0 1 13 0"/>
+                      <path d="M18 4a3 3 0 0 1 2 5"/>
+                      <path d="M6 4a3 3 0 0 0-2 5"/>
+                    </svg>
+                  </div>
+                  <span class="px-3 py-1 rounded-full bg-fuchsia-100 text-fuchsia-900 text-[11px] font-extrabold">Zone 1 • Women Empowerment</span>
+                </div>
+
+                <div class="space-y-1">
+                  <h4 class="font-display text-xl sm:text-2xl font-bold text-[#14532D] group-hover:text-fuchsia-800 transition-colors">
+                    Women Farmer Zone | নারী কৃষক জোন
+                  </h4>
+                  <p class="text-xs sm:text-sm text-[#475569] leading-relaxed">
+                    Dedicated bilingual hub for Women Farmers: Women-eligible schemes, SHG &amp; Women-led FPOs, horticulture, dairy, fisheries, rights, helplines &amp; discussion board.
+                  </p>
+                </div>
+
+                <div class="flex flex-wrap gap-1.5 pt-0.5">
+                  <span class="px-2.5 py-1 rounded-lg bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-900 text-[11px] font-bold">15 Support Areas</span>
+                  <span class="px-2.5 py-1 rounded-lg bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-900 text-[11px] font-bold">SHG &amp; Women FPO</span>
+                  <span class="px-2.5 py-1 rounded-lg bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-900 text-[11px] font-bold">Discussion Board</span>
+                  <span class="px-2.5 py-1 rounded-lg bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-900 text-[11px] font-bold">Rights &amp; Helplines</span>
+                </div>
+              </div>
+
+              <div class="pt-4 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 w-full">
+                <span data-home-slot="women-zone-meta" class="text-xs font-bold text-fuchsia-800">${womenEligibleSchemesCount} Women-Eligible Schemes • ${womenDiscussionCount} Discussions</span>
+                <span class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#86198F] to-[#14532D] text-white text-xs font-extrabold shadow-sm group-hover:translate-x-0.5 transition-transform">
+                  <span>Enter Zone</span>
+                  <span>→</span>
+                </span>
+              </div>
+            </div>
+          </button>
+
+          <!-- ZONE 2: STUDENT ZONE -->
           <button data-nav="student-zone" data-zone-card="student-zone" type="button" class="group text-left rounded-3xl bg-white border-2 border-[#D9EAE0] hover:border-[#15803D] shadow-[0_8px_28px_-12px_rgba(20,83,45,0.18)] hover:shadow-[0_14px_34px_-12px_rgba(20,83,45,0.28)] overflow-hidden transition-all duration-200 flex flex-col justify-between">
             <div class="h-2 w-full bg-gradient-to-r from-[#14532D] via-[#15803D] to-[#22C55E]"></div>
             <div class="p-5 sm:p-6 space-y-4 flex-1 flex flex-col justify-between w-full">
@@ -325,7 +375,7 @@ export function renderHomeView(state) {
                   </div>
                   <div class="flex flex-wrap items-center justify-end gap-1.5">
                     <span data-home-slot="student-unread-badge" class="${unreadDoubts > 0 ? "" : "hidden "}px-2.5 py-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">${unreadDoubts > 0 ? `${unreadDoubts} unread` : ""}</span>
-                    <span class="px-3 py-1 rounded-full bg-[#DCFCE7] text-[#14532D] text-[11px] font-extrabold">Zone 1 • B.Sc Agriculture</span>
+                    <span class="px-3 py-1 rounded-full bg-[#DCFCE7] text-[#14532D] text-[11px] font-extrabold">Zone 2 • B.Sc Agriculture</span>
                   </div>
                 </div>
 
@@ -356,7 +406,7 @@ export function renderHomeView(state) {
             </div>
           </button>
 
-          <!-- ZONE 2: FARMER ZONE -->
+          <!-- ZONE 3: FARMER ZONE -->
           <button data-nav="farmer-zone" data-zone-card="farmer-zone" type="button" class="group text-left rounded-3xl bg-white border-2 border-[#D9EAE0] hover:border-[#15803D] shadow-[0_8px_28px_-12px_rgba(20,83,45,0.18)] hover:shadow-[0_14px_34px_-12px_rgba(20,83,45,0.28)] overflow-hidden transition-all duration-200 flex flex-col justify-between">
             <div class="h-2 w-full bg-gradient-to-r from-[#15803D] via-[#16A34A] to-[#22C55E]"></div>
             <div class="p-5 sm:p-6 space-y-4 flex-1 flex flex-col justify-between w-full">
@@ -367,7 +417,7 @@ export function renderHomeView(state) {
                       <path d="M12 22V8m0 0C12 4 9 2 6 2c0 3 2 6 6 6Zm0 0c0-4 3-6 6-6 0 3-2 6-6 6ZM7 14c-2 0-4 1.5-4 4 3 0 5-1 5-4Zm10 0c2 0 4 1.5 4 4-3 0-5-1-5-4Z"/>
                     </svg>
                   </div>
-                  <span class="px-3 py-1 rounded-full bg-[#DCFCE7] text-[#14532D] text-[11px] font-extrabold">Zone 2 • Smart Farming</span>
+                  <span class="px-3 py-1 rounded-full bg-[#DCFCE7] text-[#14532D] text-[11px] font-extrabold">Zone 3 • Smart Farming</span>
                 </div>
 
                 <div class="space-y-1">
@@ -390,50 +440,6 @@ export function renderHomeView(state) {
               <div class="pt-4 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 w-full">
                 <span data-home-slot="farmer-zone-meta" class="text-xs font-bold text-[#15803D]">28 States &amp; 8 UTs Mandi Directory + Expert Support</span>
                 <span class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#14532D] to-[#15803D] text-white text-xs font-extrabold shadow-sm group-hover:translate-x-0.5 transition-transform">
-                  <span>Enter Zone</span>
-                  <span>→</span>
-                </span>
-              </div>
-            </div>
-          </button>
-
-          <!-- ZONE 3: WOMEN FARMER ZONE -->
-          <button data-nav="women-farmer" data-zone-card="women-farmer" type="button" class="group text-left rounded-3xl bg-white border-2 border-[#D9EAE0] hover:border-fuchsia-600 shadow-[0_8px_28px_-12px_rgba(134,25,143,0.16)] hover:shadow-[0_14px_34px_-12px_rgba(134,25,143,0.26)] overflow-hidden transition-all duration-200 flex flex-col justify-between">
-            <div class="h-2 w-full bg-gradient-to-r from-[#86198F] via-[#C026D3] to-[#15803D]"></div>
-            <div class="p-5 sm:p-6 space-y-4 flex-1 flex flex-col justify-between w-full">
-              <div class="space-y-3.5">
-                <div class="flex items-start justify-between gap-3">
-                  <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-[#86198F] to-[#A21CAF] text-white flex items-center justify-center shadow-md shrink-0">
-                    <svg class="w-7 h-7 sm:w-8 sm:h-8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
-                      <circle cx="12" cy="8" r="4"/>
-                      <path d="M5.5 21a6.5 6.5 0 0 1 13 0"/>
-                      <path d="M18 4a3 3 0 0 1 2 5"/>
-                      <path d="M6 4a3 3 0 0 0-2 5"/>
-                    </svg>
-                  </div>
-                  <span class="px-3 py-1 rounded-full bg-fuchsia-100 text-fuchsia-900 text-[11px] font-extrabold">Zone 3 • Women Empowerment</span>
-                </div>
-
-                <div class="space-y-1">
-                  <h4 class="font-display text-xl sm:text-2xl font-bold text-[#14532D] group-hover:text-fuchsia-800 transition-colors">
-                    Women Farmer Zone | নারী কৃষক জোন
-                  </h4>
-                  <p class="text-xs sm:text-sm text-[#475569] leading-relaxed">
-                    Dedicated bilingual hub for Women Farmers: Women-eligible schemes, SHG &amp; Women-led FPOs, horticulture, dairy, fisheries, rights, helplines &amp; discussion board.
-                  </p>
-                </div>
-
-                <div class="flex flex-wrap gap-1.5 pt-0.5">
-                  <span class="px-2.5 py-1 rounded-lg bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-900 text-[11px] font-bold">15 Support Areas</span>
-                  <span class="px-2.5 py-1 rounded-lg bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-900 text-[11px] font-bold">SHG &amp; Women FPO</span>
-                  <span class="px-2.5 py-1 rounded-lg bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-900 text-[11px] font-bold">Discussion Board</span>
-                  <span class="px-2.5 py-1 rounded-lg bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-900 text-[11px] font-bold">Rights &amp; Helplines</span>
-                </div>
-              </div>
-
-              <div class="pt-4 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 w-full">
-                <span data-home-slot="women-zone-meta" class="text-xs font-bold text-fuchsia-800">${womenEligibleSchemesCount} Women-Eligible Schemes • ${womenDiscussionCount} Discussions</span>
-                <span class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#86198F] to-[#14532D] text-white text-xs font-extrabold shadow-sm group-hover:translate-x-0.5 transition-transform">
                   <span>Enter Zone</span>
                   <span>→</span>
                 </span>
@@ -483,6 +489,54 @@ export function renderHomeView(state) {
               </div>
             </div>
           </button>
+
+          <!-- ZONE 5: AGRI-ENTREPRENEURSHIP ZONE (NEW) -->
+          <button data-nav="agri-entrepreneurship" data-zone-card="agri-entrepreneurship" type="button" class="md:col-span-2 group text-left rounded-3xl bg-white border-2 border-[#D9EAE0] hover:border-[#4D7C0F] shadow-[0_8px_28px_-12px_rgba(77,124,15,0.18)] hover:shadow-[0_14px_34px_-12px_rgba(77,124,15,0.28)] overflow-hidden transition-all duration-200 flex flex-col justify-between">
+            <div class="h-2 w-full bg-gradient-to-r from-[#073B2A] via-[#15803D] to-[#65A30D]"></div>
+            <div class="p-5 sm:p-6 space-y-4 flex-1 flex flex-col justify-between w-full">
+              <div class="space-y-3.5">
+                <div class="flex items-start justify-between gap-3">
+                  <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-[#073B2A] via-[#15803D] to-[#4D7C0F] text-white flex items-center justify-center shadow-md shrink-0">
+                    <svg class="w-7 h-7 sm:w-8 sm:h-8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09Z"/>
+                      <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2Z"/>
+                      <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/>
+                      <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>
+                    </svg>
+                  </div>
+                  <div class="flex flex-wrap items-center justify-end gap-1.5">
+                    <span class="px-2.5 py-1 rounded-full bg-[#65A30D] text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm">NEW</span>
+                    <span class="px-3 py-1 rounded-full bg-lime-100 text-[#14532D] text-[11px] font-extrabold">Zone 5 • Agribusiness &amp; Startups</span>
+                  </div>
+                </div>
+
+                <div class="space-y-1">
+                  <h4 class="font-display text-xl sm:text-2xl font-bold text-[#14532D] group-hover:text-[#3F6212] transition-colors">
+                    Agri-Entrepreneurship Zone | কৃষি উদ্যোক্তা জোন
+                  </h4>
+                  <p class="text-xs sm:text-sm text-[#475569] leading-relaxed max-w-3xl">
+                    Agricultural entrepreneurship, agribusiness models, DPR business planning, verified startup &amp; funding support (RKVY-RAFTAAR, AIF, ACABC, PMFME), government subsidies, market linkages &amp; expert mentorship for students, farmers, and aspiring founders.
+                  </p>
+                </div>
+
+                <div class="flex flex-wrap gap-1.5 pt-0.5">
+                  <span class="px-2.5 py-1 rounded-lg bg-lime-50 border border-lime-200 text-[#365314] text-[11px] font-bold">Agribusiness Ideas</span>
+                  <span class="px-2.5 py-1 rounded-lg bg-lime-50 border border-lime-200 text-[#365314] text-[11px] font-bold">Business Planning &amp; DPR</span>
+                  <span class="px-2.5 py-1 rounded-lg bg-lime-50 border border-lime-200 text-[#365314] text-[11px] font-bold">Startup &amp; Funding</span>
+                  <span class="px-2.5 py-1 rounded-lg bg-lime-50 border border-lime-200 text-[#365314] text-[11px] font-bold">Govt Subsidies</span>
+                  <span class="px-2.5 py-1 rounded-lg bg-lime-50 border border-lime-200 text-[#365314] text-[11px] font-bold">Market Linkages</span>
+                </div>
+              </div>
+
+              <div class="pt-4 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 w-full">
+                <span data-home-slot="entrepreneur-zone-meta" class="text-xs font-bold text-[#3F6212]">${AGRIBUSINESS_IDEAS.length} Agribusiness Models • ${entrepreneurSchemesCount} Verified Schemes • Funding &amp; Mentors</span>
+                <span class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#073B2A] via-[#15803D] to-[#4D7C0F] text-white text-xs font-extrabold shadow-sm group-hover:translate-x-0.5 transition-transform">
+                  <span>Enter Zone</span>
+                  <span>→</span>
+                </span>
+              </div>
+            </div>
+          </button>
         </div>
       </section>
 
@@ -511,14 +565,15 @@ export function renderHomeView(state) {
 }
 
 // ----------------------------------------------------------------------------
-// SHARED ZONE NAVIGATION BAR, LIST ROW & COMMON MODULES HELPER (4 INDEPENDENT ZONES)
+// SHARED ZONE NAVIGATION BAR, LIST ROW & COMMON MODULES HELPER (5 INDEPENDENT ZONES)
 // ----------------------------------------------------------------------------
 export function renderZoneTopNavBar(activeZone) {
   const zones = [
+    { key: "women-farmer", label: "Women Farmer", icon: AGRI_ICONS.women },
     { key: "student-zone", label: "Student Zone", icon: AGRI_ICONS.student },
     { key: "farmer-zone", label: "Farmer Zone", icon: AGRI_ICONS.farmer },
-    { key: "women-farmer", label: "Women Farmer", icon: AGRI_ICONS.women },
-    { key: "skill-zone", label: "Skill Zone", icon: AGRI_ICONS.skill }
+    { key: "skill-zone", label: "Skill Zone", icon: AGRI_ICONS.skill },
+    { key: "agri-entrepreneurship", label: "Agri-Entrepreneurship", icon: AGRI_ICONS.entrepreneur }
   ];
   return `
     <div data-zone-top-nav="${escapeHtml(activeZone)}" class="zn-top-bar">
@@ -560,10 +615,10 @@ export function renderSharedCommonModulesSection(state, zoneKey) {
   const upcomingMeetings = (state.meetings || []).filter((m) => m.published !== false && isUpcomingMeeting(m)).length;
   const activePosts = (state.communityPosts || []).filter((p) => p.status === "ACTIVE").length;
   const isFarmerLikeZone = zoneKey === "farmer-zone" || zoneKey === "women-farmer";
-  const isSkillZone = zoneKey === "skill-zone";
+  const isSharedAudienceZone = zoneKey === "skill-zone" || zoneKey === "agri-entrepreneurship";
 
   // Money Management always enforces separate Student and Farmer financial profiles.
-  // Skill Zone lets the active user's own authorized Student or Farmer profile resolve automatically.
+  // Skill Zone & Agri-Entrepreneurship Zone let the active user's own authorized Student or Farmer profile resolve automatically.
   const moneyAttrs = { "data-from-zone": zoneKey };
   if (isFarmerLikeZone) {
     moneyAttrs["data-open-money-scope"] = "FARMER";
@@ -588,12 +643,12 @@ export function renderSharedCommonModulesSection(state, zoneKey) {
       title: "Money Management (₹)",
       subtitle: isFarmerLikeZone
         ? "100% private Farmer financial profile — crop costs, sales, loans, land lease & profit/loss (strictly isolated from Student profile)"
-        : isSkillZone
+        : isSharedAudienceZone
           ? "100% private Money Management using your authorized Student or Farmer financial profile (strictly isolated ledgers)"
           : "100% private Student financial profile — education, scholarship, books, hostel & savings (strictly isolated from Farmer profile)",
       icon: "coins",
       accent: "emerald",
-      badge: isFarmerLikeZone ? "Farmer Profile" : (isSkillZone ? "Isolated Profiles" : "Student Profile"),
+      badge: isFarmerLikeZone ? "Farmer Profile" : (isSharedAudienceZone ? "Isolated Profiles" : "Student Profile"),
       attrs: moneyAttrs
     },
     {
@@ -633,7 +688,7 @@ export function renderSharedCommonModulesSection(state, zoneKey) {
       <div class="flex flex-wrap items-end justify-between gap-2 px-1">
         <div>
           <h3 class="text-base sm:text-lg font-extrabold text-[#14532D] tracking-tight">Common Services</h3>
-          <p class="text-xs text-[#475569]">Unified services accessible across Student Zone, Farmer Zone, Women Farmer Zone, and Skill Zone with the same live Firebase data.</p>
+          <p class="text-xs text-[#475569]">Unified services accessible across Women Farmer Zone, Student Zone, Farmer Zone, Skill Zone, and Agri-Entrepreneurship Zone with the same live Firebase data.</p>
         </div>
         <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">5 Common Services</span>
       </div>
@@ -1273,6 +1328,8 @@ export function patchHomeDashboardInPlace(root, state) {
   setText("women-zone-meta", `${womenEligibleSchemesCount} Women-Eligible Schemes • ${womenDiscussionCount} Discussions`);
   const skillProgramsCount = mergeSkillPrograms(state.skillPrograms || [], false).length;
   setText("skill-zone-meta", `15 Skill Categories • ${skillProgramsCount} Programs • Career Prep`);
+  const entrepreneurSchemesCount = getAgriEntrepreneurshipSchemes(state.agricultureSchemes || []).length;
+  setText("entrepreneur-zone-meta", `${AGRIBUSINESS_IDEAS.length} Agribusiness Models • ${entrepreneurSchemesCount} Verified Schemes • Funding & Mentors`);
 
   const unreadBadge = dash.querySelector("[data-home-slot='student-unread-badge']");
   if (unreadBadge) {

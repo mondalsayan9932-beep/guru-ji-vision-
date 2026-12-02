@@ -92,6 +92,11 @@ import {
   createInitialSkillZoneState
 } from "./skill-zone-controller.js";
 import {
+  bindAgriEntrepreneurshipEvents,
+  createInitialAgriEntrepreneurshipState,
+  renderAgriEntrepreneurshipZoneView
+} from "./agri-entrepreneurship-ui.js";
+import {
   filterQuizQuestions,
   mergeQuizQuestions,
   mergeStudyMaterials,
@@ -124,6 +129,7 @@ const VALID_ROUTES = new Set([
   "farmer-zone",
   "women-farmer",
   "skill-zone",
+  "agri-entrepreneurship",
   "weather",
   "market",
   "marketplace",
@@ -147,7 +153,8 @@ const PRIMARY_ZONE_ROUTES = new Set([
   "student-zone",
   "farmer-zone",
   "women-farmer",
-  "skill-zone"
+  "skill-zone",
+  "agri-entrepreneurship"
 ]);
 
 // ----------------------------------------------------------------------------
@@ -249,6 +256,9 @@ const state = {
   userSkillProgress: [],
   skillZone: createInitialSkillZoneState(),
   skillCms: createInitialSkillCmsState(),
+
+  // Agri-Entrepreneurship Zone State (Agribusiness Ideas, DPR Cost Estimator & Scheme Search)
+  agriEntrepreneurship: createInitialAgriEntrepreneurshipState(),
 
   // Agriculture Education Hub & Phase 3 CMS State (Notes, Videos, MCQs, Mock Tests, PYQs, Syllabus, Resources & Bookmarks)
   universitySyllabi: [],
@@ -570,6 +580,9 @@ const ROUTE_DATA_DEPS = {
     "studyMaterials", "quizzes", "mockTests", "careerOpportunities", "meetings", "communityPosts", "professors",
     "skillPrograms", "skillCareerResources", "userSkillProgress", "userProfile"
   ]),
+  "agri-entrepreneurship": new Set([
+    "agricultureSchemes", "skillPrograms", "communityPosts", "professors", "meetings", "firestoreMarketPrices"
+  ]),
   weather: new Set([]),
   market: new Set(["firestoreMarketPrices"]),
   marketplace: new Set([]),
@@ -753,7 +766,8 @@ function renderSubpageBackBar(route, lastZone) {
     "student-zone": "Back to Student Zone",
     "farmer-zone": "Back to Farmer Zone",
     "women-farmer": "Back to Women Farmer Zone",
-    "skill-zone": "Back to Skill Zone"
+    "skill-zone": "Back to Skill Zone",
+    "agri-entrepreneurship": "Back to Agri-Entrepreneurship Zone"
   };
   const zoneLabel = zoneLabelMap[lastZone] || "";
   const safeLastZone = zoneLabel ? lastZone : "";
@@ -804,6 +818,7 @@ function renderActiveView({ fromLiveUpdate = false } = {}) {
     case "farmer-zone": html = renderFarmerZoneView(state); break;
     case "women-farmer": html = renderWomenFarmerZoneView(state); break;
     case "skill-zone": html = renderSkillZoneView(state); break;
+    case "agri-entrepreneurship": html = renderAgriEntrepreneurshipZoneView(state); break;
     case "weather": html = renderWeatherView(state); break;
     case "market": html = renderMarketPriceView(state); break;
     case "marketplace": html = renderMarketplaceView(state); break;
@@ -1581,6 +1596,13 @@ function bindGlobalEvents() {
       if (target.dataset.openFfSub && state.farmerFinance) {
         state.farmerFinance.subTab = target.dataset.openFfSub;
         state.farmerFinance.selectedSchemeId = "";
+      }
+      if (target.dataset.openFfQuick && state.farmerFinance) {
+        state.farmerFinance.schemeQuickFilter = target.dataset.openFfQuick;
+      }
+      if (target.dataset.openSkillCat && state.skillZone) {
+        state.skillZone.subTab = "programs";
+        state.skillZone.category = target.dataset.openSkillCat;
       }
       if (target.dataset.openMoneyScope) {
         const resolved = resolveActiveFinancialProfile(target.dataset.openMoneyScope, state.userProfile);
@@ -3450,6 +3472,10 @@ bindSkillZoneEvents({
   renderActiveView,
   showToast,
   openAuthModal
+});
+bindAgriEntrepreneurshipEvents({
+  state,
+  renderActiveView
 });
 bindHomePromoBannerAdminEvents({
   state,
