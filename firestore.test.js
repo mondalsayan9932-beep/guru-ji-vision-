@@ -3523,6 +3523,624 @@ test("Phase 4 Women Success Stories: user contribution, ownership, moderation wo
   await assertFails(guestDb.collection("communityPosts").doc("legacy_admin_story").delete());
 });
 
+test("Phase 5 — Zone-Isolated Money Management across all 5 zones, immutable zoneId, and strict cross-user/admin privacy", async () => {
+  const ts = pastTime(6000);
+  const userADb = testEnv.authenticatedContext(STUDENT_UID, {
+    email: "alice@agri.edu.in",
+    email_verified: true,
+  }).firestore();
+  const userBDb = testEnv.authenticatedContext(FARMER_UID, {
+    email: "rahul@farm.in",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+
+  // Seed user profiles (User A = STUDENT with student+farmer enabled, User B = FARMER)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STUDENT_UID).set({
+      userId: STUDENT_UID,
+      displayName: "Alice Sen",
+      email: "alice@agri.edu.in",
+      role: "STUDENT",
+      financialProfiles: ["student", "farmer"],
+      institutionOrVillage: "BCKV Nadia",
+      district: "Nadia",
+      semester: 4,
+      language: "EN",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(FARMER_UID).set({
+      userId: FARMER_UID,
+      displayName: "Rahul Das",
+      email: "rahul@farm.in",
+      role: "FARMER",
+      financialProfiles: ["farmer"],
+      institutionOrVillage: "Memari",
+      district: "Purba Bardhaman",
+      semester: 0,
+      language: "BN",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // 1. User A writes to Student ledger (with optional zoneId: "student") & Farmer ledger (zoneId: "farmer")
+  await assertSucceeds(
+    userADb.collection("users").doc(STUDENT_UID).collection("studentFinancialTransactions").doc("tx_stu_1").set({
+      userId: STUDENT_UID,
+      profileType: "student",
+      ledgerScope: "STUDENT",
+      zoneId: "student",
+      title: "Hostel Mess Fee",
+      amount: 2400,
+      type: "EXPENSE",
+      category: "FOOD_MESS",
+      note: "April mess bill",
+      dateLabel: "2026-04-02",
+      sharedWith: "",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userADb.collection("users").doc(STUDENT_UID).collection("farmerFinancialTransactions").doc("tx_far_1").set({
+      userId: STUDENT_UID,
+      profileType: "farmer",
+      ledgerScope: "FARMER",
+      zoneId: "farmer",
+      title: "Paddy Seed Purchase",
+      amount: 1800,
+      type: "EXPENSE",
+      category: "SEEDS",
+      note: "Swarna paddy seeds",
+      dateLabel: "2026-04-03",
+      cropTag: "Kharif Paddy",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. User A writes strictly zone-isolated records to Women Farmer, Skill, and Agri-Entrepreneurship ledgers
+  await assertSucceeds(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialTransactions").doc("tx_wf_1").set({
+      userId: STUDENT_UID,
+      zoneId: "women_farmer",
+      title: "SHG Monthly Thrift Contribution",
+      amount: 500,
+      type: "EXPENSE",
+      category: "SHG_CONTRIBUTION",
+      note: "Kalna Women SHG savings",
+      dateLabel: "2026-04-04",
+      tag: "Kalna SHG",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialTransactions").doc("tx_skill_1").set({
+      userId: STUDENT_UID,
+      zoneId: "skill",
+      title: "Drip Irrigation Workshop Fee",
+      amount: 950,
+      type: "EXPENSE",
+      category: "COURSE_FEES",
+      note: "Hands-on polyhouse module",
+      dateLabel: "2026-04-05",
+      tag: "Drip Module",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialTransactions").doc("tx_ae_1").set({
+      userId: STUDENT_UID,
+      zoneId: "agri_entrepreneurship",
+      title: "Organic Honey Packaging Order",
+      amount: 3200,
+      type: "EXPENSE",
+      category: "PACKAGING_BRANDING",
+      note: "Glass jars and FSSAI labels",
+      dateLabel: "2026-04-06",
+      tag: "Honey Startup",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // User A saves Opening Balance & Budget/Goal per dedicated zone
+  await assertSucceeds(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialBudgets").doc("opening_balance_women_farmer").set({
+      userId: STUDENT_UID,
+      zoneId: "women_farmer",
+      name: "Opening Balance",
+      kind: "OPENING_BALANCE",
+      targetAmount: 4000,
+      savedAmount: 4000,
+      monthKey: "2026-04",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialBudgets").doc("goal_ae_1").set({
+      userId: STUDENT_UID,
+      zoneId: "agri_entrepreneurship",
+      name: "Processing Machinery Reserve",
+      kind: "SAVINGS_GOAL",
+      targetAmount: 25000,
+      savedAmount: 6000,
+      monthKey: "2026-04",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 3. Query isolation check: Women Farmer query returns ONLY women_farmer records (never student, farmer, skill, or agri_entrepreneurship)
+  const wfSnap = await assertSucceeds(
+    userADb
+      .collection("users")
+      .doc(STUDENT_UID)
+      .collection("zoneFinancialTransactions")
+      .where("userId", "==", STUDENT_UID)
+      .where("zoneId", "==", "women_farmer")
+      .get()
+  );
+  if (wfSnap.size !== 1 || wfSnap.docs[0].id !== "tx_wf_1") {
+    throw new Error(`Expected strictly 1 women_farmer tx, got ${wfSnap.size}`);
+  }
+  const skillSnap = await assertSucceeds(
+    userADb
+      .collection("users")
+      .doc(STUDENT_UID)
+      .collection("zoneFinancialTransactions")
+      .where("userId", "==", STUDENT_UID)
+      .where("zoneId", "==", "skill")
+      .get()
+  );
+  if (skillSnap.size !== 1 || skillSnap.docs[0].id !== "tx_skill_1") {
+    throw new Error(`Expected strictly 1 skill tx, got ${skillSnap.size}`);
+  }
+  const aeSnap = await assertSucceeds(
+    userADb
+      .collection("users")
+      .doc(STUDENT_UID)
+      .collection("zoneFinancialTransactions")
+      .where("userId", "==", STUDENT_UID)
+      .where("zoneId", "==", "agri_entrepreneurship")
+      .get()
+  );
+  if (aeSnap.size !== 1 || aeSnap.docs[0].id !== "tx_ae_1") {
+    throw new Error(`Expected strictly 1 agri_entrepreneurship tx, got ${aeSnap.size}`);
+  }
+
+  // 4. Mutable fields can be edited; zoneId is strictly immutable and invalid zoneIds are rejected
+  await assertSucceeds(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialTransactions").doc("tx_wf_1").update({
+      title: "SHG Monthly Thrift + Savings",
+      amount: 600,
+      updatedAt: pastTime(2000),
+    })
+  );
+  await assertFails(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialTransactions").doc("tx_wf_1").update({
+      zoneId: "skill",
+      updatedAt: pastTime(1500),
+    })
+  );
+  await assertFails(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialTransactions").doc("tx_invalid_zone").set({
+      userId: STUDENT_UID,
+      zoneId: "student",
+      title: "Wrong subcollection zoneId",
+      amount: 100,
+      type: "EXPENSE",
+      category: "OTHER_ZONE_EXPENSE",
+      note: "",
+      dateLabel: "2026-04-07",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialBudgets").doc("goal_ae_1").update({
+      zoneId: "women_farmer",
+      updatedAt: pastTime(1200),
+    })
+  );
+  await assertSucceeds(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialBudgets").doc("goal_ae_1").update({
+      savedAmount: 8500,
+      updatedAt: pastTime(1000),
+    })
+  );
+
+  // 5. User B writes their own women_farmer record & CANNOT read/write/delete User A's records
+  await assertSucceeds(
+    userBDb.collection("users").doc(FARMER_UID).collection("zoneFinancialTransactions").doc("tx_wf_b1").set({
+      userId: FARMER_UID,
+      zoneId: "women_farmer",
+      title: "Dairy Milk Sale",
+      amount: 1400,
+      type: "INCOME",
+      category: "DAIRY_POULTRY_INCOME",
+      note: "Cooperative payment",
+      dateLabel: "2026-04-06",
+      tag: "Dairy",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    userBDb.collection("users").doc(STUDENT_UID).collection("zoneFinancialTransactions").doc("tx_wf_1").get()
+  );
+  await assertFails(
+    userBDb
+      .collection("users")
+      .doc(STUDENT_UID)
+      .collection("zoneFinancialTransactions")
+      .where("userId", "==", STUDENT_UID)
+      .where("zoneId", "==", "women_farmer")
+      .get()
+  );
+  await assertFails(
+    userBDb.collection("users").doc(STUDENT_UID).collection("zoneFinancialTransactions").doc("tx_wf_1").delete()
+  );
+  await assertFails(
+    userBDb.collection("users").doc(STUDENT_UID).collection("zoneFinancialBudgets").doc("opening_balance_women_farmer").get()
+  );
+
+  // 6. SuperAdmin & Unauthenticated guests CANNOT access or tamper with private zone financial ledgers
+  await assertFails(
+    adminDb.collection("users").doc(STUDENT_UID).collection("zoneFinancialTransactions").doc("tx_wf_1").get()
+  );
+  await assertFails(
+    adminDb.collection("users").doc(STUDENT_UID).collection("zoneFinancialBudgets").doc("goal_ae_1").get()
+  );
+  await assertFails(
+    guestDb.collection("users").doc(STUDENT_UID).collection("zoneFinancialTransactions").doc("tx_wf_1").get()
+  );
+  await assertFails(
+    guestDb.collection("users").doc(STUDENT_UID).collection("zoneFinancialBudgets").doc("goal_ae_1").get()
+  );
+
+  // 7. Owner delete succeeds cleanly
+  await assertSucceeds(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialTransactions").doc("tx_skill_1").delete()
+  );
+  await assertSucceeds(
+    userADb.collection("users").doc(STUDENT_UID).collection("zoneFinancialBudgets").doc("goal_ae_1").delete()
+  );
+});
+
+test("Phase 5 — Zone-Isolated Meetings and Community Posts across all 5 zones, immutable user zoneId, and Admin legacy zone assignment", async () => {
+  const ts = pastTime(6000);
+  const userADb = testEnv.authenticatedContext(STUDENT_UID, {
+    email: "alice@agri.edu.in",
+    email_verified: true,
+  }).firestore();
+  const userBDb = testEnv.authenticatedContext(FARMER_UID, {
+    email: "rahul@farm.in",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+
+  // Seed legacy untagged meeting + legacy untagged community post (non-destructive legacy state)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("meetings").doc("legacy_meet_unassigned").set({
+      title: "Legacy Orientation Meet",
+      subject: "General",
+      description: "Created before Phase 5 zoneId field existed",
+      meetUrl: "https://meet.google.com/abc-defg-hij",
+      scheduledDate: "2026-04-20",
+      scheduledTime: "18:00",
+      scheduledAtEpochMs: Date.now() + 86400000,
+      hostName: "Founder",
+      hostUid: ADMIN_UID,
+      notifyStudents: true,
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("communityPosts").doc("legacy_post_unassigned").set({
+      authorId: STUDENT_UID,
+      authorName: "Alice Sen",
+      collegeGroup: "General Community",
+      topic: "DOUBT",
+      board: "GENERAL",
+      title: "Legacy Soil pH Question",
+      body: "What is the best time to collect soil samples before Kharif sowing?",
+      status: "ACTIVE",
+      helpfulCount: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // 1. Authorized Host/Admin creates zone-specific meetings for different zones
+  await assertSucceeds(
+    adminDb.collection("meetings").doc("meet_student_1").set({
+      title: "ICAR JRF Agronomy Doubt Session",
+      subject: "Agronomy",
+      description: "Live Q&A for B.Sc. Agriculture students",
+      meetUrl: "https://meet.google.com/stu-dent-001",
+      scheduledDate: "2026-04-25",
+      scheduledTime: "19:00",
+      scheduledAtEpochMs: Date.now() + 172800000,
+      hostName: "Guru Ji Admin",
+      hostUid: ADMIN_UID,
+      notifyStudents: true,
+      published: true,
+      zoneId: "student",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("meetings").doc("meet_women_1").set({
+      title: "SHG Mushroom Cultivation Workshop",
+      subject: "Women Agri Training",
+      description: "Live training for Women Farmer Zone members",
+      meetUrl: "https://meet.google.com/wom-enfa-001",
+      scheduledDate: "2026-04-26",
+      scheduledTime: "16:00",
+      scheduledAtEpochMs: Date.now() + 259200000,
+      hostName: "Guru Ji Admin",
+      hostUid: ADMIN_UID,
+      notifyStudents: false,
+      published: true,
+      zoneId: "women_farmer",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("meetings").doc("meet_ae_1").set({
+      title: "NABARD Agri-Startup Pitch Clinic",
+      subject: "Agribusiness",
+      description: "DPR & funding review for Agri-Entrepreneurship Zone",
+      meetUrl: "https://meet.google.com/agr-ient-001",
+      scheduledDate: "2026-04-27",
+      scheduledTime: "17:00",
+      scheduledAtEpochMs: Date.now() + 345600000,
+      hostName: "Guru Ji Admin",
+      hostUid: ADMIN_UID,
+      notifyStudents: false,
+      published: true,
+      zoneId: "agri_entrepreneurship",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Invalid meeting zoneId rejected; regular user cannot create or reassign meetings
+  await assertFails(
+    adminDb.collection("meetings").doc("meet_bad_zone").set({
+      title: "Invalid Zone Meet",
+      subject: "Test",
+      description: "",
+      meetUrl: "https://meet.google.com/bad-zone-001",
+      scheduledDate: "2026-04-28",
+      scheduledTime: "15:00",
+      scheduledAtEpochMs: Date.now() + 400000000,
+      hostName: "Guru Ji Admin",
+      hostUid: ADMIN_UID,
+      notifyStudents: false,
+      published: true,
+      zoneId: "invalid_zone",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    userADb.collection("meetings").doc("meet_student_unauthorized").set({
+      title: "Unauthorized Meet",
+      subject: "Test",
+      description: "",
+      meetUrl: "https://meet.google.com/una-utho-001",
+      scheduledDate: "2026-04-28",
+      scheduledTime: "15:00",
+      scheduledAtEpochMs: Date.now() + 400000000,
+      hostName: "Alice",
+      hostUid: STUDENT_UID,
+      notifyStudents: false,
+      published: true,
+      zoneId: "student",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    userADb.collection("meetings").doc("legacy_meet_unassigned").update({
+      zoneId: "student",
+      updatedAt: pastTime(2000),
+    })
+  );
+
+  // Zone-scoped Meeting query returns strictly meetings matching that zoneId
+  const wfMeetsSnap = await assertSucceeds(
+    guestDb
+      .collection("meetings")
+      .where("published", "==", true)
+      .where("zoneId", "==", "women_farmer")
+      .get()
+  );
+  if (wfMeetsSnap.size !== 1 || wfMeetsSnap.docs[0].id !== "meet_women_1") {
+    throw new Error(`Expected strictly 1 women_farmer meeting, got ${wfMeetsSnap.size}`);
+  }
+
+  // Admin can safely assign a canonical zoneId to a legacy untagged meeting
+  await assertSucceeds(
+    adminDb.collection("meetings").doc("legacy_meet_unassigned").update({
+      zoneId: "skill",
+      updatedAt: pastTime(1800),
+    })
+  );
+
+  // 2. Authenticated users create zone-isolated Community Posts across zones
+  await assertSucceeds(
+    userADb.collection("communityPosts").doc("post_student_1").set({
+      authorId: STUDENT_UID,
+      authorName: "Alice Sen",
+      collegeGroup: "B.Sc. Agriculture — Student Circle",
+      topic: "EXAM_PREP",
+      board: "GENERAL",
+      zoneId: "student",
+      title: "Soil Science Revision Mnemonics",
+      body: "Sharing my quick notes for ICAR JRF soil horizons and clay minerals.",
+      status: "ACTIVE",
+      helpfulCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userBDb.collection("communityPosts").doc("post_farmer_1").set({
+      authorId: FARMER_UID,
+      authorName: "Rahul Das",
+      collegeGroup: "Kisan Discussion Circle",
+      topic: "FARM_TALK",
+      board: "GENERAL",
+      zoneId: "farmer",
+      title: "Boro Paddy Water Management Tip",
+      body: "Alternate wetting and drying saved 20% irrigation fuel in Memari.",
+      status: "ACTIVE",
+      helpfulCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userADb.collection("communityPosts").doc("post_women_1").set({
+      authorId: STUDENT_UID,
+      authorName: "Alice Sen",
+      collegeGroup: "Women Farmer Circle",
+      topic: "FARM_TALK",
+      board: "WOMEN_FARMER",
+      category: "AGRI_BUSINESS",
+      zoneId: "women_farmer",
+      title: "SHG Bookkeeping Format",
+      body: "How our village women SHG tracks monthly thrift and internal lending.",
+      status: "ACTIVE",
+      helpfulCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userBDb.collection("communityPosts").doc("post_skill_1").set({
+      authorId: FARMER_UID,
+      authorName: "Rahul Das",
+      collegeGroup: "Skill Zone — Training Circle",
+      topic: "DOUBT",
+      board: "GENERAL",
+      zoneId: "skill",
+      title: "Soil Testing Kit Calibration Question",
+      body: "Which buffer solution is best for verifying portable pH meters?",
+      status: "ACTIVE",
+      helpfulCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    userADb.collection("communityPosts").doc("post_ae_1").set({
+      authorId: STUDENT_UID,
+      authorName: "Alice Sen",
+      collegeGroup: "Agri-Startup & FPO Circle",
+      topic: "NOTES_SHARE",
+      board: "GENERAL",
+      zoneId: "agri_entrepreneurship",
+      title: "FSSAI Basic Registration Checklist for Honey Brand",
+      body: "Sharing exact documents required for small-scale rural honey packaging.",
+      status: "ACTIVE",
+      helpfulCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Conflicting board WOMEN_FARMER + zoneId student MUST FAIL
+  await assertFails(
+    userADb.collection("communityPosts").doc("post_conflict").set({
+      authorId: STUDENT_UID,
+      authorName: "Alice Sen",
+      collegeGroup: "Women Farmer Circle",
+      topic: "FARM_TALK",
+      board: "WOMEN_FARMER",
+      zoneId: "student",
+      title: "Conflicting Zone",
+      body: "WOMEN_FARMER board must only accept women_farmer zoneId.",
+      status: "ACTIVE",
+      helpfulCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Regular author CANNOT mutate zoneId on update (student -> farmer blocked)
+  await assertFails(
+    userADb.collection("communityPosts").doc("post_student_1").update({
+      zoneId: "farmer",
+      updatedAt: pastTime(1500),
+    })
+  );
+  // Regular author CAN still edit title/body normally
+  await assertSucceeds(
+    userADb.collection("communityPosts").doc("post_student_1").update({
+      title: "Soil Science Revision Mnemonics (Updated)",
+      updatedAt: pastTime(1400),
+    })
+  );
+
+  // Zone-scoped Community query returns strictly matching zone posts (zero cross-zone leak)
+  const stuPostsSnap = await assertSucceeds(
+    guestDb
+      .collection("communityPosts")
+      .where("status", "==", "ACTIVE")
+      .where("zoneId", "==", "student")
+      .get()
+  );
+  if (stuPostsSnap.size !== 1 || stuPostsSnap.docs[0].id !== "post_student_1") {
+    throw new Error(`Expected strictly 1 student community post, got ${stuPostsSnap.size}`);
+  }
+  const aePostsSnap = await assertSucceeds(
+    guestDb
+      .collection("communityPosts")
+      .where("status", "==", "ACTIVE")
+      .where("zoneId", "==", "agri_entrepreneurship")
+      .get()
+  );
+  if (aePostsSnap.size !== 1 || aePostsSnap.docs[0].id !== "post_ae_1") {
+    throw new Error(`Expected strictly 1 agri_entrepreneurship community post, got ${aePostsSnap.size}`);
+  }
+
+  // Non-admin CANNOT assign zoneId to legacy unassigned post; Admin CAN assign zoneId cleanly
+  await assertFails(
+    userBDb.collection("communityPosts").doc("legacy_post_unassigned").update({
+      zoneId: "farmer",
+      updatedAt: pastTime(1200),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("communityPosts").doc("legacy_post_unassigned").update({
+      zoneId: "farmer",
+      updatedAt: pastTime(1000),
+    })
+  );
+});
+
+
 
 
 

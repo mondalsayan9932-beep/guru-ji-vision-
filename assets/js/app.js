@@ -64,6 +64,13 @@ import {
   mountHomePromoBannerController,
   normalizeHomePromoBanner
 } from "./iywf-banner.js";
+import {
+  buildZoneMoneyBackupPayload,
+  getCommonZoneMeta,
+  isDedicatedZoneFinancialLedger,
+  normalizeCommonZoneId,
+  resolveCommonZoneContext
+} from "./common-zone-utils.js";
 import { renderFarmerFinanceView } from "./farmer-finance-ui-core.js";
 import {
   bindFarmerFinanceEvents,
@@ -222,14 +229,20 @@ const state = {
   marketFilterDistrict: "ALL",
   marketFilterMandi: "ALL",
 
-  // Private Owner-Only Student & Farmer Financial Profiles (Strictly Separated & Cleared on Logout!)
+  // Private Owner-Only Zone-Isolated Financial Ledgers (All 5 Zones Strictly Separated & Cleared on Logout!)
+  activeCommonZone: "", // "student" | "farmer" | "women_farmer" | "skill" | "agri_entrepreneurship"
   studentOpeningBalance: 0,
   studentMoneyTransactions: [],
   studentMoneyBudgets: [],
   farmerOpeningBalance: 0,
   farmerMoneyTransactions: [],
   farmerMoneyBudgets: [],
-  moneyLedgerScope: "", // "STUDENT" or "FARMER" (resolved against allowed financial profiles)
+  zoneOpeningBalance: 0,
+  zoneMoneyTransactions: [],
+  zoneMoneyBudgets: [],
+  zoneMeetings: [],
+  zoneCommunityPosts: [],
+  moneyLedgerScope: "", // Legacy alias kept in sync for backward compatibility
   moneyRequestedUnauthorizedProfile: "",
   moneyMigrationInfo: null,
   moneyFilter: "ALL",
@@ -367,19 +380,85 @@ async function withBusySubmit(form, task) {
   }
 }
 
-function openingBalanceKey(uid, profileType) {
-  const profile = normalizeProfileType(profileType) || "student";
-  return `gjv_opening_bal_${uid}_${profile}`;
+function openingBalanceKey(uid, zoneOrProfile) {
+  const key = normalizeCommonZoneId(zoneOrProfile) || normalizeProfileType(zoneOrProfile) || "student";
+  return `gjv_opening_bal_${uid}_${key}`;
 }
 
-function loadOpeningBalanceForUid(uid, profileType) {
+function loadOpeningBalanceForUid(uid, zoneOrProfile) {
   if (!uid) return 0;
-  const val = parseFloat(localStorage.getItem(openingBalanceKey(uid, profileType)));
+  const val = parseFloat(localStorage.getItem(openingBalanceKey(uid, zoneOrProfile)));
   return Number.isFinite(val) ? val : 0;
+}
+
+function getActiveCommonZoneId() {
+  return resolveCommonZoneContext({
+    explicitZone: state.activeCommonZone,
+    lastZone: state.lastZone,
+    userProfile: state.userProfile
+  });
 }
 
 function getActiveFinancialProfileFromState() {
   return resolveActiveFinancialProfile(state.moneyLedgerScope, state.userProfile);
+}
+
+function syncActiveCommonZoneSubscriptions() {
+  const zId = getActiveCommonZoneId();
+  state.activeCommonZone = zId;
+
+  if (state.user?.uid) {
+    if (isDedicatedZoneFinancialLedger(zId)) {
+      state.zoneOpeningBalance = loadOpeningBalanceForUid(state.user.uid, zId);
+    }
+    firebaseService.subscribeZoneFinancialLedger({
+      uid: state.user.uid,
+      zoneId: zId,
+      onUpdate: handleCollectionUpdate
+    });
+  } else {
+    state.zoneMoneyTransactions = [];
+    state.zoneMoneyBudgets = [];
+    state.zoneOpeningBalance = 0;
+  }
+
+  firebaseService.subscribeZoneMeetings({
+    zoneId: zId,
+    isAuthorizedMeetingHost: Boolean(state.isAdmin || state.facultyIdentity?.canHostMeetings),
+    onUpdate: handleCollectionUpdate
+  });
+
+  firebaseService.subscribeZoneCommunityPosts({
+    zoneId: zId,
+    isAdmin: Boolean(state.isAdmin),
+    onUpdate: handleCollectionUpdate
+  });
+}
+
+function switchActiveCommonZone(nextZoneRaw, shouldRender = true) {
+  const zId = normalizeCommonZoneId(nextZoneRaw);
+  if (!zId) return;
+  const changed = state.activeCommonZone !== zId;
+  state.activeCommonZone = zId;
+  state.lastZone = getCommonZoneMeta(zId).route;
+  if (zId === "student" || zId === "farmer") {
+    state.moneyLedgerScope = profileTypeToLedgerScope(zId);
+  }
+  if (changed) {
+    // Immediately clear stale zone slices before loading the new zone's isolated data
+    state.zoneMoneyTransactions = [];
+    state.zoneMoneyBudgets = [];
+    state.zoneOpeningBalance = state.user?.uid && isDedicatedZoneFinancialLedger(zId)
+      ? loadOpeningBalanceForUid(state.user.uid, zId)
+      : 0;
+    state.zoneMeetings = [];
+    state.zoneCommunityPosts = [];
+    state.moneyFilter = "ALL";
+    state.communityCircle = "ALL";
+    state.moneyRequestedUnauthorizedProfile = "";
+  }
+  syncActiveCommonZoneSubscriptions();
+  if (shouldRender) renderActiveView();
 }
 
 function syncUserFinancialProfiles(user, profile) {
@@ -404,8 +483,13 @@ function syncUserFinancialProfiles(user, profile) {
     onUpdate: handleCollectionUpdate
   });
 
+  syncActiveCommonZoneSubscriptions();
+
   firebaseService.migrateLegacyMoneyRecords(user.uid, profile).then((info) => {
-    if (info && (info.migratedStudentTx > 0 || info.migratedFarmerTx > 0 || info.migratedBudgets > 0)) {
+    if (
+      info &&
+      (info.migratedStudentTx > 0 || info.migratedFarmerTx > 0 || info.migratedBudgets > 0 || (info.ambiguousLegacyRecords?.length || 0) > 0)
+    ) {
       state.moneyMigrationInfo = info;
       if (state.route === "money") scheduleActiveViewRender();
     }
@@ -427,13 +511,16 @@ function clearPrivateStateOnLogout() {
     matchedByAccountLink: false
   };
 
-  // Strictly purge ALL private Student & Farmer financial & consultation state from memory
+  // Strictly purge ALL private zone financial & consultation state from memory
   state.studentOpeningBalance = 0;
   state.studentMoneyTransactions = [];
   state.studentMoneyBudgets = [];
   state.farmerOpeningBalance = 0;
   state.farmerMoneyTransactions = [];
   state.farmerMoneyBudgets = [];
+  state.zoneOpeningBalance = 0;
+  state.zoneMoneyTransactions = [];
+  state.zoneMoneyBudgets = [];
   state.moneyLedgerScope = "";
   state.moneyRequestedUnauthorizedProfile = "";
   state.moneyMigrationInfo = null;
@@ -608,14 +695,15 @@ const ROUTE_DATA_DEPS = {
   "farmer-finance": new Set(["firestoreMarketPrices", "agricultureSchemes"]),
   tools: new Set([]),
   ai: new Set(["appSettings", "studyMaterials"]),
-  community: new Set(["communityPosts", "careerOpportunities"]),
+  community: new Set(["communityPosts", "zoneCommunityPosts", "careerOpportunities"]),
   "career-guidance": new Set(["professors", "studentDoubtThreads", "professorDoubtThreads"]),
   "farmer-advisor": new Set(["professors", "studentDoubtThreads", "professorDoubtThreads"]),
   professor: new Set(["professors", "professorDoubtThreads", "studentDoubtThreads"]),
-  meeting: new Set(["meetings"]),
+  meeting: new Set(["meetings", "zoneMeetings"]),
   money: new Set([
     "studentMoneyTransactions", "studentMoneyBudgets", "studentOpeningBalance",
     "farmerMoneyTransactions", "farmerMoneyBudgets", "farmerOpeningBalance",
+    "zoneMoneyTransactions", "zoneMoneyBudgets", "zoneOpeningBalance",
     "userProfile"
   ]),
   doubt: new Set(["studentDoubtThreads", "professorDoubtThreads", "activeDoubtMessages"]),
@@ -900,8 +988,13 @@ function navigateTo(route, updateHash = true) {
     state.lastZone = "";
   } else if (PRIMARY_ZONE_ROUTES.has(cleanRoute)) {
     state.lastZone = cleanRoute;
+    const zId = normalizeCommonZoneId(cleanRoute);
+    if (zId) state.activeCommonZone = zId;
   }
   state.route = cleanRoute;
+  if (cleanRoute === "money" || cleanRoute === "meeting" || cleanRoute === "community") {
+    syncActiveCommonZoneSubscriptions();
+  }
   if (updateHash && typeof window !== "undefined") {
     const nextHash = cleanRoute === "home" ? "" : `#${cleanRoute}`;
     if (window.location.hash !== nextHash) {
@@ -1187,6 +1280,12 @@ function handleCollectionUpdate(key, data, isLivePublic = false) {
   } else if (key === "farmerOpeningBalance") {
     nextVal = Number(data) || 0;
     if (state.user) localStorage.setItem(openingBalanceKey(state.user.uid, "farmer"), String(nextVal));
+  } else if (key === "zoneOpeningBalance") {
+    nextVal = Number(data) || 0;
+    const zId = getActiveCommonZoneId();
+    if (state.user && isDedicatedZoneFinancialLedger(zId)) {
+      localStorage.setItem(openingBalanceKey(state.user.uid, zId), String(nextVal));
+    }
   } else {
     nextVal = data;
   }
@@ -1509,21 +1608,24 @@ function bindGlobalEvents() {
     if (e.target.id === "cancelMoneyEditBtn") {
       document.getElementById("moneyTxForm")?.reset();
       document.getElementById("moneyEditId").value = "";
-      document.getElementById("moneyTxFormHeading").textContent = state.moneyLedgerScope === "FARMER" ? "Add Farm Income / Expense" : "Add Income / Expense";
+      const zMeta = getCommonZoneMeta(getActiveCommonZoneId());
+      document.getElementById("moneyTxFormHeading").textContent = `Add ${zMeta.shortEn} Income / Expense`;
       e.target.classList.add("hidden");
       return;
     }
     if (e.target.id === "cancelGoalEditBtn") {
       document.getElementById("moneyGoalForm")?.reset();
       document.getElementById("goalEditId").value = "";
-      document.getElementById("goalFormHeading").textContent = "Monthly Budgets & Savings Goals";
+      const zMeta = getCommonZoneMeta(getActiveCommonZoneId());
+      document.getElementById("goalFormHeading").textContent = `${zMeta.shortEn} Budgets & Savings Goals`;
       e.target.classList.add("hidden");
       return;
     }
     if (e.target.id === "cancelMeetingEditBtn") {
       document.getElementById("meetingForm")?.reset();
       document.getElementById("meetingEditId").value = "";
-      document.getElementById("meetingFormHeading").textContent = "Schedule Google Meet Session (Host Controls)";
+      const zMeta = getCommonZoneMeta(getActiveCommonZoneId());
+      document.getElementById("meetingFormHeading").textContent = `Schedule ${zMeta.shortEn} Google Meet Session (Host Controls)`;
       e.target.classList.add("hidden");
       return;
     }
@@ -1584,9 +1686,9 @@ function bindGlobalEvents() {
       "[data-student-sub]", "[data-student-sem]", "[data-student-cat]", "[data-student-jump-sem]", "[data-read-material]", "[data-quiz-q]",
       "[data-load-crop-tool]", "[data-apply-crop-preset]", "[data-edit-fq]", "[data-del-fq]",
       "[data-ai-prompt]",
-      "[data-comm-sub]", "[data-comm-topic]", "[data-comm-circle]", "[data-career-cat]", "[data-upvote-post]", "[data-report-post]", "[data-edit-post]", "[data-del-post]",
-      "[data-money-scope]", "[data-money-type]", "[data-money-filter]", "[data-edit-tx]", "[data-del-tx]", "[data-edit-goal]", "[data-del-goal]",
-      "[data-copy-meeting-url]", "[data-share-meeting]", "[data-edit-meeting]", "[data-del-meeting]",
+      "[data-comm-sub]", "[data-comm-topic]", "[data-comm-circle]", "[data-community-zone]", "[data-career-cat]", "[data-upvote-post]", "[data-report-post]", "[data-edit-post]", "[data-del-post]",
+      "[data-money-scope]", "[data-money-zone]", "[data-money-type]", "[data-money-filter]", "[data-edit-tx]", "[data-del-tx]", "[data-edit-goal]", "[data-del-goal]",
+      "[data-meeting-zone]", "[data-copy-meeting-url]", "[data-share-meeting]", "[data-edit-meeting]", "[data-del-meeting]",
       "[data-start-career-prof]", "[data-open-student-thread]", "[data-open-prof-thread]", "[data-prof-filter]", "[data-pick-fa-topic]", "[data-del-doubt-msg]", "[data-retry-email]",
       "[data-admin-sub]", "[data-edit-mat]", "[data-del-mat]", "[data-edit-quiz]", "[data-del-quiz]", "[data-edit-notice]", "[data-del-notice]",
       "[data-edit-mp]", "[data-del-mp]", "[data-edit-career]", "[data-del-career]", "[data-edit-prof]", "[data-del-prof]",
@@ -1597,12 +1699,27 @@ function bindGlobalEvents() {
     const target = e.target.closest(selector);
     if (!target) return;
 
-    // Navigation (supports deep-link entry from all 4 primary Zones into shared/existing modules)
+    // Navigation (supports deep-link entry from all 5 primary Zones with strict zone isolation)
     if (target.dataset.nav) {
       if (target.dataset.fromZone) {
         state.lastZone = target.dataset.fromZone;
       } else if (!PRIMARY_ZONE_ROUTES.has(target.dataset.nav)) {
         state.lastZone = "";
+      }
+      const explicitCommonZone = normalizeCommonZoneId(
+        target.dataset.commonZone || target.dataset.fromZone || (PRIMARY_ZONE_ROUTES.has(target.dataset.nav) ? target.dataset.nav : "")
+      );
+      if (explicitCommonZone) {
+        if (state.activeCommonZone !== explicitCommonZone) {
+          state.zoneMoneyTransactions = [];
+          state.zoneMoneyBudgets = [];
+          state.zoneOpeningBalance = 0;
+          state.zoneMeetings = [];
+          state.zoneCommunityPosts = [];
+          state.moneyFilter = "ALL";
+          state.communityCircle = "ALL";
+        }
+        state.activeCommonZone = explicitCommonZone;
       }
       if (target.dataset.openStudentSub) {
         state.studentSubTab = target.dataset.openStudentSub;
@@ -1621,13 +1738,10 @@ function bindGlobalEvents() {
         state.skillZone.subTab = "programs";
         state.skillZone.category = target.dataset.openSkillCat;
       }
-      if (target.dataset.openMoneyScope) {
-        const resolved = resolveActiveFinancialProfile(target.dataset.openMoneyScope, state.userProfile);
-        state.moneyLedgerScope = profileTypeToLedgerScope(resolved.activeProfile);
-        state.moneyRequestedUnauthorizedProfile = resolved.deniedRequestedProfile;
-      } else if (target.dataset.nav === "money") {
-        const resolved = resolveActiveFinancialProfile(state.moneyLedgerScope, state.userProfile);
-        state.moneyLedgerScope = profileTypeToLedgerScope(resolved.activeProfile);
+      if (target.dataset.openMoneyScope && !target.dataset.commonZone) {
+        const zFromScope = normalizeCommonZoneId(target.dataset.openMoneyScope);
+        if (zFromScope) state.activeCommonZone = zFromScope;
+        state.moneyLedgerScope = target.dataset.openMoneyScope;
         state.moneyRequestedUnauthorizedProfile = "";
       }
       if (target.dataset.openCommSub) {
@@ -1809,18 +1923,53 @@ function bindGlobalEvents() {
           return;
         case "save-opening-balance": {
           if (!state.user) return;
-          const { activeProfile } = getActiveFinancialProfileFromState();
+          const activeZoneId = getActiveCommonZoneId();
+          const zMeta = getCommonZoneMeta(activeZoneId);
           const val = Math.max(0, parseFloat(document.getElementById("openingBalanceInput")?.value) || 0);
           try {
-            await firebaseService.saveOpeningBalance(state.user.uid, activeProfile, val);
-            if (activeProfile === "farmer") state.farmerOpeningBalance = val;
-            else state.studentOpeningBalance = val;
-            localStorage.setItem(openingBalanceKey(state.user.uid, activeProfile), String(val));
-            showToast(`${activeProfile === "farmer" ? "Farmer" : "Student"} opening balance saved privately.`);
+            await firebaseService.saveOpeningBalance(state.user.uid, activeZoneId, val);
+            if (isDedicatedZoneFinancialLedger(activeZoneId)) {
+              state.zoneOpeningBalance = val;
+            } else if (activeZoneId === "farmer") {
+              state.farmerOpeningBalance = val;
+            } else {
+              state.studentOpeningBalance = val;
+            }
+            localStorage.setItem(openingBalanceKey(state.user.uid, activeZoneId), String(val));
+            showToast(`${zMeta.shortEn} opening balance saved privately.`);
             renderActiveView();
           } catch (err) {
             showToast(err.message || "Failed to save opening balance.", true);
           }
+          return;
+        }
+        case "download-money-backup": {
+          if (!state.user) return;
+          const activeZoneId = getActiveCommonZoneId();
+          const isDed = isDedicatedZoneFinancialLedger(activeZoneId);
+          const payload = buildZoneMoneyBackupPayload({
+            uid: state.user.uid,
+            zoneId: activeZoneId,
+            openingBalance: isDed
+              ? state.zoneOpeningBalance
+              : (activeZoneId === "farmer" ? state.farmerOpeningBalance : state.studentOpeningBalance),
+            transactions: isDed
+              ? state.zoneMoneyTransactions
+              : (activeZoneId === "farmer" ? state.farmerMoneyTransactions : state.studentMoneyTransactions),
+            budgets: isDed
+              ? state.zoneMoneyBudgets
+              : (activeZoneId === "farmer" ? state.farmerMoneyBudgets : state.studentMoneyBudgets)
+          });
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `guruji-vision-money-${activeZoneId}-backup-${new Date().toISOString().slice(0, 10)}.json`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showToast(`Backup downloaded for ${getCommonZoneMeta(activeZoneId).titleEn}.`);
           return;
         }
         case "enable-dual-financial-profile": {
@@ -1829,10 +1978,11 @@ function bindGlobalEvents() {
           try {
             const updatedProfiles = await firebaseService.updateFinancialProfiles(state.user.uid, ["student", "farmer"]);
             state.userProfile = { ...(state.userProfile || {}), financialProfiles: updatedProfiles };
+            state.activeCommonZone = targetProfile;
             state.moneyLedgerScope = profileTypeToLedgerScope(targetProfile);
             state.moneyRequestedUnauthorizedProfile = "";
             syncUserFinancialProfiles(state.user, state.userProfile);
-            showToast("Separate Student & Farmer financial profiles enabled! Records stay 100% isolated.");
+            showToast("Isolated Student & Farmer financial ledgers activated! Records stay 100% separated.");
             renderActiveView();
           } catch (err) {
             showToast(err.message || "Could not enable separate financial profile.", true);
@@ -2019,37 +2169,53 @@ function bindGlobalEvents() {
       return;
     }
 
-    // Money & Farm Manager (Strictly Separated Student & Farmer Financial Profiles)
+    // Zone-Isolated Common Services Switchers (Money, Meeting, Community)
+    if (target.dataset.communityZone) {
+      switchActiveCommonZone(target.dataset.communityZone, true);
+      return;
+    }
+    if (target.dataset.meetingZone) {
+      switchActiveCommonZone(target.dataset.meetingZone, true);
+      return;
+    }
+    if (target.dataset.moneyZone) {
+      switchActiveCommonZone(target.dataset.moneyZone, true);
+      return;
+    }
+
+    // Money Management (Strictly Separated Across All 5 Zones)
     if (target.dataset.moneyScope) {
-      const resolved = resolveActiveFinancialProfile(target.dataset.moneyScope, state.userProfile);
-      state.moneyLedgerScope = profileTypeToLedgerScope(resolved.activeProfile);
-      state.moneyRequestedUnauthorizedProfile = resolved.deniedRequestedProfile;
-      state.moneyFilter = "ALL";
-      renderActiveView();
+      switchActiveCommonZone(target.dataset.moneyScope, true);
       return;
     }
     if (target.dataset.moneyType) { state.moneyFormType = target.dataset.moneyType; renderActiveView(); return; }
     if (target.dataset.moneyFilter) { state.moneyFilter = target.dataset.moneyFilter; renderActiveView(); return; }
     if (target.dataset.editTx) {
-      const { activeProfile } = getActiveFinancialProfileFromState();
-      const txList = activeProfile === "farmer" ? state.farmerMoneyTransactions : state.studentMoneyTransactions;
+      const activeZoneId = normalizeCommonZoneId(target.dataset.txZone) || getActiveCommonZoneId();
+      const isDed = isDedicatedZoneFinancialLedger(activeZoneId);
+      const txList = isDed
+        ? state.zoneMoneyTransactions
+        : (activeZoneId === "farmer" ? state.farmerMoneyTransactions : state.studentMoneyTransactions);
       const tx = txList.find((x) => x.id === target.dataset.editTx);
       if (tx) {
         state.moneyFormType = tx.type === "INCOME" ? "INCOME" : "EXPENSE";
-        state.moneyLedgerScope = profileTypeToLedgerScope(activeProfile);
+        state.activeCommonZone = activeZoneId;
         renderActiveView();
+        const zMeta = getCommonZoneMeta(activeZoneId);
         document.getElementById("moneyEditId").value = tx.id;
         document.getElementById("moneyTitle").value = tx.title || "";
         document.getElementById("moneyAmount").value = String(tx.amount || "");
         document.getElementById("moneyDate").value = tx.dateLabel || new Date().toISOString().slice(0, 10);
         const catSel = document.getElementById("moneyCategory");
-        if (catSel) catSel.value = tx.category || (activeProfile === "farmer" ? "OTHER_FARM" : "OTHER");
+        if (catSel && tx.category) catSel.value = tx.category;
         const sw = document.getElementById("moneySharedWith");
-        if (sw) sw.value = activeProfile === "student" ? (tx.sharedWith || "") : "";
+        if (sw) sw.value = activeZoneId === "student" ? (tx.sharedWith || "") : "";
         const ct = document.getElementById("moneyCropTag");
-        if (ct) ct.value = activeProfile === "farmer" ? (tx.cropTag || "") : "";
+        if (ct) ct.value = activeZoneId === "farmer" ? (tx.cropTag || "") : "";
+        const zt = document.getElementById("moneyZoneTag");
+        if (zt) zt.value = isDed ? (tx.tag || "") : "";
         document.getElementById("moneyNote").value = tx.note || "";
-        document.getElementById("moneyTxFormHeading").textContent = activeProfile === "farmer" ? "Edit Farmer Entry" : "Edit Student Entry";
+        document.getElementById("moneyTxFormHeading").textContent = `Edit ${zMeta.shortEn} Entry`;
         document.getElementById("cancelMoneyEditBtn")?.classList.remove("hidden");
         document.getElementById("moneyTxForm")?.scrollIntoView({ behavior: "smooth", block: "center" });
       }
@@ -2057,9 +2223,9 @@ function bindGlobalEvents() {
     }
     if (target.dataset.delTx) {
       if (!state.user || !confirm("Delete this financial transaction?")) return;
-      const { activeProfile } = getActiveFinancialProfileFromState();
+      const activeZoneId = normalizeCommonZoneId(target.dataset.txZone) || getActiveCommonZoneId();
       try {
-        await firebaseService.deleteMoneyTransaction(state.user.uid, activeProfile, target.dataset.delTx);
+        await firebaseService.deleteMoneyTransaction(state.user.uid, activeZoneId, target.dataset.delTx);
         showToast("Transaction deleted.");
       } catch (err) {
         showToast(err.message || "Delete failed.", true);
@@ -2067,8 +2233,11 @@ function bindGlobalEvents() {
       return;
     }
     if (target.dataset.editGoal) {
-      const { activeProfile } = getActiveFinancialProfileFromState();
-      const goalList = activeProfile === "farmer" ? state.farmerMoneyBudgets : state.studentMoneyBudgets;
+      const activeZoneId = normalizeCommonZoneId(target.dataset.goalZone) || getActiveCommonZoneId();
+      const isDed = isDedicatedZoneFinancialLedger(activeZoneId);
+      const goalList = isDed
+        ? state.zoneMoneyBudgets
+        : (activeZoneId === "farmer" ? state.farmerMoneyBudgets : state.studentMoneyBudgets);
       const g = goalList.find((x) => x.id === target.dataset.editGoal);
       if (g) {
         document.getElementById("goalEditId").value = g.id;
@@ -2077,7 +2246,7 @@ function bindGlobalEvents() {
         document.getElementById("goalMonth").value = g.monthKey || new Date().toISOString().slice(0, 7);
         document.getElementById("goalTarget").value = String(g.targetAmount || "");
         document.getElementById("goalSaved").value = String(g.savedAmount || 0);
-        document.getElementById("goalFormHeading").textContent = "Edit Budget / Savings Goal";
+        document.getElementById("goalFormHeading").textContent = `Edit ${getCommonZoneMeta(activeZoneId).shortEn} Budget / Goal`;
         document.getElementById("cancelGoalEditBtn")?.classList.remove("hidden");
         document.getElementById("moneyGoalForm")?.scrollIntoView({ behavior: "smooth", block: "center" });
       }
@@ -2085,9 +2254,9 @@ function bindGlobalEvents() {
     }
     if (target.dataset.delGoal) {
       if (!state.user || !confirm("Delete this budget/goal?")) return;
-      const { activeProfile } = getActiveFinancialProfileFromState();
+      const activeZoneId = normalizeCommonZoneId(target.dataset.goalZone) || getActiveCommonZoneId();
       try {
-        await firebaseService.deleteFinancialGoal(state.user.uid, activeProfile, target.dataset.delGoal);
+        await firebaseService.deleteFinancialGoal(state.user.uid, activeZoneId, target.dataset.delGoal);
         showToast("Budget/goal deleted.");
       } catch (err) {
         showToast(err.message || "Delete failed.", true);
@@ -2142,11 +2311,13 @@ function bindGlobalEvents() {
       return;
     }
     if (target.dataset.editMeeting) {
-      const m = state.meetings.find((x) => x.id === target.dataset.editMeeting);
+      const m = [...(state.zoneMeetings || []), ...(state.meetings || [])].find((x) => x.id === target.dataset.editMeeting);
       if (m) {
         document.getElementById("meetingEditId").value = m.id;
         document.getElementById("meetTitle").value = m.title;
         document.getElementById("meetSubject").value = m.subject;
+        const zSel = document.getElementById("meetZone");
+        if (zSel && m.zoneId) zSel.value = m.zoneId;
         document.getElementById("meetUrl").value = m.meetUrl;
         document.getElementById("meetDate").value = m.scheduledDate;
         document.getElementById("meetTime").value = m.scheduledTime;
@@ -2653,8 +2824,32 @@ function bindGlobalEvents() {
     }
   });
 
-  // Change Delegation (Select filters + Image/PDF Uploads)
+  // Change Delegation (Select filters + Legacy Zone Assignment + Image/PDF Uploads)
   document.addEventListener("change", async (e) => {
+    if (e.target.dataset?.assignMeetingZone) {
+      const meetingId = e.target.dataset.assignMeetingZone;
+      const nextZone = e.target.value;
+      if (!nextZone) return;
+      try {
+        await firebaseService.assignMeetingZone(meetingId, nextZone);
+        showToast(`Meeting assigned to ${nextZone === "all" ? "All Zones" : getCommonZoneMeta(nextZone).titleEn}.`);
+      } catch (err) {
+        showToast(err.message || "Could not assign zone to meeting.", true);
+      }
+      return;
+    }
+    if (e.target.dataset?.adminAssignPostZone) {
+      const postId = e.target.dataset.adminAssignPostZone;
+      const nextZone = e.target.value;
+      if (!nextZone) return;
+      try {
+        await firebaseService.assignCommunityPostZone(postId, nextZone);
+        showToast(`Post assigned to ${getCommonZoneMeta(nextZone).titleEn}.`);
+      } catch (err) {
+        showToast(err.message || "Could not assign zone to post.", true);
+      }
+      return;
+    }
     const id = e.target.id;
     if (id === "marketStateSelect") {
       state.marketFilterState = e.target.value;
@@ -2788,44 +2983,49 @@ function bindGlobalEvents() {
         return;
       }
 
-      // Community Post (Create & Edit)
+      // Community Post (Zone-Isolated Create & Edit)
       if (form.id === "communityPostForm" && state.user) {
         await withBusySubmit(form, async () => {
           const editId = document.getElementById("cpEditId")?.value || "";
+          const activeZoneId = normalizeCommonZoneId(document.getElementById("cpZoneId")?.value) || getActiveCommonZoneId();
           await firebaseService.saveCommunityPost(
             state.user.uid,
-            state.userProfile?.displayName || state.user.displayName || "Student",
+            state.userProfile?.displayName || state.user.displayName || "Member",
             {
               topic: document.getElementById("cpTopic").value,
               collegeGroup: document.getElementById("cpGroup").value,
               title: document.getElementById("cpTitle").value,
-              body: document.getElementById("cpBody").value
+              body: document.getElementById("cpBody").value,
+              zoneId: activeZoneId,
+              board: activeZoneId === "women_farmer" ? "WOMEN_FARMER" : "GENERAL"
             },
             editId
           );
           form.reset();
           document.getElementById("cpEditId").value = "";
-          showToast(editId ? "Community post updated!" : "Community post published!");
+          showToast(editId ? "Community post updated!" : `Published to ${getCommonZoneMeta(activeZoneId).titleEn}!`);
         });
         return;
       }
 
-      // Private Money Transaction (Strictly Isolated Student vs Farmer Profile)
+      // Private Money Transaction (Strictly Isolated Across All 5 Zones)
       if (form.id === "moneyTxForm" && state.user) {
         await withBusySubmit(form, async () => {
           const editId = document.getElementById("moneyEditId")?.value || "";
-          const { activeProfile } = getActiveFinancialProfileFromState();
+          const activeZoneId = normalizeCommonZoneId(document.getElementById("moneyZoneId")?.value) || getActiveCommonZoneId();
+          const zMeta = getCommonZoneMeta(activeZoneId);
           await firebaseService.saveMoneyTransaction(
             state.user.uid,
-            activeProfile,
+            activeZoneId,
             {
               title: document.getElementById("moneyTitle").value,
               amount: document.getElementById("moneyAmount").value,
               type: state.moneyFormType,
               category: document.getElementById("moneyCategory").value,
               dateLabel: document.getElementById("moneyDate").value,
-              sharedWith: activeProfile === "student" ? (document.getElementById("moneySharedWith")?.value || "") : "",
-              cropTag: activeProfile === "farmer" ? (document.getElementById("moneyCropTag")?.value || "") : "",
+              sharedWith: activeZoneId === "student" ? (document.getElementById("moneySharedWith")?.value || "") : "",
+              cropTag: activeZoneId === "farmer" ? (document.getElementById("moneyCropTag")?.value || "") : "",
+              tag: isDedicatedZoneFinancialLedger(activeZoneId) ? (document.getElementById("moneyZoneTag")?.value || "") : "",
               note: document.getElementById("moneyNote").value
             },
             editId
@@ -2834,21 +3034,22 @@ function bindGlobalEvents() {
           document.getElementById("moneyEditId").value = "";
           showToast(
             editId
-              ? `${activeProfile === "farmer" ? "Farmer" : "Student"} financial entry updated!`
-              : `Saved privately to your ${activeProfile === "farmer" ? "Farmer" : "Student"} Financial Profile.`
+              ? `${zMeta.shortEn} financial entry updated!`
+              : `Saved privately to ${zMeta.titleEn} Money Management.`
           );
         });
         return;
       }
 
-      // Private Financial Goal (Strictly Isolated Student vs Farmer Profile)
+      // Private Financial Goal (Strictly Isolated Across All 5 Zones)
       if (form.id === "moneyGoalForm" && state.user) {
         await withBusySubmit(form, async () => {
           const editId = document.getElementById("goalEditId")?.value || "";
-          const { activeProfile } = getActiveFinancialProfileFromState();
+          const activeZoneId = normalizeCommonZoneId(document.getElementById("goalZoneId")?.value) || getActiveCommonZoneId();
+          const zMeta = getCommonZoneMeta(activeZoneId);
           await firebaseService.saveFinancialGoal(
             state.user.uid,
-            activeProfile,
+            activeZoneId,
             {
               name: document.getElementById("goalName").value,
               kind: document.getElementById("goalKind").value,
@@ -2862,17 +3063,19 @@ function bindGlobalEvents() {
           document.getElementById("goalEditId").value = "";
           showToast(
             editId
-              ? `${activeProfile === "farmer" ? "Farmer" : "Student"} budget / goal updated!`
-              : `Saved to your ${activeProfile === "farmer" ? "Farmer" : "Student"} Financial Profile!`
+              ? `${zMeta.shortEn} budget / goal updated!`
+              : `Saved privately to ${zMeta.titleEn}!`
           );
         });
         return;
       }
 
-      // Meeting Form
+      // Meeting Form (Zone-Isolated)
       if (form.id === "meetingForm" && state.user) {
         await withBusySubmit(form, async () => {
           const editId = document.getElementById("meetingEditId")?.value || "";
+          const activeZoneId = getActiveCommonZoneId();
+          const targetZone = document.getElementById("meetZone")?.value || activeZoneId;
           await firebaseService.saveMeeting(
             state.user.uid,
             state.facultyIdentity?.professorName || state.userProfile?.displayName || state.user.displayName || "Faculty",
@@ -2884,13 +3087,14 @@ function bindGlobalEvents() {
               scheduledTime: document.getElementById("meetTime").value,
               description: document.getElementById("meetDesc").value,
               notifyStudents: document.getElementById("meetNotify").checked,
+              zoneId: targetZone,
               published: true
             },
             editId
           );
           form.reset();
           document.getElementById("meetingEditId").value = "";
-          showToast("Google Meet session saved!");
+          showToast(`Google Meet session saved for ${targetZone === "all" ? "All Zones" : getCommonZoneMeta(targetZone).titleEn}!`);
         });
         return;
       }

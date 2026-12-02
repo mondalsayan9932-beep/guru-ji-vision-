@@ -17,12 +17,18 @@ import {
   buildScopedBudgetPayload,
   buildScopedTransactionPayload,
   classifyLegacyBudget,
-  classifyLegacyTransaction,
   getAllowedFinancialProfiles,
   getBudgetCollectionName,
   getTransactionCollectionName,
   normalizeProfileType
 } from "./money-profile-utils.js";
+import {
+  buildZoneFinancialBudgetPayload,
+  buildZoneFinancialTransactionPayload,
+  classifyLegacyMoneyTransactionStrict,
+  isDedicatedZoneFinancialLedger,
+  normalizeCommonZoneId
+} from "./common-zone-utils.js";
 import {
   buildMergedShopPayload,
   computeSyncUpsertPlan
@@ -58,6 +64,9 @@ class FirebaseService {
     this.lastPublicOnUpdate = null;
     this.privateSubKey = null;
     this.financialProfileSubKey = null;
+    this.activeZoneMoneySubKey = null;
+    this.activeZoneMeetingsSubKey = null;
+    this.activeZoneCommunitySubKey = null;
     this.migratedFinancialScopeKeys = new Set();
     this.profileSubUid = null;
     this.doubtSubKey = null;
@@ -466,6 +475,7 @@ class FirebaseService {
     }
     this.privateSubKey = null;
     this.financialProfileSubKey = null;
+    this.activeZoneMoneySubKey = null;
     this.migratedFinancialScopeKeys.clear();
     this.profileSubUid = null;
     this.doubtSubKey = null;
@@ -482,6 +492,9 @@ class FirebaseService {
     this.shgSubScopeKey = null;
     this.privateSubKey = null;
     this.financialProfileSubKey = null;
+    this.activeZoneMoneySubKey = null;
+    this.activeZoneMeetingsSubKey = null;
+    this.activeZoneCommunitySubKey = null;
     this.migratedFinancialScopeKeys.clear();
     this.profileSubUid = null;
     this.doubtSubKey = null;
@@ -1326,9 +1339,94 @@ class FirebaseService {
     }
   }
 
+  // --------------------------------------------------------------------------
+  // 2D. STRICTLY ZONE-ISOLATED FINANCIAL LEDGER SUBSCRIPTION
+  // For Women Farmer, Skill, and Agri-Entrepreneurship Zones:
+  // Uses users/{uid}/zoneFinancialTransactions & zoneFinancialBudgets filtered by zoneId.
+  // Clears stale state immediately whenever switching zones!
+  // --------------------------------------------------------------------------
+  subscribeZoneFinancialLedger({ uid, zoneId, onUpdate, onError }) {
+    const zId = normalizeCommonZoneId(zoneId);
+    if (!this.ready || !uid || !isDedicatedZoneFinancialLedger(zId)) {
+      this.setSub("zoneMoneyTransactions", null);
+      this.setSub("zoneMoneyBudgets", null);
+      this.activeZoneMoneySubKey = null;
+      if (onUpdate) {
+        onUpdate("zoneMoneyTransactions", []);
+        onUpdate("zoneMoneyBudgets", []);
+        onUpdate("zoneOpeningBalance", 0);
+      }
+      return;
+    }
+
+    const subKey = `${uid}|${zId}`;
+    if (
+      this.activeZoneMoneySubKey === subKey &&
+      this.activeUnsubs.has("zoneMoneyTransactions") &&
+      this.activeUnsubs.has("zoneMoneyBudgets")
+    ) {
+      return;
+    }
+
+    // Immediately clear stale data from any previously opened zone before attaching new listener
+    this.setSub("zoneMoneyTransactions", null);
+    this.setSub("zoneMoneyBudgets", null);
+    this.activeZoneMoneySubKey = subKey;
+    onUpdate("zoneMoneyTransactions", []);
+    onUpdate("zoneMoneyBudgets", []);
+    onUpdate("zoneOpeningBalance", 0);
+
+    const { collection, query, where, limit, onSnapshot } = this.mods.fsMod;
+
+    const txQ = query(
+      collection(this.db, "users", uid, "zoneFinancialTransactions"),
+      where("userId", "==", uid),
+      where("zoneId", "==", zId),
+      limit(400)
+    );
+    this.setSub("zoneMoneyTransactions", onSnapshot(
+      txQ,
+      (snap) => {
+        if (this.activeZoneMoneySubKey !== subKey) return;
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data(), createdAtMs: getTimestampMs(d.data().createdAt) }))
+          .filter((d) => d.userId === uid && d.zoneId === zId)
+          .sort((a, b) => (b.dateLabel || "").localeCompare(a.dateLabel || "") || b.createdAtMs - a.createdAtMs);
+        onUpdate("zoneMoneyTransactions", list);
+      },
+      (err) => {
+        if (onError) onError(err);
+      }
+    ));
+
+    const budgetQ = query(
+      collection(this.db, "users", uid, "zoneFinancialBudgets"),
+      where("userId", "==", uid),
+      where("zoneId", "==", zId),
+      limit(150)
+    );
+    this.setSub("zoneMoneyBudgets", onSnapshot(
+      budgetQ,
+      (snap) => {
+        if (this.activeZoneMoneySubKey !== subKey) return;
+        const all = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((d) => d.userId === uid && d.zoneId === zId);
+        const openingDocId = `opening_balance_${zId}`;
+        const openingDoc = all.find((d) => d.kind === "OPENING_BALANCE" || d.id === openingDocId);
+        const goals = all.filter((d) => d.kind !== "OPENING_BALANCE" && d.id !== openingDocId);
+        onUpdate("zoneMoneyBudgets", goals);
+        onUpdate("zoneOpeningBalance", openingDoc ? (Number(openingDoc.targetAmount) || 0) : 0);
+      },
+      (err) => {
+        if (onError) onError(err);
+      }
+    ));
+  }
+
   // Safe, idempotent, non-destructive classification & migration of legacy
   // users/{uid}/transactions and users/{uid}/budgets into isolated Student / Farmer profiles.
-  // NEVER deletes or modifies legacy documents!
+  // NEVER deletes or modifies legacy documents, and NEVER silently assigns ambiguous records!
   async migrateLegacyMoneyRecords(uid, userProfile) {
     if (!this.ready || !uid) return null;
     const allowedProfiles = getAllowedFinancialProfiles(userProfile);
@@ -1341,14 +1439,29 @@ class FirebaseService {
       migratedStudentTx: 0,
       migratedFarmerTx: 0,
       migratedBudgets: 0,
-      otherProfileLegacyCount: 0
+      otherProfileLegacyCount: 0,
+      ambiguousLegacyRecords: []
     };
 
     try {
       const legacyTxSnap = await getDocs(query(collection(this.db, "users", uid, "transactions"), limit(400)));
       for (const d of legacyTxSnap.docs) {
         const raw = d.data();
-        const targetProfile = classifyLegacyTransaction(raw, userProfile?.role);
+        const strict = classifyLegacyMoneyTransactionStrict(raw);
+        if (strict.confidence !== "EXACT" || !strict.zoneId) {
+          // Preserve untouched — NEVER silently assign ambiguous legacy records to an arbitrary zone
+          result.ambiguousLegacyRecords.push({
+            id: d.id,
+            collection: "transactions",
+            title: raw.title || "Untitled",
+            amount: raw.amount || 0,
+            category: raw.category || "",
+            reason: strict.reason
+          });
+          continue;
+        }
+        const targetProfile = normalizeProfileType(strict.zoneId);
+        if (!targetProfile) continue;
         if (!allowedProfiles.includes(targetProfile)) {
           result.otherProfileLegacyCount += 1;
           continue;
@@ -1375,6 +1488,19 @@ class FirebaseService {
       const legacyBudgetSnap = await getDocs(query(collection(this.db, "users", uid, "budgets"), limit(100)));
       for (const d of legacyBudgetSnap.docs) {
         const raw = d.data();
+        const explicitProfile = normalizeProfileType(raw.profileType || raw.ledgerScope || raw.zoneId);
+        if (!explicitProfile) {
+          // Preserve ambiguous legacy budgets untouched for manual review
+          result.ambiguousLegacyRecords.push({
+            id: d.id,
+            collection: "budgets",
+            title: raw.name || "Budget",
+            amount: raw.targetAmount || 0,
+            category: raw.kind || "",
+            reason: "Legacy budget without explicit ledgerScope/zoneId — preserved untouched for manual review."
+          });
+          continue;
+        }
         const targetProfile = classifyLegacyBudget({ id: d.id, ...raw }, userProfile?.role);
         if (!allowedProfiles.includes(targetProfile)) {
           result.otherProfileLegacyCount += 1;
@@ -1419,13 +1545,39 @@ class FirebaseService {
   }
 
   // --------------------------------------------------------------------------
-  // 3. PRIVATE STUDENT & FARMER FINANCIAL PROFILE CRUD (Strictly Isolated)
+  // 3. PRIVATE ZONE-WISE FINANCIAL LEDGER CRUD (All 5 Zones Strictly Isolated)
   // --------------------------------------------------------------------------
-  async saveMoneyTransaction(uid, profileType, tx, editId = "") {
+  async saveMoneyTransaction(uid, zoneOrProfile, tx, editId = "") {
     if (!this.ready || !uid) throw new Error("Sign in required to save personal financial entries.");
-    const profile = normalizeProfileType(profileType);
-    if (!profile) throw new Error("A valid financial profile ('student' or 'farmer') is required.");
+    const zId = normalizeCommonZoneId(zoneOrProfile);
+    if (!zId) throw new Error("A valid zoneId is required to save financial entries.");
     const { collection, doc, addDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
+
+    if (isDedicatedZoneFinancialLedger(zId)) {
+      if (editId) {
+        const fullPayload = buildZoneFinancialTransactionPayload({
+          uid,
+          zoneId: zId,
+          tx,
+          updatedAtValue: serverTimestamp()
+        });
+        const { userId: _u, zoneId: _z, ...mutableFields } = fullPayload;
+        await updateDoc(doc(this.db, "users", uid, "zoneFinancialTransactions", editId), mutableFields);
+      } else {
+        const createPayload = buildZoneFinancialTransactionPayload({
+          uid,
+          zoneId: zId,
+          tx,
+          createdAtValue: serverTimestamp(),
+          updatedAtValue: serverTimestamp()
+        });
+        await addDoc(collection(this.db, "users", uid, "zoneFinancialTransactions"), createPayload);
+      }
+      return;
+    }
+
+    const profile = normalizeProfileType(zId);
+    if (!profile) throw new Error("A valid financial profile ('student' or 'farmer') is required.");
     const colName = getTransactionCollectionName(profile);
 
     if (editId) {
@@ -1435,8 +1587,8 @@ class FirebaseService {
         tx,
         updatedAtValue: serverTimestamp()
       });
-      // Omit immutable ownership & profile fields on updateDoc (enforced by firestore.rules)
-      const { userId: _u, profileType: _p, ledgerScope: _l, migratedFromLegacyId: _m, ...mutableFields } = fullPayload;
+      // Omit immutable ownership, profile & zoneId fields on updateDoc (enforced by firestore.rules)
+      const { userId: _u, profileType: _p, ledgerScope: _l, zoneId: _z, migratedFromLegacyId: _m, ...mutableFields } = fullPayload;
       await updateDoc(doc(this.db, "users", uid, colName, editId), mutableFields);
     } else {
       const createPayload = buildScopedTransactionPayload({
@@ -1450,20 +1602,60 @@ class FirebaseService {
     }
   }
 
-  async deleteMoneyTransaction(uid, profileType, txId) {
+  async deleteMoneyTransaction(uid, zoneOrProfile, txId) {
     if (!this.ready || !uid) throw new Error("Sign in required.");
-    const profile = normalizeProfileType(profileType);
-    if (!profile) throw new Error("A valid financial profile ('student' or 'farmer') is required.");
+    const zId = normalizeCommonZoneId(zoneOrProfile);
+    if (!zId) throw new Error("A valid zoneId is required.");
     const { doc, deleteDoc } = this.mods.fsMod;
+    if (isDedicatedZoneFinancialLedger(zId)) {
+      await deleteDoc(doc(this.db, "users", uid, "zoneFinancialTransactions", txId));
+      return;
+    }
+    const profile = normalizeProfileType(zId);
+    if (!profile) throw new Error("A valid financial profile ('student' or 'farmer') is required.");
     await deleteDoc(doc(this.db, "users", uid, getTransactionCollectionName(profile), txId));
   }
 
-  async saveOpeningBalance(uid, profileType, amount) {
+  async saveOpeningBalance(uid, zoneOrProfile, amount) {
     if (!this.ready || !uid) throw new Error("Sign in required.");
-    const profile = normalizeProfileType(profileType);
-    if (!profile) throw new Error("A valid financial profile ('student' or 'farmer') is required.");
+    const zId = normalizeCommonZoneId(zoneOrProfile);
+    if (!zId) throw new Error("A valid zoneId is required.");
     const { doc, getDoc, setDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
     const cleanAmt = Math.max(0, Math.min(10000000, Number(amount) || 0));
+
+    if (isDedicatedZoneFinancialLedger(zId)) {
+      const ref = doc(this.db, "users", uid, "zoneFinancialBudgets", `opening_balance_${zId}`);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, {
+          name: "Opening Balance",
+          kind: "OPENING_BALANCE",
+          targetAmount: cleanAmt,
+          savedAmount: cleanAmt,
+          monthKey: "GLOBAL",
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        const createPayload = buildZoneFinancialBudgetPayload({
+          uid,
+          zoneId: zId,
+          goal: {
+            name: "Opening Balance",
+            kind: "OPENING_BALANCE",
+            targetAmount: cleanAmt,
+            savedAmount: cleanAmt,
+            monthKey: "GLOBAL"
+          },
+          createdAtValue: serverTimestamp(),
+          updatedAtValue: serverTimestamp()
+        });
+        await setDoc(ref, createPayload);
+      }
+      return;
+    }
+
+    const profile = normalizeProfileType(zId);
+    if (!profile) throw new Error("A valid financial profile ('student' or 'farmer') is required.");
     const colName = getBudgetCollectionName(profile);
     const ref = doc(this.db, "users", uid, colName, "opening_balance");
     const snap = await getDoc(ref);
@@ -1494,11 +1686,37 @@ class FirebaseService {
     }
   }
 
-  async saveFinancialGoal(uid, profileType, goal, editId = "") {
+  async saveFinancialGoal(uid, zoneOrProfile, goal, editId = "") {
     if (!this.ready || !uid) throw new Error("Sign in required.");
-    const profile = normalizeProfileType(profileType);
-    if (!profile) throw new Error("A valid financial profile ('student' or 'farmer') is required.");
+    const zId = normalizeCommonZoneId(zoneOrProfile);
+    if (!zId) throw new Error("A valid zoneId is required.");
     const { collection, doc, addDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
+
+    if (isDedicatedZoneFinancialLedger(zId)) {
+      if (editId) {
+        const fullPayload = buildZoneFinancialBudgetPayload({
+          uid,
+          zoneId: zId,
+          goal,
+          updatedAtValue: serverTimestamp()
+        });
+        const { userId: _u, zoneId: _z, ...mutableFields } = fullPayload;
+        await updateDoc(doc(this.db, "users", uid, "zoneFinancialBudgets", editId), mutableFields);
+      } else {
+        const createPayload = buildZoneFinancialBudgetPayload({
+          uid,
+          zoneId: zId,
+          goal,
+          createdAtValue: serverTimestamp(),
+          updatedAtValue: serverTimestamp()
+        });
+        await addDoc(collection(this.db, "users", uid, "zoneFinancialBudgets"), createPayload);
+      }
+      return;
+    }
+
+    const profile = normalizeProfileType(zId);
+    if (!profile) throw new Error("A valid financial profile ('student' or 'farmer') is required.");
     const colName = getBudgetCollectionName(profile);
 
     if (editId) {
@@ -1508,7 +1726,7 @@ class FirebaseService {
         goal,
         updatedAtValue: serverTimestamp()
       });
-      const { userId: _u, profileType: _p, ledgerScope: _l, migratedFromLegacyId: _m, ...mutableFields } = fullPayload;
+      const { userId: _u, profileType: _p, ledgerScope: _l, zoneId: _z, migratedFromLegacyId: _m, ...mutableFields } = fullPayload;
       await updateDoc(doc(this.db, "users", uid, colName, editId), mutableFields);
     } else {
       const createPayload = buildScopedBudgetPayload({
@@ -1522,11 +1740,17 @@ class FirebaseService {
     }
   }
 
-  async deleteFinancialGoal(uid, profileType, goalId) {
+  async deleteFinancialGoal(uid, zoneOrProfile, goalId) {
     if (!this.ready || !uid) throw new Error("Sign in required.");
-    const profile = normalizeProfileType(profileType);
-    if (!profile) throw new Error("A valid financial profile ('student' or 'farmer') is required.");
+    const zId = normalizeCommonZoneId(zoneOrProfile);
+    if (!zId) throw new Error("A valid zoneId is required.");
     const { doc, deleteDoc } = this.mods.fsMod;
+    if (isDedicatedZoneFinancialLedger(zId)) {
+      await deleteDoc(doc(this.db, "users", uid, "zoneFinancialBudgets", goalId));
+      return;
+    }
+    const profile = normalizeProfileType(zId);
+    if (!profile) throw new Error("A valid financial profile ('student' or 'farmer') is required.");
     await deleteDoc(doc(this.db, "users", uid, getBudgetCollectionName(profile), goalId));
   }
 
@@ -1654,9 +1878,13 @@ class FirebaseService {
       if (data.board === "WOMEN_FARMER" || data.board === "GENERAL") {
         createPayload.board = data.board;
       }
+      const normalizedZone = normalizeCommonZoneId(data.zoneId);
       if (data.board === "WOMEN_FARMER") {
+        createPayload.zoneId = "women_farmer";
         createPayload.commentCount = 0;
         if (!createPayload.category) createPayload.category = "GENERAL";
+      } else if (normalizedZone) {
+        createPayload.zoneId = normalizedZone;
       }
       await addDoc(collection(this.db, "communityPosts"), createPayload);
     }
@@ -1680,6 +1908,51 @@ class FirebaseService {
       status: status === "HIDDEN" ? "HIDDEN" : "ACTIVE",
       updatedAt: serverTimestamp()
     });
+  }
+
+  async assignCommunityPostZone(postId, zoneId) {
+    if (!this.ready || !postId) throw new Error("Invalid post.");
+    const zId = normalizeCommonZoneId(zoneId);
+    if (!zId) throw new Error("Select a valid zone.");
+    const { doc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    await updateDoc(doc(this.db, "communityPosts", postId), {
+      zoneId: zId,
+      updatedAt: serverTimestamp()
+    });
+  }
+
+  subscribeZoneCommunityPosts({ zoneId, isAdmin = false, onUpdate }) {
+    const zId = normalizeCommonZoneId(zoneId);
+    if (!this.ready || !zId || !onUpdate) {
+      this.setSub("zoneCommunityPosts", null);
+      this.activeZoneCommunitySubKey = null;
+      if (onUpdate) onUpdate("zoneCommunityPosts", []);
+      return;
+    }
+    const subKey = `${zId}|${Boolean(isAdmin)}`;
+    if (this.activeZoneCommunitySubKey === subKey && this.activeUnsubs.has("zoneCommunityPosts")) {
+      return;
+    }
+    this.setSub("zoneCommunityPosts", null);
+    this.activeZoneCommunitySubKey = subKey;
+    onUpdate("zoneCommunityPosts", []);
+
+    const { collection, query, where, limit, onSnapshot } = this.mods.fsMod;
+    const q = isAdmin
+      ? query(collection(this.db, "communityPosts"), where("zoneId", "==", zId), limit(150))
+      : query(collection(this.db, "communityPosts"), where("status", "==", "ACTIVE"), where("zoneId", "==", zId), limit(150));
+    this.setSub("zoneCommunityPosts", onSnapshot(q, (snap) => {
+      if (this.activeZoneCommunitySubKey !== subKey) return;
+      const list = snap.docs
+        .map((d) => ({
+          id: d.id,
+          ...d.data(),
+          createdAtMs: getTimestampMs(d.data().createdAt || d.data().updatedAt),
+          updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
+        }))
+        .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onUpdate("zoneCommunityPosts", list, true);
+    }, () => {}));
   }
 
   async deleteCommunityPost(postId) {
@@ -2063,14 +2336,45 @@ class FirebaseService {
   }
 
   // --------------------------------------------------------------------------
-  // 7. MEETING ZONE (/meetings)
+  // 7. MEETING ZONE (/meetings — Zone-Scoped Real-Time Queries & Host CRUD)
   // --------------------------------------------------------------------------
+  subscribeZoneMeetings({ zoneId, isAuthorizedMeetingHost = false, onUpdate }) {
+    const zId = normalizeCommonZoneId(zoneId);
+    if (!this.ready || !zId || !onUpdate) {
+      this.setSub("zoneMeetings", null);
+      this.activeZoneMeetingsSubKey = null;
+      if (onUpdate) onUpdate("zoneMeetings", []);
+      return;
+    }
+    const subKey = `${zId}|${Boolean(isAuthorizedMeetingHost)}`;
+    if (this.activeZoneMeetingsSubKey === subKey && this.activeUnsubs.has("zoneMeetings")) {
+      return;
+    }
+    this.setSub("zoneMeetings", null);
+    this.activeZoneMeetingsSubKey = subKey;
+    onUpdate("zoneMeetings", []);
+
+    const { collection, query, where, limit, onSnapshot } = this.mods.fsMod;
+    const q = isAuthorizedMeetingHost
+      ? query(collection(this.db, "meetings"), where("zoneId", "==", zId), limit(120))
+      : query(collection(this.db, "meetings"), where("published", "==", true), where("zoneId", "==", zId), limit(120));
+    this.setSub("zoneMeetings", onSnapshot(q, (snap) => {
+      if (this.activeZoneMeetingsSubKey !== subKey) return;
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (a.scheduledAtEpochMs || 0) - (b.scheduledAtEpochMs || 0));
+      onUpdate("zoneMeetings", list, true);
+    }, () => {}));
+  }
+
   async saveMeeting(uid, hostName, data, editId = "") {
     if (!isValidGoogleMeetUrl(data.meetUrl)) {
       throw new Error("Enter a valid Google Meet URL starting with https://meet.google.com/...");
     }
     const { collection, doc, addDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
     const epochMs = parseMeetingEpochMs(data.scheduledDate, data.scheduledTime);
+    const rawZone = String(data.zoneId || "").trim().toLowerCase();
+    const resolvedZoneId = rawZone === "all" ? "all" : (normalizeCommonZoneId(rawZone) || "student");
     const base = {
       title: String(data.title || "").trim().slice(0, 150),
       subject: String(data.subject || "").trim().slice(0, 80),
@@ -2082,6 +2386,7 @@ class FirebaseService {
       hostName: String(data.hostName || hostName || "Faculty").trim().slice(0, 80),
       notifyStudents: Boolean(data.notifyStudents),
       published: data.published !== false,
+      zoneId: resolvedZoneId,
       updatedAt: serverTimestamp()
     };
     if (editId) {
@@ -2092,7 +2397,7 @@ class FirebaseService {
         await addDoc(collection(this.db, "announcements"), {
           title: `Live Meeting: ${base.title}`.slice(0, 120),
           message: `${base.subject} session with ${base.hostName} on ${base.scheduledDate} at ${base.scheduledTime}. Open Meeting Zone to join via Google Meet.`.slice(0, 500),
-          audience: "STUDENTS",
+          audience: resolvedZoneId === "farmer" || resolvedZoneId === "women_farmer" ? "FARMERS" : (resolvedZoneId === "student" ? "STUDENTS" : "ALL"),
           active: true,
           createdBy: uid,
           createdAt: serverTimestamp(),
@@ -2100,6 +2405,18 @@ class FirebaseService {
         }).catch(() => {});
       }
     }
+  }
+
+  async assignMeetingZone(meetingId, zoneId) {
+    if (!this.ready || !meetingId) throw new Error("Invalid meeting.");
+    const raw = String(zoneId || "").trim().toLowerCase();
+    const valid = raw === "all" ? "all" : normalizeCommonZoneId(raw);
+    if (!valid) throw new Error("Select a valid zone.");
+    const { doc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    await updateDoc(doc(this.db, "meetings", meetingId), {
+      zoneId: valid,
+      updatedAt: serverTimestamp()
+    });
   }
 
   async deleteMeeting(meetingId) {

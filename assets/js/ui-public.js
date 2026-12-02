@@ -38,6 +38,15 @@ import {
   filterWomenDiscussions,
   getWomenFarmerSchemes
 } from "./women-farmer-data.js";
+import {
+  COMMON_ZONE_CONFIG,
+  VALID_COMMON_ZONE_IDS,
+  filterCommunityPostsForZone,
+  filterMeetingsForZone,
+  getCommonZoneMeta,
+  normalizeCommonZoneId,
+  resolveCommonZoneContext
+} from "./common-zone-utils.js";
 import { mergeSkillPrograms } from "./skill-zone-data.js";
 import { renderSkillZoneWorkspace } from "./skill-zone-ui.js";
 import { computePublishedNearbyCategoryCounts, formatShopCountLabel } from "./women-nearby-data.js";
@@ -612,55 +621,52 @@ function renderZoneListRow(item, defaultZone = "common") {
 }
 
 export function renderSharedCommonModulesSection(state, zoneKey) {
-  const upcomingMeetings = (state.meetings || []).filter((m) => m.published !== false && isUpcomingMeeting(m)).length;
-  const activePosts = (state.communityPosts || []).filter((p) => p.status === "ACTIVE").length;
-  const isFarmerLikeZone = zoneKey === "farmer-zone" || zoneKey === "women-farmer";
-  const isSharedAudienceZone = zoneKey === "skill-zone" || zoneKey === "agri-entrepreneurship";
+  const zoneId = normalizeCommonZoneId(zoneKey) || "student";
+  const zoneMeta = getCommonZoneMeta(zoneId);
+  const { zoneMeetings } = filterMeetingsForZone(
+    (state.meetings || []).filter((m) => m.published !== false),
+    zoneId
+  );
+  const upcomingMeetings = zoneMeetings.filter((m) => isUpcomingMeeting(m)).length;
+  const { zonePosts } = filterCommunityPostsForZone(
+    (state.communityPosts || []).filter((p) => p.status === "ACTIVE"),
+    zoneId
+  );
+  const activePosts = zonePosts.length;
 
-  // Money Management always enforces separate Student and Farmer financial profiles.
-  // Skill Zone & Agri-Entrepreneurship Zone let the active user's own authorized Student or Farmer profile resolve automatically.
-  const moneyAttrs = { "data-from-zone": zoneKey };
-  if (isFarmerLikeZone) {
-    moneyAttrs["data-open-money-scope"] = "FARMER";
-  } else if (zoneKey === "student-zone") {
-    moneyAttrs["data-open-money-scope"] = "STUDENT";
-  }
+  const commonZoneAttrs = { "data-from-zone": zoneKey, "data-common-zone": zoneId };
 
   const commonItems = [
     {
       route: "meeting",
       title: "Meeting (Meeting Zone)",
       subtitle: upcomingMeetings > 0
-        ? `${upcomingMeetings} upcoming Google Meet live sessions, training classes & workshops`
-        : "Join live Google Meet classes, agricultural webinars & training sessions",
+        ? `${upcomingMeetings} upcoming ${zoneMeta.shortEn} Google Meet session${upcomingMeetings > 1 ? "s" : ""} & workshops`
+        : zoneMeta.meetingSubEn,
       icon: "video",
       accent: "sky",
-      badge: upcomingMeetings > 0 ? `${upcomingMeetings} Upcoming` : "Live Meet",
-      attrs: { "data-from-zone": zoneKey }
+      badge: upcomingMeetings > 0 ? `${upcomingMeetings} Upcoming` : `${zoneMeta.shortEn} Meet`,
+      attrs: commonZoneAttrs
     },
     {
       route: "money",
       title: "Money Management (₹)",
-      subtitle: isFarmerLikeZone
-        ? "100% private Farmer financial profile — crop costs, sales, loans, land lease & profit/loss (strictly isolated from Student profile)"
-        : isSharedAudienceZone
-          ? "100% private Money Management using your authorized Student or Farmer financial profile (strictly isolated ledgers)"
-          : "100% private Student financial profile — education, scholarship, books, hostel & savings (strictly isolated from Farmer profile)",
+      subtitle: `${zoneMeta.moneySubEn} (Strictly isolated to ${zoneMeta.titleEn})`,
       icon: "coins",
       accent: "emerald",
-      badge: isFarmerLikeZone ? "Farmer Profile" : (isSharedAudienceZone ? "Isolated Profiles" : "Student Profile"),
-      attrs: moneyAttrs
+      badge: `${zoneMeta.shortEn} Ledger`,
+      attrs: commonZoneAttrs
     },
     {
       route: "community",
       title: "Community & Discussion",
       subtitle: activePosts > 0
-        ? `Student, Farmer & International Agriculture Discussions (${activePosts} active posts)`
-        : "Junior Student • Senior Student • International • Farmer Discussion Circles",
+        ? `${zoneMeta.titleEn} Discussions (${activePosts} active post${activePosts > 1 ? "s" : ""})`
+        : zoneMeta.communitySubEn,
       icon: "messageSquare",
       accent: "indigo",
-      badge: "4 Circles",
-      attrs: { "data-from-zone": zoneKey, "data-open-comm-sub": "forum" }
+      badge: `${zoneMeta.shortEn} Only`,
+      attrs: { ...commonZoneAttrs, "data-open-comm-sub": "forum" }
     },
     {
       route: "ai",
@@ -684,13 +690,13 @@ export function renderSharedCommonModulesSection(state, zoneKey) {
   ];
 
   return `
-    <section data-common-services="${escapeHtml(zoneKey)}" class="space-y-3">
+    <section data-common-services="${escapeHtml(zoneKey)}" data-common-zone-section="${escapeHtml(zoneId)}" class="space-y-3">
       <div class="flex flex-wrap items-end justify-between gap-2 px-1">
         <div>
-          <h3 class="text-base sm:text-lg font-extrabold text-[#14532D] tracking-tight">Common Services</h3>
-          <p class="text-xs text-[#475569]">Unified services accessible across Women Farmer Zone, Student Zone, Farmer Zone, Skill Zone, and Agri-Entrepreneurship Zone with the same live Firebase data.</p>
+          <h3 class="text-base sm:text-lg font-extrabold text-[#14532D] tracking-tight">Common Services — ${escapeHtml(zoneMeta.titleEn)}</h3>
+          <p class="text-xs text-[#475569]">Zone-isolated Meeting, Money Management, and Community spaces for ${escapeHtml(zoneMeta.titleEn)} — records never mix across zones.</p>
         </div>
-        <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">5 Common Services</span>
+        <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">Zone-Isolated Data</span>
       </div>
       ${renderFeatureNavGrid(commonItems, {
         zone: "common",
@@ -1833,78 +1839,125 @@ function matchesCommunityCircle(post, circleKey) {
 
 export function renderCommunityView(state) {
   const sub = state.communitySubTab || "forum";
-  const activeCircle = state.communityCircle || "ALL";
-  const posts = state.communityPosts.filter((p) =>
-    p.status === "ACTIVE" &&
-    p.board !== "WOMEN_FARMER" &&
-    (state.communityTopic === "ALL" || p.topic === state.communityTopic) &&
-    matchesCommunityCircle(p, activeCircle)
-  );
+  const activeZoneId = resolveCommonZoneContext({
+    explicitZone: state.activeCommonZone,
+    lastZone: state.lastZone,
+    userProfile: state.userProfile
+  });
+  const zoneMeta = getCommonZoneMeta(activeZoneId);
+  const zoneCircles = zoneMeta.communityCircles || [];
+  const activeCircle = zoneCircles.some((c) => c.key === state.communityCircle) ? state.communityCircle : "ALL";
+
+  // Merge live zone-scoped query results with public cache (deduped by ID), then strictly isolate to activeZoneId
+  const postMap = new Map();
+  (state.communityPosts || []).forEach((p) => { if (p?.id) postMap.set(p.id, p); });
+  (state.zoneCommunityPosts || []).forEach((p) => { if (p?.id) postMap.set(p.id, p); });
+  const activeDocs = Array.from(postMap.values())
+    .filter((p) => p.status === "ACTIVE")
+    .sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+
+  const { zonePosts, legacyAmbiguous } = filterCommunityPostsForZone(activeDocs, activeZoneId);
+
+  const selectedCircleMeta = zoneCircles.find((c) => c.key === activeCircle);
+  const posts = zonePosts.filter((p) => {
+    const topicOk = state.communityTopic === "ALL" || p.topic === state.communityTopic;
+    const circleOk = !selectedCircleMeta?.matchGroup ||
+      String(p.collegeGroup || "").toLowerCase().includes(selectedCircleMeta.matchGroup.toLowerCase());
+    return topicOk && circleOk;
+  });
+
   const careers = state.careerOpportunities.filter((c) =>
     c.published !== false && (state.careerCategory === "ALL" || c.category === state.careerCategory)
   );
   const defaultGroupValue =
-    COMMUNITY_CIRCLES.find((c) => c.key === activeCircle && c.groupValue)?.groupValue ||
+    selectedCircleMeta?.matchGroup ||
+    zoneMeta.defaultGroup ||
     state.userProfile?.institutionOrVillage ||
-    "Junior Student Community";
+    "General Agriculture";
 
   return `
-    <div class="space-y-4">
-      <div class="gv-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 class="font-display text-xl sm:text-2xl font-bold text-[#14532D]">Community &amp; Agri Careers</h2>
-          <p class="text-xs sm:text-sm text-[#496052]">Junior Student, Senior Student, International &amp; Farmer discussion circles plus AFO/ICAR jobs &amp; scholarships.</p>
+    <div class="space-y-4" data-community-active-zone="${escapeHtml(activeZoneId)}">
+      <div class="gv-card p-4 sm:p-5 flex flex-col gap-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2 mb-1">
+              <button type="button" data-nav="${escapeHtml(zoneMeta.route)}" class="px-2.5 py-1 rounded-lg bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-[11px] font-extrabold">
+                ← Back to ${escapeHtml(zoneMeta.titleEn)}
+              </button>
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold ${zoneMeta.badgeClass}">
+                ${zoneMeta.icon} ${escapeHtml(zoneMeta.titleEn)} • Isolated Feed
+              </span>
+            </div>
+            <h2 class="font-display text-xl sm:text-2xl font-bold text-[#14532D]">${escapeHtml(zoneMeta.communityTitleEn)}</h2>
+            <p class="text-xs sm:text-sm text-[#496052]">${escapeHtml(zoneMeta.communitySubEn)}</p>
+          </div>
+          <div class="flex gap-1.5 bg-[#EDF4EE] p-1 rounded-xl self-start sm:self-center">
+            <button data-comm-sub="forum" class="px-4 py-2 rounded-lg text-xs font-extrabold ${sub === "forum" ? "bg-[#14532D] text-white" : "text-[#14532D]"}">Discussion Forum (${posts.length})</button>
+            <button data-comm-sub="careers" class="px-4 py-2 rounded-lg text-xs font-extrabold ${sub === "careers" ? "bg-[#14532D] text-white" : "text-[#14532D]"}">Jobs &amp; Internships (${careers.length})</button>
+          </div>
         </div>
-        <div class="flex gap-1.5 bg-[#EDF4EE] p-1 rounded-xl">
-          <button data-comm-sub="forum" class="px-4 py-2 rounded-lg text-xs font-extrabold ${sub === "forum" ? "bg-[#14532D] text-white" : "text-[#14532D]"}">Discussion Forum (${posts.length})</button>
-          <button data-comm-sub="careers" class="px-4 py-2 rounded-lg text-xs font-extrabold ${sub === "careers" ? "bg-[#14532D] text-white" : "text-[#14532D]"}">Jobs &amp; Internships (${careers.length})</button>
+
+        <!-- 5-Zone Community Switcher (Each Zone Has Strictly Separate Posts) -->
+        <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-emerald-100" role="group" aria-label="Select Community Zone">
+          ${VALID_COMMON_ZONE_IDS.map((zId) => {
+            const m = COMMON_ZONE_CONFIG[zId];
+            const isActive = zId === activeZoneId;
+            return `
+              <button type="button" data-community-zone="${escapeHtml(zId)}" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
+                isActive
+                  ? "bg-[#14532D] text-white shadow-sm"
+                  : "bg-[#F7F9F5] hover:bg-[#ECFDF5] border border-[#CDE0D3] text-[#14532D]"
+              }">${m.icon} ${escapeHtml(m.shortEn)}</button>
+            `;
+          }).join("")}
         </div>
       </div>
 
       ${sub === "forum" ? `
-        <!-- Community Circles Bar (Shared across Student Zone & Farmer Zone) -->
-        <div class="gv-card p-3.5 space-y-2">
-          <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#15803D] px-1">Community Circles</div>
-          <div class="flex flex-wrap gap-1.5">
-            ${COMMUNITY_CIRCLES.map((c) => `
-              <button data-comm-circle="${c.key}" type="button" class="px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors ${
-                activeCircle === c.key
-                  ? "bg-gradient-to-r from-[#14532D] to-[#15803D] text-white shadow-sm"
-                  : "bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#D9EAE0] text-[#14532D]"
-              }">${escapeHtml(c.label)}</button>
-            `).join("")}
+        <!-- Zone-Specific Circles -->
+        ${zoneCircles.length > 0 ? `
+          <div class="gv-card p-3.5 space-y-2">
+            <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#15803D] px-1">${escapeHtml(zoneMeta.shortEn)} Discussion Circles</div>
+            <div class="flex flex-wrap gap-1.5">
+              ${zoneCircles.map((c) => `
+                <button data-comm-circle="${escapeHtml(c.key)}" type="button" class="px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors ${
+                  activeCircle === c.key
+                    ? "bg-gradient-to-r from-[#14532D] to-[#15803D] text-white shadow-sm"
+                    : "bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#D9EAE0] text-[#14532D]"
+                }">${escapeHtml(state.lang === "bn" ? c.labelBn : c.labelEn)}</button>
+              `).join("")}
+            </div>
           </div>
-        </div>
+        ` : ""}
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div class="lg:col-span-4 gv-card p-5 space-y-3 h-fit">
             <div class="flex items-center justify-between gap-2">
-              <h3 id="cpFormHeading" class="text-base font-extrabold text-[#14532D]">Start a Discussion / Ask Doubt</h3>
+              <h3 id="cpFormHeading" class="text-base font-extrabold text-[#14532D]">Post in ${escapeHtml(zoneMeta.titleEn)}</h3>
               <button id="cpCancelEdit" type="button" class="hidden text-xs font-bold text-rose-600">Cancel Edit</button>
             </div>
             ${!state.user ? `
-              <p class="text-xs text-[#496052]">Sign in to publish posts, share college notes, or mark helpful answers.</p>
+              <p class="text-xs text-[#496052]">Sign in to publish posts in ${escapeHtml(zoneMeta.titleEn)}, share updates, or mark helpful answers.</p>
               <button data-action="open-auth" class="w-full py-2.5 rounded-xl bg-[#14532D] text-white text-xs font-extrabold">Sign In to Post</button>
             ` : `
               <form id="communityPostForm" class="space-y-3">
                 <input id="cpEditId" type="hidden" value="" />
+                <input id="cpZoneId" type="hidden" value="${escapeHtml(activeZoneId)}" />
                 <label class="block">
                   <span class="text-xs font-bold">Topic</span>
                   <select id="cpTopic" class="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#CDE0D3] bg-white text-sm">
-                    <option value="DOUBT" ${activeCircle !== "FARMER" ? "selected" : ""}>Ask a Doubt</option>
-                    <option value="NOTES_SHARE">Notes &amp; Resource Share</option>
-                    <option value="EXAM_PREP">Exam Prep</option>
-                    <option value="FARM_TALK" ${activeCircle === "FARMER" ? "selected" : ""}>Farm Talk (Farmer Community)</option>
+                    <option value="DOUBT" ${activeZoneId === "student" || activeZoneId === "skill" ? "selected" : ""}>Ask a Question / Doubt</option>
+                    <option value="NOTES_SHARE">Resource / Notes Share</option>
+                    <option value="EXAM_PREP">Exam / Training Prep</option>
+                    <option value="FARM_TALK" ${activeZoneId === "farmer" || activeZoneId === "women_farmer" || activeZoneId === "agri_entrepreneurship" ? "selected" : ""}>Field / Business Discussion</option>
                   </select>
                 </label>
                 <label class="block">
-                  <span class="text-xs font-bold">Community Circle / College Group *</span>
+                  <span class="text-xs font-bold">Group / Circle (${escapeHtml(zoneMeta.shortEn)}) *</span>
                   <input id="cpGroup" type="text" required maxlength="100" list="communityCircleSuggestions" value="${escapeHtml(defaultGroupValue)}" class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
                   <datalist id="communityCircleSuggestions">
-                    <option value="Junior Student Community"></option>
-                    <option value="Senior Student Community"></option>
-                    <option value="International Community"></option>
-                    <option value="Farmer Community"></option>
+                    ${zoneCircles.filter((c) => c.matchGroup).map((c) => `<option value="${escapeHtml(c.matchGroup)}"></option>`).join("")}
+                    <option value="${escapeHtml(zoneMeta.defaultGroup)}"></option>
                   </datalist>
                 </label>
                 <label class="block">
@@ -1913,9 +1966,9 @@ export function renderCommunityView(state) {
                 </label>
                 <label class="block">
                   <span class="text-xs font-bold">Message *</span>
-                  <textarea id="cpBody" rows="3" required minlength="5" maxlength="1500" placeholder="Share your question or resource details (never share personal financial info here)..." class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm"></textarea>
+                  <textarea id="cpBody" rows="3" required minlength="5" maxlength="1500" placeholder="Share your question or update in ${escapeHtml(zoneMeta.titleEn)} (never share personal financial info here)..." class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm"></textarea>
                 </label>
-                <button type="submit" class="w-full py-3 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold">Publish Post</button>
+                <button type="submit" class="w-full py-3 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold">Publish to ${escapeHtml(zoneMeta.shortEn)}</button>
               </form>
             `}
           </div>
@@ -1930,11 +1983,12 @@ export function renderCommunityView(state) {
             </div>
 
             ${posts.length === 0 ? `
-              <div class="gv-card p-8 text-center text-sm text-[#496052]">No community posts in this circle/topic yet. Start the first conversation!</div>
+              <div class="gv-card p-8 text-center text-sm text-[#496052]">No discussion posts in <strong>${escapeHtml(zoneMeta.titleEn)}</strong> yet. Start the first conversation!</div>
             ` : posts.map((p) => `
-              <article class="gv-card p-4 sm:p-5 space-y-2.5">
+              <article class="gv-card p-4 sm:p-5 space-y-2.5" data-post-zone="${escapeHtml(p.zoneId || activeZoneId)}">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${zoneMeta.badgeClass}">${zoneMeta.icon} ${escapeHtml(zoneMeta.shortEn)}</span>
                     <span class="px-2.5 py-0.5 rounded-lg bg-[#EDF4EE] text-[#14532D] text-[11px] font-bold">${escapeHtml(COMMUNITY_TOPICS[p.topic]?.en || p.topic)}</span>
                     <span class="text-xs font-bold text-[#1E7E45]">${escapeHtml(p.collegeGroup)}</span>
                   </div>
@@ -1960,6 +2014,33 @@ export function renderCommunityView(state) {
                 </div>
               </article>
             `).join("")}
+
+            ${state.isAdmin && legacyAmbiguous.length > 0 ? `
+              <div class="rounded-2xl border border-amber-300 bg-amber-50 p-4 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="text-xs font-extrabold text-amber-950">
+                    ⚠️ Legacy Unassigned Posts (${legacyAmbiguous.length}) — Preserved for Manual Admin Zone Assignment
+                  </div>
+                </div>
+                <p class="text-[11px] text-amber-900">
+                  These older posts have no <code>zoneId</code> and an ambiguous group/topic, so they are NOT silently placed into any zone. Assign each to its true zone below:
+                </p>
+                <div class="space-y-2">
+                  ${legacyAmbiguous.slice(0, 10).map((p) => `
+                    <div class="rounded-xl bg-white border border-amber-200 p-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div class="min-w-0 text-xs">
+                        <div class="font-bold text-[#132219] truncate">${escapeHtml(p.title)}</div>
+                        <div class="text-[11px] text-[#496052]">By ${escapeHtml(p.authorName)} • ${escapeHtml(p.collegeGroup)}</div>
+                      </div>
+                      <select data-admin-assign-post-zone="${escapeHtml(p.id)}" class="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-xs font-bold text-amber-950">
+                        <option value="">Assign Zone...</option>
+                        ${VALID_COMMON_ZONE_IDS.map((zId) => `<option value="${zId}">${escapeHtml(COMMON_ZONE_CONFIG[zId].titleEn)}</option>`).join("")}
+                      </select>
+                    </div>
+                  `).join("")}
+                </div>
+              </div>
+            ` : ""}
           </div>
         </div>
       ` : `

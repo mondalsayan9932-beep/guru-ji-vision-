@@ -23,6 +23,12 @@ import { renderAdminWomenCmsView } from "./women-cms-admin-ui.js";
 import { renderAdminSkillCmsView } from "./skill-cms-admin-ui.js";
 import { renderAdminHomePromoBannerCard } from "./iywf-banner.js";
 import { getStoryModerationMeta } from "./women-farmer-data.js";
+import {
+  COMMON_ZONE_CONFIG,
+  VALID_COMMON_ZONE_IDS,
+  classifyCommunityPostZone,
+  getCommonZoneMeta
+} from "./common-zone-utils.js";
 
 // ----------------------------------------------------------------------------
 // 1. ADMIN DASHBOARD
@@ -757,20 +763,34 @@ function renderAdminModeration(state) {
         ${state.communityPosts.map((p) => {
           const isStory = p.board === "WOMEN_FARMER" && p.category === "SUCCESS_STORIES";
           const storyMeta = isStory ? getStoryModerationMeta(p) : null;
+          const cls = classifyCommunityPostZone(p);
+          const zMeta = cls.zoneId ? getCommonZoneMeta(cls.zoneId) : null;
           return `
           <div class="rounded-2xl border border-[#CDE0D3] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#F7F9F5]">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#1E7E45]">
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${p.board === "WOMEN_FARMER" ? "bg-fuchsia-100 text-fuchsia-900" : "bg-emerald-100 text-emerald-900"}">
-                  ${p.board === "WOMEN_FARMER" ? "Women Farmer Board" : "Community"}
-                </span>
+                ${zMeta ? `
+                  <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${zMeta.badgeClass}">
+                    ${zMeta.icon} ${escapeHtml(zMeta.shortEn)}${cls.confidence === "INFERRED" ? " (Legacy)" : ""}
+                  </span>
+                ` : `
+                  <span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">
+                    ⚠️ Unassigned Legacy Zone
+                  </span>
+                `}
                 ${p.category ? `<span class="px-2 py-0.5 rounded-full bg-white border border-[#CDE0D3] text-[10px] text-[#14532D]">${escapeHtml(p.category)}</span>` : ""}
                 ${storyMeta ? `<span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${storyMeta.badgeClass}">${escapeHtml(storyMeta.labelEn)}</span>` : ""}
                 <span>${escapeHtml(p.authorName)} • ${escapeHtml(p.location || p.district || p.collegeGroup)} • ${escapeHtml(p.status)}</span>
               </div>
               <div class="text-sm font-bold text-[#132219] truncate mt-0.5">${escapeHtml(p.title)}</div>
             </div>
-            <div class="flex flex-wrap gap-1.5 shrink-0">
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              ${!isStory ? `
+                <select data-admin-assign-post-zone="${escapeHtml(p.id)}" aria-label="Assign Zone" class="px-2 py-1.5 rounded-lg border border-[#CDE0D3] bg-white text-[11px] font-bold text-[#14532D]">
+                  <option value="">Zone...</option>
+                  ${VALID_COMMON_ZONE_IDS.map((zId) => `<option value="${zId}" ${(p.zoneId === zId) ? "selected" : ""}>${escapeHtml(COMMON_ZONE_CONFIG[zId].shortEn)}</option>`).join("")}
+                </select>
+              ` : ""}
               ${isStory && !storyMeta.isPublic ? `
                 <button type="button" data-wcms-mod-story="${escapeHtml(p.id)}" data-next-mod="APPROVED" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-extrabold">
                   Approve

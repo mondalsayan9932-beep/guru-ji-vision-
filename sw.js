@@ -1,4 +1,4 @@
-const CACHE_NAME = "guruji-vision-static-v42";
+const CACHE_NAME = "guruji-vision-static-v43";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
@@ -17,6 +17,7 @@ const STATIC_ASSETS = [
   "./assets/js/iywf-banner.js",
   "./assets/js/calculators.js",
   "./assets/js/money-profile-utils.js",
+  "./assets/js/common-zone-utils.js",
   "./assets/js/india-mandi-directory.js",
   "./assets/js/weather-market.js",
   "./assets/js/firebase-service.js",

@@ -238,6 +238,7 @@ export function buildScopedTransactionPayload({ uid, profileType, tx, createdAtV
     userId: uid,
     profileType: profile,
     ledgerScope: profileTypeToLedgerScope(profile),
+    zoneId: profile,
     title: String(tx.title || "").trim().slice(0, 100) || "Untitled Entry",
     amount: Math.max(0.01, Math.min(10000000, Number(tx.amount) || 0.01)),
     type,
@@ -282,6 +283,7 @@ export function buildScopedBudgetPayload({ uid, profileType, goal, createdAtValu
     userId: uid,
     profileType: profile,
     ledgerScope: profileTypeToLedgerScope(profile),
+    zoneId: profile,
     name: String(goal.name || (kind === "OPENING_BALANCE" ? "Opening Balance" : "Budget")).trim().slice(0, 80),
     kind,
     targetAmount: Math.max(minTarget, Math.min(10000000, Number(goal.targetAmount) || 0)),
@@ -305,10 +307,15 @@ export function buildScopedBudgetPayload({ uid, profileType, goal, createdAtValu
  * Never mixes Student and Farmer records.
  */
 export function computeProfileLedgerSummary(transactions = [], openingBalance = 0, expectedProfile = "") {
-  const profile = normalizeProfileType(expectedProfile);
+  const normalizedRaw = String(expectedProfile || "").trim().toLowerCase();
+  const profile = normalizeProfileType(normalizedRaw);
+  const isDedicatedZone = ["women_farmer", "skill", "agri_entrepreneurship"].includes(normalizedRaw);
   const safeTxs = (transactions || []).filter((t) => {
+    if (isDedicatedZone) {
+      return String(t?.zoneId || "").trim().toLowerCase() === normalizedRaw;
+    }
     if (!profile) return true;
-    const txProfile = normalizeProfileType(t?.profileType || t?.ledgerScope);
+    const txProfile = normalizeProfileType(t?.profileType || t?.ledgerScope || t?.zoneId);
     return txProfile === profile;
   });
 

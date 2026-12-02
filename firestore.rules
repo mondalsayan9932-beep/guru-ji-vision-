@@ -162,6 +162,7 @@ service cloud.firestore {
       return data.userId is string && data.userId == uid &&
         data.profileType == 'student' &&
         data.ledgerScope == 'STUDENT' &&
+        (!('zoneId' in data) || data.zoneId == 'student') &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
         data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
         data.type in ['INCOME', 'EXPENSE'] &&
@@ -182,6 +183,7 @@ service cloud.firestore {
       return data.userId is string && data.userId == uid &&
         data.profileType == 'farmer' &&
         data.ledgerScope == 'FARMER' &&
+        (!('zoneId' in data) || data.zoneId == 'farmer') &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
         data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
         data.type in ['INCOME', 'EXPENSE'] &&
@@ -204,6 +206,7 @@ service cloud.firestore {
       return data.userId is string && data.userId == uid &&
         data.profileType == expectedProfile &&
         data.ledgerScope == expectedScope &&
+        (!('zoneId' in data) || data.zoneId == expectedProfile) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
         data.kind in ['MONTHLY_BUDGET', 'SAVINGS_GOAL', 'OPENING_BALANCE'] &&
         data.targetAmount is number && data.targetAmount >= 0 && data.targetAmount <= 10000000 &&
@@ -211,6 +214,44 @@ service cloud.firestore {
         data.savedAmount is number && data.savedAmount >= 0 && data.savedAmount <= 10000000 &&
         data.monthKey is string && data.monthKey.size() >= 4 && data.monthKey.size() <= 20 &&
         (!('migratedFromLegacyId' in data) || (data.migratedFromLegacyId is string && data.migratedFromLegacyId.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidZoneFinancialTransaction(data, uid) {
+      return data.userId is string && data.userId == uid &&
+        data.zoneId in ['women_farmer', 'skill', 'agri_entrepreneurship'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        data.type in ['INCOME', 'EXPENSE'] &&
+        data.category in [
+          'SHG_CONTRIBUTION', 'SEEDS_INPUTS', 'DAIRY_POULTRY_FEED', 'HOME_ENTERPRISE',
+          'TOOLS_EQUIPMENT', 'TRANSPORT_MARKET', 'SHG_LOAN_REPAYMENT', 'TRAINING_WORKSHOP',
+          'HOUSEHOLD_SAVINGS', 'PRODUCE_SALES', 'DAIRY_POULTRY_INCOME', 'SHG_ENTERPRISE_INCOME',
+          'WOMEN_SCHEME_BENEFIT', 'SHG_LOAN_RECEIVED', 'TRAINING_STIPEND',
+          'COURSE_FEES', 'TRAINING_MATERIALS', 'EXAM_ASSESSMENT', 'TRAVEL_WORKSHOP',
+          'PRACTICE_SUPPLIES', 'EQUIPMENT_PURCHASE', 'SKILL_SCHOLARSHIP', 'FREELANCE_SERVICE',
+          'PLACEMENT_BONUS', 'RAW_MATERIALS', 'PACKAGING_BRANDING', 'PROCESSING_MACHINERY',
+          'LOGISTICS_COLDCHAIN', 'LICENSING_DPR', 'STAFF_LABOUR', 'MARKETING_SALES',
+          'VENTURE_LOAN_REPAYMENT', 'PRODUCT_REVENUE', 'FPO_BUYER_CONTRACT', 'STARTUP_GRANT',
+          'BUSINESS_LOAN_INFLOW', 'INVESTOR_EQUITY', 'OTHER_ZONE_EXPENSE', 'OTHER_ZONE_INCOME'
+        ] &&
+        data.note is string && data.note.size() <= 300 &&
+        data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 30 &&
+        (!('tag' in data) || (data.tag is string && data.tag.size() <= 60)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidZoneFinancialBudget(data, uid) {
+      return data.userId is string && data.userId == uid &&
+        data.zoneId in ['women_farmer', 'skill', 'agri_entrepreneurship'] &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.kind in ['MONTHLY_BUDGET', 'SAVINGS_GOAL', 'OPENING_BALANCE'] &&
+        data.targetAmount is number && data.targetAmount >= 0 && data.targetAmount <= 10000000 &&
+        (data.kind == 'OPENING_BALANCE' || data.targetAmount > 0) &&
+        data.savedAmount is number && data.savedAmount >= 0 && data.savedAmount <= 10000000 &&
+        data.monthKey is string && data.monthKey.size() >= 4 && data.monthKey.size() <= 20 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -768,6 +809,8 @@ service cloud.firestore {
         data.collegeGroup is string && data.collegeGroup.size() >= 1 && data.collegeGroup.size() <= 100 &&
         data.topic in ['DOUBT', 'NOTES_SHARE', 'EXAM_PREP', 'FARM_TALK'] &&
         (!('board' in data) || data.board in ['GENERAL', 'WOMEN_FARMER']) &&
+        (!('zoneId' in data) || data.zoneId in ['student', 'farmer', 'women_farmer', 'skill', 'agri_entrepreneurship']) &&
+        (!('board' in data) || data.board != 'WOMEN_FARMER' || !('zoneId' in data) || data.zoneId == 'women_farmer') &&
         (!('category' in data) || data.category in [
           'GENERAL', 'CROP_CULTIVATION', 'DISEASE_PEST', 'GOVT_SCHEMES',
           'WOMEN_RIGHTS', 'AGRI_TRAINING', 'AGRI_BUSINESS', 'HORTICULTURE',
@@ -804,7 +847,7 @@ service cloud.firestore {
         (!('commentCount' in inc) || inc.commentCount == 0) &&
         inc.keys().hasAll(['authorId', 'authorName', 'collegeGroup', 'topic', 'title', 'body', 'helpfulCount', 'status', 'createdAt', 'updatedAt']) &&
         inc.keys().hasOnly([
-          'authorId', 'authorName', 'collegeGroup', 'topic', 'board', 'category',
+          'authorId', 'authorName', 'collegeGroup', 'topic', 'board', 'zoneId', 'category',
           'district', 'location', 'storyCategory', 'imageUrl', 'imagePath',
           'moderationStatus', 'moderationNote', 'moderatedBy', 'moderatedAt',
           'commentCount', 'title', 'body', 'helpfulCount', 'status',
@@ -885,7 +928,7 @@ service cloud.firestore {
             isAdmin() &&
             inc.helpfulCount == ex.helpfulCount &&
             (
-              changed.hasOnly(['status', 'updatedAt']) ||
+              changed.hasOnly(['status', 'zoneId', 'updatedAt']) ||
               (
                 isWomenSuccessStoryData(ex) &&
                 isWomenSuccessStoryData(inc) &&
@@ -1063,6 +1106,7 @@ service cloud.firestore {
         data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
         data.notifyStudents is bool &&
         data.published is bool &&
+        (!('zoneId' in data) || data.zoneId in ['student', 'farmer', 'women_farmer', 'skill', 'agri_entrepreneurship', 'all']) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -1199,7 +1243,7 @@ service cloud.firestore {
           isValidId(transactionId) &&
           hasStudentFinancialAccess(userId) &&
           incoming().keys().hasAll(['userId', 'profileType', 'ledgerScope', 'title', 'amount', 'type', 'category', 'note', 'dateLabel', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'profileType', 'ledgerScope', 'title', 'amount', 'type', 'category', 'note', 'dateLabel', 'sharedWith', 'migratedFromLegacyId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'profileType', 'ledgerScope', 'zoneId', 'title', 'amount', 'type', 'category', 'note', 'dateLabel', 'sharedWith', 'migratedFromLegacyId', 'createdAt', 'updatedAt']) &&
           isValidStudentFinancialTransaction(incoming(), userId);
 
         allow update: if isSignedIn() &&
@@ -1225,7 +1269,7 @@ service cloud.firestore {
           isValidId(budgetId) &&
           hasStudentFinancialAccess(userId) &&
           incoming().keys().hasAll(['userId', 'profileType', 'ledgerScope', 'name', 'kind', 'targetAmount', 'savedAmount', 'monthKey', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'profileType', 'ledgerScope', 'name', 'kind', 'targetAmount', 'savedAmount', 'monthKey', 'migratedFromLegacyId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'profileType', 'ledgerScope', 'zoneId', 'name', 'kind', 'targetAmount', 'savedAmount', 'monthKey', 'migratedFromLegacyId', 'createdAt', 'updatedAt']) &&
           isValidScopedFinancialBudget(incoming(), userId, 'student', 'STUDENT');
 
         allow update: if isSignedIn() &&
@@ -1253,7 +1297,7 @@ service cloud.firestore {
           isValidId(transactionId) &&
           hasFarmerFinancialAccess(userId) &&
           incoming().keys().hasAll(['userId', 'profileType', 'ledgerScope', 'title', 'amount', 'type', 'category', 'note', 'dateLabel', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'profileType', 'ledgerScope', 'title', 'amount', 'type', 'category', 'note', 'dateLabel', 'cropTag', 'migratedFromLegacyId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'profileType', 'ledgerScope', 'zoneId', 'title', 'amount', 'type', 'category', 'note', 'dateLabel', 'cropTag', 'migratedFromLegacyId', 'createdAt', 'updatedAt']) &&
           isValidFarmerFinancialTransaction(incoming(), userId);
 
         allow update: if isSignedIn() &&
@@ -1279,7 +1323,7 @@ service cloud.firestore {
           isValidId(budgetId) &&
           hasFarmerFinancialAccess(userId) &&
           incoming().keys().hasAll(['userId', 'profileType', 'ledgerScope', 'name', 'kind', 'targetAmount', 'savedAmount', 'monthKey', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'profileType', 'ledgerScope', 'name', 'kind', 'targetAmount', 'savedAmount', 'monthKey', 'migratedFromLegacyId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'profileType', 'ledgerScope', 'zoneId', 'name', 'kind', 'targetAmount', 'savedAmount', 'monthKey', 'migratedFromLegacyId', 'createdAt', 'updatedAt']) &&
           isValidScopedFinancialBudget(incoming(), userId, 'farmer', 'FARMER');
 
         allow update: if isSignedIn() &&
@@ -1294,6 +1338,58 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'kind', 'targetAmount', 'savedAmount', 'monthKey', 'updatedAt']);
 
         allow delete: if isValidId(userId) && isValidId(budgetId) && hasFarmerFinancialAccess(userId);
+      }
+
+      // STRICTLY ISOLATED ZONE-SCOPED FINANCIAL RECORDS (Owner ONLY — Women Farmer, Skill, Agri-Entrepreneurship)
+      // zoneId is mandatory and immutable; neither Admin nor other users can read/write private financial records.
+      match /zoneFinancialTransactions/{transactionId} {
+        allow get: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(transactionId) &&
+          isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'zoneId', 'title', 'amount', 'type', 'category', 'note', 'dateLabel', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'zoneId', 'title', 'amount', 'type', 'category', 'note', 'dateLabel', 'tag', 'createdAt', 'updatedAt']) &&
+          isValidZoneFinancialTransaction(incoming(), userId);
+
+        allow update: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(transactionId) &&
+          isOwner(userId) &&
+          isValidZoneFinancialTransaction(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().zoneId == existing().zoneId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'type', 'category', 'note', 'dateLabel', 'tag', 'updatedAt']);
+
+        allow delete: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+      }
+
+      match /zoneFinancialBudgets/{budgetId} {
+        allow get: if isValidId(userId) && isValidId(budgetId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(budgetId) &&
+          isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'zoneId', 'name', 'kind', 'targetAmount', 'savedAmount', 'monthKey', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'zoneId', 'name', 'kind', 'targetAmount', 'savedAmount', 'monthKey', 'createdAt', 'updatedAt']) &&
+          isValidZoneFinancialBudget(incoming(), userId);
+
+        allow update: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(budgetId) &&
+          isOwner(userId) &&
+          isValidZoneFinancialBudget(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().zoneId == existing().zoneId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'kind', 'targetAmount', 'savedAmount', 'monthKey', 'updatedAt']);
+
+        allow delete: if isValidId(userId) && isValidId(budgetId) && isOwner(userId);
       }
 
       // Legacy Private Financial Transactions (Preserved for non-destructive migration & compatibility; scope cannot be flipped on update)
@@ -1822,7 +1918,7 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'title', 'subject', 'description', 'meetUrl', 'scheduledDate', 'scheduledTime',
-          'scheduledAtEpochMs', 'hostName', 'hostUid', 'notifyStudents', 'published', 'createdAt', 'updatedAt'
+          'scheduledAtEpochMs', 'hostName', 'hostUid', 'notifyStudents', 'published', 'zoneId', 'createdAt', 'updatedAt'
         ]) &&
         isValidMeetingSession(incoming());
 
@@ -1835,7 +1931,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'subject', 'description', 'meetUrl', 'scheduledDate', 'scheduledTime',
-          'scheduledAtEpochMs', 'hostName', 'notifyStudents', 'published', 'updatedAt'
+          'scheduledAtEpochMs', 'hostName', 'notifyStudents', 'published', 'zoneId', 'updatedAt'
         ]);
 
       allow delete: if isSignedIn() &&

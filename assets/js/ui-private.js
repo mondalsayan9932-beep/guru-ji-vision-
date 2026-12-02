@@ -27,8 +27,17 @@ import {
 } from "./calculators.js";
 import {
   computeProfileLedgerSummary,
-  resolveActiveFinancialProfile
+  getAllowedFinancialProfiles
 } from "./money-profile-utils.js";
+import {
+  COMMON_ZONE_CONFIG,
+  VALID_COMMON_ZONE_IDS,
+  ZONE_FINANCIAL_CATEGORIES,
+  filterMeetingsForZone,
+  getCommonZoneMeta,
+  isDedicatedZoneFinancialLedger,
+  resolveCommonZoneContext
+} from "./common-zone-utils.js";
 
 function renderEmailStatusBadge(status, errorText = "") {
   if (!status) return "";
@@ -43,47 +52,111 @@ function renderEmailStatusBadge(status, errorText = "") {
 }
 
 // ----------------------------------------------------------------------------
-// 1. STRICTLY PRIVATE MONEY MANAGER (STUDENT LEDGER + FARMER FARM LEDGER)
+// 1. STRICTLY ZONE-ISOLATED PRIVATE MONEY MANAGEMENT (ALL 5 ZONES)
+//    Zero cross-zone fallback! Owner-Only! Enforced by Firestore Rules!
 // ----------------------------------------------------------------------------
 export function renderMoneyManagerView(state) {
+  const activeZoneId = resolveCommonZoneContext({
+    explicitZone: state.activeCommonZone,
+    lastZone: state.lastZone,
+    userProfile: state.userProfile
+  });
+  const zoneMeta = getCommonZoneMeta(activeZoneId);
+
   if (!state.user) {
     return `
-      <div class="max-w-lg mx-auto gv-card p-6 sm:p-8 text-center space-y-4 animate-fade-up">
+      <div class="max-w-lg mx-auto gv-card p-6 sm:p-8 text-center space-y-4 animate-fade-up" data-money-active-zone="${escapeHtml(activeZoneId)}">
         <div class="w-14 h-14 mx-auto rounded-2xl bg-[#D8F3DC] text-[#14532D] flex items-center justify-center text-2xl">🔒</div>
-        <h2 class="font-display text-2xl font-bold text-[#14532D]">Private Money &amp; Farm Account Manager</h2>
+        <div class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold ${zoneMeta.badgeClass}">
+          ${zoneMeta.icon} ${escapeHtml(zoneMeta.titleEn)}
+        </div>
+        <h2 class="font-display text-2xl font-bold text-[#14532D]">${escapeHtml(zoneMeta.moneyTitleEn)}</h2>
         <p class="text-sm text-[#496052] leading-relaxed">
-          Manage your <strong>Student Money Manager (ছাত্র হিসাব)</strong> or <strong>Farmer Personal Farm Ledger (কৃষি আয়-ব্যয়)</strong> with <strong>100% privacy and ZERO Admin approval</strong>.
-          Only your own authenticated account can view, add, edit, or delete your Opening Balance, Income, Expenses, and Goals. Even Admins and Professors cannot see your financial records.
+          ${escapeHtml(zoneMeta.moneySubEn)}
+          Every zone has its own <strong>100% owner-only private ledger</strong> enforced by Firestore Security Rules — records saved in one zone never appear in another zone.
         </p>
         <button data-action="open-auth" class="w-full py-3 rounded-2xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold">
-          Sign In to Open Your Private Ledger
+          Sign In to Open ${escapeHtml(zoneMeta.shortEn)} Money Management
         </button>
       </div>
     `;
   }
 
-  const {
-    activeProfile,
-    allowedProfiles,
-    deniedRequestedProfile
-  } = resolveActiveFinancialProfile(state.moneyLedgerScope, state.userProfile);
-  const isFarmerLedger = activeProfile === "farmer";
-  const hasDualProfiles = allowedProfiles.length === 2;
-  const blockedProfile = state.moneyRequestedUnauthorizedProfile || deniedRequestedProfile || "";
+  const allowedProfiles = getAllowedFinancialProfiles(state.userProfile);
+  const isDedicatedZone = isDedicatedZoneFinancialLedger(activeZoneId);
+  const isFarmerLedger = activeZoneId === "farmer";
+  const isStudentLedger = activeZoneId === "student";
 
-  // Strictly isolated profile-specific data slices (never merged across Student & Farmer)
-  const rawProfileTxs = isFarmerLedger
-    ? (state.farmerMoneyTransactions || [])
-    : (state.studentMoneyTransactions || []);
-  const rawProfileGoals = isFarmerLedger
-    ? (state.farmerMoneyBudgets || [])
-    : (state.studentMoneyBudgets || []);
-  const goals = rawProfileGoals.filter((g) => !g.profileType || g.profileType === activeProfile);
-  const rawOpeningBalance = isFarmerLedger
-    ? Number(state.farmerOpeningBalance) || 0
-    : Number(state.studentOpeningBalance) || 0;
+  const zoneSwitcherBar = `
+    <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-emerald-100 no-print" role="group" aria-label="Switch Zone Money Ledger">
+      ${VALID_COMMON_ZONE_IDS.map((zId) => {
+        const m = COMMON_ZONE_CONFIG[zId];
+        const isActive = zId === activeZoneId;
+        return `
+          <button type="button" data-money-zone="${escapeHtml(zId)}" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
+            isActive
+              ? "bg-[#14532D] text-white shadow-sm"
+              : "bg-[#F7F9F5] hover:bg-[#ECFDF5] border border-[#CDE0D3] text-[#14532D]"
+          }">${m.icon} ${escapeHtml(m.shortEn)}</button>
+        `;
+      }).join("")}
+    </div>
+  `;
 
-  const summary = computeProfileLedgerSummary(rawProfileTxs, rawOpeningBalance, activeProfile);
+  // CRITICAL: NEVER silently fall back to Student or Farmer records from another zone!
+  if ((isFarmerLedger && !allowedProfiles.includes("farmer")) || (isStudentLedger && !allowedProfiles.includes("student"))) {
+    const neededProfile = isFarmerLedger ? "farmer" : "student";
+    return `
+      <div class="space-y-5 animate-fade-up" data-money-active-zone="${escapeHtml(activeZoneId)}" data-money-activation-required="${escapeHtml(neededProfile)}">
+        <div class="gv-card p-5 space-y-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" data-nav="${escapeHtml(zoneMeta.route)}" class="px-2.5 py-1 rounded-lg bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-[11px] font-extrabold">
+              ← Back to ${escapeHtml(zoneMeta.titleEn)}
+            </button>
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold ${zoneMeta.badgeClass}">
+              🔒 ${zoneMeta.icon} ${escapeHtml(zoneMeta.titleEn)} • Strictly Isolated
+            </span>
+          </div>
+          <h2 class="font-display text-xl sm:text-2xl font-bold text-[#14532D]">${escapeHtml(zoneMeta.moneyTitleEn)}</h2>
+          ${zoneSwitcherBar}
+        </div>
+
+        <div class="max-w-xl mx-auto gv-card p-6 sm:p-8 text-center space-y-4 border-2 border-emerald-200">
+          <div class="w-14 h-14 mx-auto rounded-2xl bg-emerald-100 text-[#14532D] flex items-center justify-center text-2xl">${zoneMeta.icon}</div>
+          <h3 class="text-lg font-extrabold text-[#14532D]">Activate Your Separate ${escapeHtml(zoneMeta.titleEn)} Ledger</h3>
+          <p class="text-xs sm:text-sm text-[#496052] leading-relaxed">
+            Strict zone isolation is active: records from your other zones are <strong>never shown here</strong>.
+            Activate your private <strong>${escapeHtml(zoneMeta.titleEn)}</strong> ledger to track ${escapeHtml(zoneMeta.moneySubEn.toLowerCase())}
+          </p>
+          <button type="button" data-action="enable-dual-financial-profile" data-target-profile="${escapeHtml(neededProfile)}" class="w-full py-3 rounded-2xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold">
+            Activate Isolated ${escapeHtml(zoneMeta.shortEn)} Money Management
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  // Strictly zone-isolated data slices (ZERO mixing across the 5 zones)
+  let rawTxs = [];
+  let rawGoals = [];
+  let rawOpeningBalance = 0;
+
+  if (isDedicatedZone) {
+    rawTxs = (state.zoneMoneyTransactions || []).filter((t) => t.zoneId === activeZoneId);
+    rawGoals = (state.zoneMoneyBudgets || []).filter((g) => g.zoneId === activeZoneId);
+    rawOpeningBalance = Number(state.zoneOpeningBalance) || 0;
+  } else if (isFarmerLedger) {
+    rawTxs = state.farmerMoneyTransactions || [];
+    rawGoals = (state.farmerMoneyBudgets || []).filter((g) => !g.profileType || g.profileType === "farmer");
+    rawOpeningBalance = Number(state.farmerOpeningBalance) || 0;
+  } else {
+    rawTxs = state.studentMoneyTransactions || [];
+    rawGoals = (state.studentMoneyBudgets || []).filter((g) => !g.profileType || g.profileType === "student");
+    rawOpeningBalance = Number(state.studentOpeningBalance) || 0;
+  }
+
+  const goals = rawGoals;
+  const summary = computeProfileLedgerSummary(rawTxs, rawOpeningBalance, activeZoneId);
   const scopedTxs = summary.transactions;
   const openingBalance = summary.openingBalance;
   const totalIncome = summary.totalIncome;
@@ -95,15 +168,21 @@ export function renderMoneyManagerView(state) {
   const visibleTxs = scopedTxs.filter((t) => {
     if (filterMode === "INCOME") return t.type === "INCOME";
     if (filterMode === "EXPENSE") return t.type === "EXPENSE";
-    if (filterMode === "SHARED") return isFarmerLedger ? Boolean(t.cropTag) : (t.category === "SHARED" || Boolean(t.sharedWith));
+    if (filterMode === "SHARED") {
+      if (isDedicatedZone) return Boolean(t.tag);
+      return isFarmerLedger ? Boolean(t.cropTag) : (t.category === "SHARED" || Boolean(t.sharedWith));
+    }
     return true;
   });
 
-  const allCats = isFarmerLedger
-    ? [...FARMER_EXPENSE_CATEGORIES, ...FARMER_INCOME_CATEGORIES, ...LEGACY_FARMER_CATEGORY_LABELS]
-    : [...MONEY_EXPENSE_CATEGORIES, ...MONEY_INCOME_CATEGORIES];
+  const zoneCats = isDedicatedZone ? ZONE_FINANCIAL_CATEGORIES[activeZoneId] : null;
+  const allCats = isDedicatedZone
+    ? [...(zoneCats?.EXPENSE || []), ...(zoneCats?.INCOME || [])]
+    : isFarmerLedger
+      ? [...FARMER_EXPENSE_CATEGORIES, ...FARMER_INCOME_CATEGORIES, ...LEGACY_FARMER_CATEGORY_LABELS]
+      : [...MONEY_EXPENSE_CATEGORIES, ...MONEY_INCOME_CATEGORIES];
 
-  // Expense category breakdown (strictly scoped to active financial profile)
+  // Expense category breakdown (strictly scoped to active zone)
   const catTotals = {};
   scopedTxs.filter((t) => t.type === "EXPENSE").forEach((t) => {
     catTotals[t.category] = (catTotals[t.category] || 0) + (Number(t.amount) || 0);
@@ -128,72 +207,61 @@ export function renderMoneyManagerView(state) {
   const monthlyRows = Object.values(monthMap).sort((a, b) => b.month.localeCompare(a.month));
 
   const txType = state.moneyFormType || "EXPENSE";
-  const catsForForm = isFarmerLedger
-    ? (txType === "INCOME" ? FARMER_INCOME_CATEGORIES : FARMER_EXPENSE_CATEGORIES)
-    : (txType === "INCOME" ? MONEY_INCOME_CATEGORIES : MONEY_EXPENSE_CATEGORIES);
+  const catsForForm = isDedicatedZone
+    ? (txType === "INCOME" ? (zoneCats?.INCOME || []) : (zoneCats?.EXPENSE || []))
+    : isFarmerLedger
+      ? (txType === "INCOME" ? FARMER_INCOME_CATEGORIES : FARMER_EXPENSE_CATEGORIES)
+      : (txType === "INCOME" ? MONEY_INCOME_CATEGORIES : MONEY_EXPENSE_CATEGORIES);
 
-  const otherProfileLabel = isFarmerLedger ? "Student" : "Farmer";
-  const otherProfileCode = isFarmerLedger ? "student" : "farmer";
+  const tagFilterLabel = isDedicatedZone ? "Tagged" : (isFarmerLedger ? "By Crop" : "Mess/Shared");
+  const ambiguousLegacy = state.moneyMigrationInfo?.ambiguousLegacyRecords || [];
 
   return `
-    <div class="space-y-5 animate-fade-up" data-money-active-profile="${activeProfile}">
-      <!-- Privacy Header + Isolated Financial Profile Controls -->
-      <div class="gv-card p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
-          <div class="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#14532D] text-[11px] font-extrabold mb-1">
-            🔒 100% Owner-Only • ${isFarmerLedger ? "Isolated Farmer Financial Profile" : "Isolated Student Financial Profile"} • Enforced by Firestore Rules
+    <div class="space-y-5 animate-fade-up" data-money-active-zone="${escapeHtml(activeZoneId)}" data-money-active-profile="${escapeHtml(activeZoneId)}">
+      <!-- Privacy Header + 5-Zone Isolated Ledger Switcher -->
+      <div class="gv-card p-4 sm:p-5 space-y-3">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2 mb-1">
+              <button type="button" data-nav="${escapeHtml(zoneMeta.route)}" class="px-2.5 py-1 rounded-lg bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-[11px] font-extrabold no-print">
+                ← Back to ${escapeHtml(zoneMeta.titleEn)}
+              </button>
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold ${zoneMeta.badgeClass}">
+                🔒 100% Owner-Only • ${zoneMeta.icon} ${escapeHtml(zoneMeta.titleEn)} Isolated
+              </span>
+            </div>
+            <h2 class="font-display text-xl sm:text-2xl font-bold text-[#14532D]">
+              ${escapeHtml(zoneMeta.moneyTitleEn)}
+            </h2>
+            <p class="text-xs text-[#496052]">${escapeHtml(zoneMeta.moneySubEn)}</p>
           </div>
-          <h2 class="font-display text-xl sm:text-2xl font-bold text-[#14532D]">
-            ${isFarmerLedger ? "Farmer Money Management &amp; Farm Ledger (কৃষি আয়-ব্যয়)" : "Student Money Management (ছাত্র আয়-ব্যয় হিসাব)"}
-          </h2>
-          <p class="text-xs text-[#496052]">
-            ${isFarmerLedger
-              ? "Separate Farmer profile: Crop expenses, seeds, fertilizers, pesticides, labour, irrigation, crop sales, loans, land lease &amp; Profit/Loss."
-              : "Separate Student profile: Education, books, hostel, mess, scholarship, personal expenses &amp; savings."}
-          </p>
+
+          <div class="flex flex-wrap items-center gap-2 no-print shrink-0">
+            <button type="button" data-action="download-money-backup" class="px-3 py-2 rounded-xl bg-white hover:bg-[#ECFDF5] border border-[#CDE0D3] text-[#14532D] text-xs font-extrabold">
+              💾 Backup JSON
+            </button>
+            <button type="button" data-action="export-money-pdf" class="px-3.5 py-2 rounded-xl bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-xs font-extrabold">
+              📄 Print / PDF
+            </button>
+          </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 no-print">
-          ${hasDualProfiles ? `
-            <div class="flex gap-1 bg-[#EDF4EE] p-1 rounded-xl" role="group" aria-label="Switch Financial Profile">
-              <button type="button" data-money-scope="STUDENT" class="px-3 py-2 rounded-lg text-xs font-extrabold ${!isFarmerLedger ? "bg-[#14532D] text-white shadow-sm" : "text-[#14532D]"}">
-                🎓 Student Profile
-              </button>
-              <button type="button" data-money-scope="FARMER" class="px-3 py-2 rounded-lg text-xs font-extrabold ${isFarmerLedger ? "bg-[#14532D] text-white shadow-sm" : "text-[#14532D]"}">
-                🌾 Farmer Profile (কৃষি)
-              </button>
-            </div>
-          ` : `
-            <span class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#EDF4EE] border border-[#CDE0D3] text-[#14532D] text-xs font-extrabold">
-              ${isFarmerLedger ? "🌾 Farmer Profile Only" : "🎓 Student Profile Only"}
-            </span>
-            <button type="button" data-action="enable-dual-financial-profile" data-target-profile="${otherProfileCode}" class="px-3 py-2 rounded-xl bg-white hover:bg-[#ECFDF5] border border-[#CDE0D3] text-[#14532D] text-xs font-bold">
-              + Also Use Separate ${otherProfileLabel} Profile
-            </button>
-          `}
-          <button data-action="export-money-pdf" class="px-3.5 py-2.5 rounded-xl bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-xs font-extrabold">
-            📄 Print / PDF
-          </button>
-        </div>
+        ${zoneSwitcherBar}
       </div>
 
-      ${blockedProfile ? `
-        <div class="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="text-xs text-amber-950 leading-relaxed">
-            <strong>Strict Profile Isolation Active:</strong> Your account currently uses only the <strong>${isFarmerLedger ? "Farmer" : "Student"} Financial Profile</strong>.
-            ${blockedProfile === "farmer" ? "Farmer" : "Student"} transactions are blocked at the database and Firestore Rules level so records never mix.
-            If you hold both roles, you can activate a completely separate ${blockedProfile === "farmer" ? "Farmer" : "Student"} profile.
-          </div>
-          <button type="button" data-action="enable-dual-financial-profile" data-target-profile="${escapeHtml(blockedProfile)}" class="px-3.5 py-2 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold shrink-0">
-            Activate Separate ${blockedProfile === "farmer" ? "Farmer" : "Student"} Profile
-          </button>
+      ${ambiguousLegacy.length > 0 && (isStudentLedger || isFarmerLedger) ? `
+        <div class="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1 no-print">
+          <div class="font-extrabold">ℹ️ ${ambiguousLegacy.length} Legacy Financial Record${ambiguousLegacy.length > 1 ? "s" : ""} Preserved Safely</div>
+          <p>
+            Older entries without an explicit zone or category could not be assigned automatically without guessing. They remain untouched in your legacy backup subcollection (nothing was deleted).
+          </p>
         </div>
       ` : ""}
 
-      <!-- KPI Cards + Profile-Isolated Cloud-Synced Opening Balance Control -->
+      <!-- KPI Cards + Zone-Isolated Cloud-Synced Opening Balance Control -->
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div class="gv-card p-4">
-          <div class="text-[11px] font-bold uppercase text-[#496052]">${isFarmerLedger ? "Farmer Opening Balance" : "Student Opening Balance"}</div>
+          <div class="text-[11px] font-bold uppercase text-[#496052]">${escapeHtml(zoneMeta.shortEn)} Opening Balance</div>
           <div class="text-lg sm:text-xl font-extrabold text-[#132219] mt-1">${formatInr(openingBalance)}</div>
           <div class="flex gap-1.5 mt-2 no-print">
             <input id="openingBalanceInput" type="number" min="0" step="100" value="${openingBalance}" class="w-full px-2.5 py-1.5 rounded-lg border border-[#CDE0D3] text-xs font-bold" />
@@ -201,22 +269,20 @@ export function renderMoneyManagerView(state) {
           </div>
         </div>
         <div class="gv-card p-4">
-          <div class="text-[11px] font-bold uppercase text-emerald-700">${isFarmerLedger ? "Total Farm Income / আয়" : "Total Student Income"}</div>
+          <div class="text-[11px] font-bold uppercase text-emerald-700">${escapeHtml(zoneMeta.shortEn)} Income / আয়</div>
           <div class="text-lg sm:text-xl font-extrabold text-emerald-800 mt-1">${formatInr(totalIncome)}</div>
-          <div class="text-[11px] text-[#496052] mt-1">${isFarmerLedger ? "Crop sales, loans, subsidy &amp; dairy" : "Scholarship, allowance &amp; savings"}</div>
+          <div class="text-[11px] text-[#496052] mt-1">${escapeHtml(zoneMeta.titleEn)} only</div>
         </div>
         <div class="gv-card p-4">
-          <div class="text-[11px] font-bold uppercase text-rose-700">${isFarmerLedger ? "Total Farm Cost / খরচ" : "Total Student Expenses"}</div>
+          <div class="text-[11px] font-bold uppercase text-rose-700">${escapeHtml(zoneMeta.shortEn)} Expenses / খরচ</div>
           <div class="text-lg sm:text-xl font-extrabold text-rose-700 mt-1">${formatInr(totalExpense)}</div>
-          <div class="text-[11px] text-[#496052] mt-1">${isFarmerLedger ? "Seeds, fertilizer, pesticides, labour, lease" : "Education, books, hostel, mess &amp; personal"}</div>
+          <div class="text-[11px] text-[#496052] mt-1">${escapeHtml(zoneMeta.titleEn)} only</div>
         </div>
-        <div class="rounded-3xl bg-gradient-to-br from-[#14532D] to-[#1E7E45] text-white p-4 shadow-sm">
-          <div class="text-[11px] font-bold uppercase text-emerald-100">${isFarmerLedger ? "Farm Balance &amp; Profit / Loss" : "Student Net Balance"}</div>
+        <div class="rounded-3xl bg-gradient-to-br ${zoneMeta.headerGradient} text-white p-4 shadow-sm">
+          <div class="text-[11px] font-bold uppercase text-white/80">${escapeHtml(zoneMeta.shortEn)} Net Balance</div>
           <div class="text-xl sm:text-2xl font-extrabold mt-1">${formatInr(netBalance)}</div>
-          <div class="text-[11px] text-emerald-100 mt-1">
-            ${isFarmerLedger
-              ? `${netProfitLoss >= 0 ? "Farm Profit" : "Farm Loss"}: ${netProfitLoss >= 0 ? "+" : "-"}${formatInr(Math.abs(netProfitLoss))}`
-              : (netBalance >= 0 ? "Positive balance" : "Over budget")}
+          <div class="text-[11px] text-white/85 mt-1">
+            ${netProfitLoss >= 0 ? "Net Surplus" : "Net Deficit"}: ${netProfitLoss >= 0 ? "+" : "-"}${formatInr(Math.abs(netProfitLoss))}
           </div>
         </div>
       </div>
@@ -226,12 +292,12 @@ export function renderMoneyManagerView(state) {
         <form id="moneyTxForm" class="lg:col-span-5 gv-card p-5 space-y-3 h-fit no-print">
           <div class="flex items-center justify-between">
             <h3 id="moneyTxFormHeading" class="text-base font-extrabold text-[#14532D]">
-              ${isFarmerLedger ? "Add Farm Income / Expense" : "Add Student Income / Expense"}
+              Add ${escapeHtml(zoneMeta.shortEn)} Income / Expense
             </h3>
             <button id="cancelMoneyEditBtn" type="button" class="hidden text-xs font-bold text-rose-600">Cancel Edit</button>
           </div>
           <input id="moneyEditId" type="hidden" value="" />
-          <input id="moneyProfileType" type="hidden" value="${activeProfile}" />
+          <input id="moneyZoneId" type="hidden" value="${escapeHtml(activeZoneId)}" />
 
           <div class="grid grid-cols-2 gap-2">
             <button type="button" data-money-type="EXPENSE" class="py-2.5 rounded-xl text-xs font-extrabold border ${
@@ -244,7 +310,7 @@ export function renderMoneyManagerView(state) {
 
           <label class="block">
             <span class="text-xs font-bold">Title / বিবরণ *</span>
-            <input id="moneyTitle" type="text" required maxlength="100" placeholder="${isFarmerLedger ? "e.g. Paddy Seeds, DAP Fertilizer, Land Lease" : "e.g. Hostel Mess Bill, B.Sc Books, Scholarship"}" class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
+            <input id="moneyTitle" type="text" required maxlength="100" placeholder="Enter ${escapeHtml(zoneMeta.shortEn)} entry title..." class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
           </label>
 
           <div class="grid grid-cols-2 gap-2.5">
@@ -261,22 +327,31 @@ export function renderMoneyManagerView(state) {
           <label class="block">
             <span class="text-xs font-bold">Category</span>
             <select id="moneyCategory" class="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#CDE0D3] bg-white text-sm">
-              ${catsForForm.map((c) => `<option value="${c.id}">${escapeHtml(c.labelEn)} (${escapeHtml(c.labelBn)})</option>`).join("")}
+              ${catsForForm.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.labelEn)} (${escapeHtml(c.labelBn)})</option>`).join("")}
             </select>
           </label>
 
-          ${isFarmerLedger ? `
+          ${isDedicatedZone ? `
+            <label class="block">
+              <span class="text-xs font-bold">${escapeHtml(zoneMeta.tagFieldLabel)}</span>
+              <input id="moneyZoneTag" type="text" maxlength="60" placeholder="${escapeHtml(zoneMeta.tagPlaceholder)}" class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
+            </label>
+            <input id="moneySharedWith" type="hidden" value="" />
+            <input id="moneyCropTag" type="hidden" value="" />
+          ` : isFarmerLedger ? `
             <label class="block">
               <span class="text-xs font-bold">Crop / Season Tag (Optional / ফসলের নাম)</span>
               <input id="moneyCropTag" type="text" maxlength="60" placeholder="e.g. Aman Paddy, Rabi Potato, Mustard" class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
             </label>
             <input id="moneySharedWith" type="hidden" value="" />
+            <input id="moneyZoneTag" type="hidden" value="" />
           ` : `
             <label class="block">
               <span class="text-xs font-bold">Shared / Mess Roommate Ledger (Optional)</span>
               <input id="moneySharedWith" type="text" maxlength="100" placeholder="e.g. Split with Rahul &amp; Sourav" class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
             </label>
             <input id="moneyCropTag" type="hidden" value="" />
+            <input id="moneyZoneTag" type="hidden" value="" />
           `}
 
           <label class="block">
@@ -284,36 +359,37 @@ export function renderMoneyManagerView(state) {
             <input id="moneyNote" type="text" maxlength="300" placeholder="Additional details..." class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
           </label>
 
-          <button type="submit" class="w-full py-3 rounded-2xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold">Save Private Entry</button>
+          <button type="submit" class="w-full py-3 rounded-2xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold">Save Private ${escapeHtml(zoneMeta.shortEn)} Entry</button>
         </form>
 
         <!-- Transaction Ledger -->
         <div class="lg:col-span-7 gv-card p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-base font-extrabold text-[#14532D]">Transaction History (${visibleTxs.length})</h3>
+            <h3 class="text-base font-extrabold text-[#14532D]">${escapeHtml(zoneMeta.shortEn)} Transactions (${visibleTxs.length})</h3>
             <div class="flex flex-wrap gap-1.5 no-print">
-              ${[["ALL", "All"], ["EXPENSE", "Expenses"], ["INCOME", "Income"], ["SHARED", isFarmerLedger ? "By Crop" : "Mess/Shared"]].map(([k, l]) => `
+              ${[["ALL", "All"], ["EXPENSE", "Expenses"], ["INCOME", "Income"], ["SHARED", tagFilterLabel]].map(([k, l]) => `
                 <button type="button" data-money-filter="${k}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${
                   filterMode === k ? "bg-[#14532D] text-white" : "bg-[#EDF4EE] text-[#14532D]"
-                }">${l}</button>
+                }">${escapeHtml(l)}</button>
               `).join("")}
             </div>
           </div>
 
           ${visibleTxs.length === 0 ? `
-            <p class="text-sm text-[#496052] py-6 text-center">No entries in your ${isFarmerLedger ? "Farmer" : "Student"} ledger yet. Add your first income or expense on the left.</p>
+            <p class="text-sm text-[#496052] py-6 text-center">No entries in your <strong>${escapeHtml(zoneMeta.titleEn)}</strong> ledger yet. Add your first income or expense on the left.</p>
           ` : `
             <div class="space-y-2 max-h-[500px] overflow-y-auto pr-1">
               ${visibleTxs.map((tx) => {
                 const isInc = tx.type === "INCOME";
                 const catLabel = allCats.find((c) => c.id === tx.category)?.labelEn || tx.category;
+                const badgeTag = tx.tag || tx.cropTag || "";
                 return `
-                  <div class="rounded-2xl border border-[#CDE0D3] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-[#F7F9F5]">
+                  <div class="rounded-2xl border border-[#CDE0D3] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-[#F7F9F5]" data-tx-zone-row="${escapeHtml(activeZoneId)}">
                     <div class="min-w-0">
                       <div class="flex flex-wrap items-center gap-1.5">
                         <span class="font-bold text-sm text-[#132219] break-words">${escapeHtml(tx.title)}</span>
                         <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white border border-[#CDE0D3] text-[#496052]">${escapeHtml(catLabel)}</span>
-                        ${tx.cropTag ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900">🌱 ${escapeHtml(tx.cropTag)}</span>` : ""}
+                        ${badgeTag ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900">🏷️ ${escapeHtml(badgeTag)}</span>` : ""}
                       </div>
                       <div class="text-[11px] text-[#496052] mt-0.5">
                         ${escapeHtml(tx.dateLabel)}${tx.sharedWith ? ` • 🤝 ${escapeHtml(tx.sharedWith)}` : ""}${tx.note ? ` • ${escapeHtml(tx.note)}` : ""}
@@ -322,8 +398,8 @@ export function renderMoneyManagerView(state) {
                     <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0">
                       <span class="text-sm font-extrabold ${isInc ? "text-emerald-700" : "text-rose-700"}">${isInc ? "+" : "-"}${formatInr(tx.amount)}</span>
                       <div class="flex gap-1 no-print">
-                        <button type="button" data-edit-tx="${escapeHtml(tx.id)}" data-tx-profile="${activeProfile}" class="px-2.5 py-1.5 rounded-lg bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-[11px] font-bold">Edit</button>
-                        <button type="button" data-del-tx="${escapeHtml(tx.id)}" data-tx-profile="${activeProfile}" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold">Delete</button>
+                        <button type="button" data-edit-tx="${escapeHtml(tx.id)}" data-tx-zone="${escapeHtml(activeZoneId)}" class="px-2.5 py-1.5 rounded-lg bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-[11px] font-bold">Edit</button>
+                        <button type="button" data-del-tx="${escapeHtml(tx.id)}" data-tx-zone="${escapeHtml(activeZoneId)}" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold">Delete</button>
                       </div>
                     </div>
                   </div>
@@ -337,8 +413,8 @@ export function renderMoneyManagerView(state) {
       <!-- Charts, Monthly Report & Savings Goals -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div class="gv-card p-5 space-y-4">
-          <h3 class="text-base font-extrabold text-[#14532D]">Spending Breakdown &amp; Monthly Report</h3>
-          ${catRows.length === 0 ? `<p class="text-xs text-[#496052]">Add expenses to see visual category breakdown.</p>` : `
+          <h3 class="text-base font-extrabold text-[#14532D]">${escapeHtml(zoneMeta.shortEn)} Spending Breakdown &amp; Monthly Report</h3>
+          ${catRows.length === 0 ? `<p class="text-xs text-[#496052]">Add expenses in ${escapeHtml(zoneMeta.titleEn)} to see your visual category breakdown.</p>` : `
             <div class="space-y-2.5">
               ${catRows.map((row) => `
                 <div class="space-y-1">
@@ -356,11 +432,11 @@ export function renderMoneyManagerView(state) {
 
           ${monthlyRows.length > 0 ? `
             <div class="pt-3 border-t border-emerald-100">
-              <div class="text-xs font-extrabold text-[#14532D] mb-2">Monthly Summary</div>
+              <div class="text-xs font-extrabold text-[#14532D] mb-2">Monthly Summary (${escapeHtml(zoneMeta.shortEn)})</div>
               <div class="overflow-x-auto">
                 <table class="w-full text-xs text-left">
                   <thead class="text-[#496052] border-b border-[#CDE0D3]">
-                    <tr><th class="py-1.5">Month</th><th class="py-1.5">Income</th><th class="py-1.5">Expense</th><th class="py-1.5">${isFarmerLedger ? "Profit / Loss" : "Net"}</th></tr>
+                    <tr><th class="py-1.5">Month</th><th class="py-1.5">Income</th><th class="py-1.5">Expense</th><th class="py-1.5">Net</th></tr>
                   </thead>
                   <tbody>
                     ${monthlyRows.map((m) => `
@@ -378,15 +454,16 @@ export function renderMoneyManagerView(state) {
           ` : ""}
         </div>
 
-        <!-- Monthly Budgets & Savings Goals (Full Add / Edit / Delete) -->
+        <!-- Monthly Budgets & Savings Goals (Full Add / Edit / Delete, Zone-Isolated) -->
         <div class="gv-card p-5 space-y-4">
           <div class="flex items-center justify-between gap-2">
-            <h3 id="goalFormHeading" class="text-base font-extrabold text-[#14532D]">Monthly Budgets &amp; Savings Goals</h3>
+            <h3 id="goalFormHeading" class="text-base font-extrabold text-[#14532D]">${escapeHtml(zoneMeta.shortEn)} Budgets &amp; Savings Goals</h3>
             <button id="cancelGoalEditBtn" type="button" class="hidden text-xs font-bold text-rose-600">Cancel Edit</button>
           </div>
           <form id="moneyGoalForm" class="grid grid-cols-2 gap-2.5 no-print">
             <input id="goalEditId" type="hidden" value="" />
-            <input id="goalName" type="text" required maxlength="80" placeholder="Goal / Budget Name (e.g. Seed Budget, Exam Fee)" class="col-span-2 px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-xs" />
+            <input id="goalZoneId" type="hidden" value="${escapeHtml(activeZoneId)}" />
+            <input id="goalName" type="text" required maxlength="80" placeholder="Goal / Budget Name (${escapeHtml(zoneMeta.shortEn)})" class="col-span-2 px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-xs" />
             <select id="goalKind" class="px-3 py-2.5 rounded-xl border border-[#CDE0D3] bg-white text-xs font-bold">
               <option value="MONTHLY_BUDGET">Monthly Budget Limit</option>
               <option value="SAVINGS_GOAL">Savings Goal</option>
@@ -394,11 +471,11 @@ export function renderMoneyManagerView(state) {
             <input id="goalMonth" type="month" value="${new Date().toISOString().slice(0, 7)}" class="px-3 py-2.5 rounded-xl border border-[#CDE0D3] text-xs" />
             <input id="goalTarget" type="number" required min="1" placeholder="Target ₹" class="px-3 py-2.5 rounded-xl border border-[#CDE0D3] text-xs font-bold" />
             <input id="goalSaved" type="number" min="0" value="0" placeholder="Saved / Used ₹" class="px-3 py-2.5 rounded-xl border border-[#CDE0D3] text-xs font-bold" />
-            <button type="submit" class="col-span-2 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">Save Budget / Goal</button>
+            <button type="submit" class="col-span-2 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">Save ${escapeHtml(zoneMeta.shortEn)} Budget / Goal</button>
           </form>
 
           <div class="space-y-2.5">
-            ${goals.length === 0 ? `<p class="text-xs text-[#496052]">No monthly budgets or savings goals yet.</p>` : goals.map((g) => {
+            ${goals.length === 0 ? `<p class="text-xs text-[#496052]">No budgets or savings goals in ${escapeHtml(zoneMeta.titleEn)} yet.</p>` : goals.map((g) => {
               const pct = Math.min(100, Math.round(((Number(g.savedAmount) || 0) * 100) / Math.max(1, Number(g.targetAmount) || 1)));
               return `
                 <div class="rounded-2xl bg-[#F7F9F5] border border-[#CDE0D3] p-3.5 space-y-1.5">
@@ -408,8 +485,8 @@ export function renderMoneyManagerView(state) {
                       <span class="ml-1.5 px-2 py-0.5 rounded bg-emerald-100 text-[#14532D] text-[10px] font-bold">${g.kind === "SAVINGS_GOAL" ? "Savings" : "Budget"} • ${escapeHtml(g.monthKey)}</span>
                     </div>
                     <div class="flex gap-1.5 no-print shrink-0">
-                      <button type="button" data-edit-goal="${escapeHtml(g.id)}" data-goal-profile="${activeProfile}" class="px-2 py-1 rounded-lg bg-[#EDF4EE] text-[#14532D] text-[11px] font-bold">Edit</button>
-                      <button type="button" data-del-goal="${escapeHtml(g.id)}" data-goal-profile="${activeProfile}" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">Delete</button>
+                      <button type="button" data-edit-goal="${escapeHtml(g.id)}" data-goal-zone="${escapeHtml(activeZoneId)}" class="px-2 py-1 rounded-lg bg-[#EDF4EE] text-[#14532D] text-[11px] font-bold">Edit</button>
+                      <button type="button" data-del-goal="${escapeHtml(g.id)}" data-goal-zone="${escapeHtml(activeZoneId)}" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">Delete</button>
                     </div>
                   </div>
                   <div class="flex justify-between text-[11px] font-bold text-[#496052]">
@@ -430,38 +507,85 @@ export function renderMoneyManagerView(state) {
 }
 
 // ----------------------------------------------------------------------------
-// 2. MEETING ZONE (Upcoming vs Past Google Meet Sessions)
+// 2. MEETING ZONE (Zone-Isolated Upcoming vs Past Google Meet Sessions)
 // ----------------------------------------------------------------------------
 export function renderMeetingZoneView(state) {
   const canHost = state.isAdmin || state.facultyIdentity?.canHostMeetings;
+  const activeZoneId = resolveCommonZoneContext({
+    explicitZone: state.activeCommonZone,
+    lastZone: state.lastZone,
+    userProfile: state.userProfile
+  });
+  const zoneMeta = getCommonZoneMeta(activeZoneId);
   const now = Date.now();
-  const visible = state.meetings.filter((m) => m.published !== false || canHost);
-  const upcoming = visible.filter((m) => isUpcomingMeeting(m, now));
-  const past = visible.filter((m) => !isUpcomingMeeting(m, now)).reverse();
+
+  // Combine live zone-scoped query with public cache (deduped by ID), then strictly isolate to activeZoneId
+  const map = new Map();
+  (state.meetings || []).forEach((m) => { if (m?.id) map.set(m.id, m); });
+  (state.zoneMeetings || []).forEach((m) => { if (m?.id) map.set(m.id, m); });
+  const visible = Array.from(map.values())
+    .filter((m) => m.published !== false || canHost)
+    .sort((a, b) => (a.scheduledAtEpochMs || 0) - (b.scheduledAtEpochMs || 0));
+
+  const { zoneMeetings, legacyUnassigned } = filterMeetingsForZone(visible, activeZoneId);
+  const upcoming = zoneMeetings.filter((m) => isUpcomingMeeting(m, now));
+  const past = zoneMeetings.filter((m) => !isUpcomingMeeting(m, now)).reverse();
 
   return `
-    <div class="space-y-5 animate-fade-up">
-      <div class="gv-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 class="font-display text-xl sm:text-2xl font-bold text-[#14532D]">Meeting Zone (Google Meet)</h2>
-          <p class="text-xs sm:text-sm text-[#496052]">Join live online lectures, career counseling classes, and faculty mentoring sessions.</p>
+    <div class="space-y-5 animate-fade-up" data-meeting-active-zone="${escapeHtml(activeZoneId)}">
+      <div class="gv-card p-5 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2 mb-1">
+              <button type="button" data-nav="${escapeHtml(zoneMeta.route)}" class="px-2.5 py-1 rounded-lg bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-[11px] font-extrabold">
+                ← Back to ${escapeHtml(zoneMeta.titleEn)}
+              </button>
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold ${zoneMeta.badgeClass}">
+                ${zoneMeta.icon} ${escapeHtml(zoneMeta.titleEn)} • Zone Meetings
+              </span>
+            </div>
+            <h2 class="font-display text-xl sm:text-2xl font-bold text-[#14532D]">${escapeHtml(zoneMeta.meetingTitleEn)}</h2>
+            <p class="text-xs sm:text-sm text-[#496052]">${escapeHtml(zoneMeta.meetingSubEn)}</p>
+          </div>
+          ${!state.user ? `<button data-action="open-auth" class="px-4 py-2.5 rounded-xl bg-[#14532D] text-white text-xs font-extrabold">Sign In for Host Tools</button>` : ""}
         </div>
-        ${!state.user ? `<button data-action="open-auth" class="px-4 py-2.5 rounded-xl bg-[#14532D] text-white text-xs font-extrabold">Sign In for Host Tools</button>` : ""}
+
+        <!-- 5-Zone Meeting Switcher -->
+        <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-emerald-100" role="group" aria-label="Select Meeting Zone">
+          ${VALID_COMMON_ZONE_IDS.map((zId) => {
+            const m = COMMON_ZONE_CONFIG[zId];
+            const isActive = zId === activeZoneId;
+            return `
+              <button type="button" data-meeting-zone="${escapeHtml(zId)}" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
+                isActive
+                  ? "bg-[#14532D] text-white shadow-sm"
+                  : "bg-[#F7F9F5] hover:bg-[#ECFDF5] border border-[#CDE0D3] text-[#14532D]"
+              }">${m.icon} ${escapeHtml(m.shortEn)}</button>
+            `;
+          }).join("")}
+        </div>
       </div>
 
       ${canHost ? `
         <form id="meetingForm" class="gv-card p-5 space-y-3">
           <div class="flex items-center justify-between">
-            <h3 id="meetingFormHeading" class="text-base font-extrabold text-[#14532D]">Schedule Google Meet Session (Host Controls)</h3>
+            <h3 id="meetingFormHeading" class="text-base font-extrabold text-[#14532D]">Schedule ${escapeHtml(zoneMeta.shortEn)} Google Meet Session (Host Controls)</h3>
             <button id="cancelMeetingEditBtn" type="button" class="hidden text-xs font-bold text-rose-600">Cancel Edit</button>
           </div>
           <input id="meetingEditId" type="hidden" value="" />
           <p class="text-[11px] text-[#496052] bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-2">
-            Create your live room on <a href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer" class="font-extrabold text-[#14532D] underline">meet.google.com ↗</a> and paste the official <code>https://meet.google.com/...</code> link below. (Automatic Google Calendar/Meet room provisioning is not connected.)
+            Create your live room on <a href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer" class="font-extrabold text-[#14532D] underline">meet.google.com ↗</a> and paste the official <code>https://meet.google.com/...</code> link below.
           </p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input id="meetTitle" type="text" required minlength="2" maxlength="150" placeholder="Meeting Title *" class="px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
             <input id="meetSubject" type="text" required minlength="2" maxlength="80" placeholder="Subject / Topic *" class="px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
+            <label class="block sm:col-span-2">
+              <span class="text-xs font-bold text-[#14532D]">Target Zone *</span>
+              <select id="meetZone" class="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] bg-white text-sm font-bold">
+                ${VALID_COMMON_ZONE_IDS.map((zId) => `<option value="${zId}" ${zId === activeZoneId ? "selected" : ""}>${COMMON_ZONE_CONFIG[zId].icon} ${escapeHtml(COMMON_ZONE_CONFIG[zId].titleEn)} (Isolated)</option>`).join("")}
+                <option value="all">🌐 All Zones (Explicit Multi-Zone Session)</option>
+              </select>
+            </label>
             <input id="meetUrl" type="url" required placeholder="https://meet.google.com/xxx-xxxx-xxx *" class="sm:col-span-2 px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
             <input id="meetDate" type="date" required value="${new Date().toISOString().slice(0, 10)}" class="px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
             <input id="meetTime" type="text" required value="06:00 PM" placeholder="06:00 PM" class="px-3.5 py-2.5 rounded-xl border border-[#CDE0D3] text-sm" />
@@ -469,7 +593,7 @@ export function renderMeetingZoneView(state) {
           </div>
           <div class="flex flex-wrap items-center justify-between gap-3">
             <label class="flex items-center gap-2 text-xs font-bold text-[#132219]">
-              <input id="meetNotify" type="checkbox" checked class="accent-[#14532D]" /> Publish notice to Students
+              <input id="meetNotify" type="checkbox" checked class="accent-[#14532D]" /> Publish notice to ${escapeHtml(zoneMeta.shortEn)}
             </label>
             <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-xs font-extrabold">Save &amp; Publish Meeting</button>
           </div>
@@ -477,9 +601,9 @@ export function renderMeetingZoneView(state) {
       ` : ""}
 
       <div class="space-y-3">
-        <h3 class="text-base font-extrabold text-[#14532D] px-1">Upcoming &amp; Live Sessions (${upcoming.length})</h3>
+        <h3 class="text-base font-extrabold text-[#14532D] px-1">${escapeHtml(zoneMeta.shortEn)} Upcoming &amp; Live Sessions (${upcoming.length})</h3>
         ${upcoming.length === 0 ? `
-          <div class="gv-card p-6 text-center text-sm text-[#496052]">No upcoming Google Meet sessions scheduled right now.</div>
+          <div class="gv-card p-6 text-center text-sm text-[#496052]">No upcoming Google Meet sessions scheduled in <strong>${escapeHtml(zoneMeta.titleEn)}</strong> right now.</div>
         ` : `
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             ${upcoming.map((m) => renderMeetingCard(m, canHost, state.user?.uid, state.isSuperAdmin, true)).join("")}
@@ -489,9 +613,33 @@ export function renderMeetingZoneView(state) {
 
       ${past.length > 0 ? `
         <div class="space-y-3">
-          <h3 class="text-sm font-extrabold text-[#496052] px-1">Past Sessions (${past.length})</h3>
+          <h3 class="text-sm font-extrabold text-[#496052] px-1">Past ${escapeHtml(zoneMeta.shortEn)} Sessions (${past.length})</h3>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 opacity-80">
             ${past.slice(0, 8).map((m) => renderMeetingCard(m, canHost, state.user?.uid, state.isSuperAdmin, false)).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      ${canHost && legacyUnassigned.length > 0 ? `
+        <div class="rounded-2xl border border-amber-300 bg-amber-50 p-4 space-y-3">
+          <div>
+            <h3 class="text-sm font-extrabold text-amber-950">⚠️ Legacy Meetings Without Zone (${legacyUnassigned.length}) — Host / Admin Review</h3>
+            <p class="text-xs text-amber-900">These existing sessions were created before zone separation and have no <code>zoneId</code>. They are preserved safely and hidden from unrelated zones until assigned below:</p>
+          </div>
+          <div class="space-y-2">
+            ${legacyUnassigned.map((m) => `
+              <div class="rounded-xl bg-white border border-amber-200 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div class="min-w-0 text-xs">
+                  <div class="font-bold text-[#132219]">${escapeHtml(m.title)}</div>
+                  <div class="text-[11px] text-[#496052]">${escapeHtml(m.subject)} • ${escapeHtml(m.scheduledDate)} ${escapeHtml(m.scheduledTime)} • Host: ${escapeHtml(m.hostName)}</div>
+                </div>
+                <select data-assign-meeting-zone="${escapeHtml(m.id)}" class="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-xs font-bold text-amber-950">
+                  <option value="">Assign Zone...</option>
+                  ${VALID_COMMON_ZONE_IDS.map((zId) => `<option value="${zId}">${escapeHtml(COMMON_ZONE_CONFIG[zId].titleEn)}</option>`).join("")}
+                  <option value="all">All Zones</option>
+                </select>
+              </div>
+            `).join("")}
           </div>
         </div>
       ` : ""}
@@ -502,13 +650,19 @@ export function renderMeetingZoneView(state) {
 function renderMeetingCard(m, canHost, uid, isSuperAdmin, isUpcoming) {
   const url = safeUrl(m.meetUrl);
   const canManage = canHost && (isSuperAdmin || m.hostUid === uid);
+  const mZone = m.zoneId === "all"
+    ? { icon: "🌐", shortEn: "All Zones", badgeClass: "bg-slate-100 text-slate-800 border-slate-200" }
+    : getCommonZoneMeta(m.zoneId || "student");
   return `
-    <article class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+    <article class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3" data-meeting-card-zone="${escapeHtml(m.zoneId || "unassigned")}">
       <div class="space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="px-2.5 py-0.5 rounded-lg text-[11px] font-bold ${isUpcoming ? "bg-emerald-100 text-[#14532D]" : "bg-slate-100 text-slate-600"}">
-            ${isUpcoming ? "● Upcoming / Live" : "Completed"} • ${escapeHtml(m.subject)}
-          </span>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${mZone.badgeClass}">${mZone.icon} ${escapeHtml(mZone.shortEn)}</span>
+            <span class="px-2.5 py-0.5 rounded-lg text-[11px] font-bold ${isUpcoming ? "bg-emerald-100 text-[#14532D]" : "bg-slate-100 text-slate-600"}">
+              ${isUpcoming ? "● Upcoming / Live" : "Completed"} • ${escapeHtml(m.subject)}
+            </span>
+          </div>
           <span class="text-xs font-bold text-[#1E7E45]">📅 ${escapeHtml(m.scheduledDate)} • ${escapeHtml(m.scheduledTime)}</span>
         </div>
         <h4 class="text-base font-extrabold text-[#132219]">${escapeHtml(m.title)}</h4>
