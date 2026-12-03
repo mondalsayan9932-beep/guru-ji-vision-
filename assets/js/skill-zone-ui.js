@@ -15,6 +15,7 @@
 import { escapeHtml, safeUrl } from "./calculators.js";
 import { extractYouTubeInfo } from "./edu-cms-utils.js";
 import { renderFeatureNavCard } from "./zone-nav-card.js";
+import { renderIsolatedSectionHeader } from "./navigation-utils.js";
 import {
   CAREER_PREP_CATEGORIES,
   CAREER_PREP_CATEGORY_MAP,
@@ -57,7 +58,9 @@ export function renderSkillZoneWorkspace(state, {
 } = {}) {
   const isBn = state.lang === "bn";
   const sz = state.skillZone || {};
-  const subTab = sz.subTab || "programs";
+  const rawSub = sz.subTab || "dashboard";
+  const validSubTabs = new Set(["dashboard", "programs", "careers", "my-learning", "connected"]);
+  const subTab = validSubTabs.has(rawSub) ? rawSub : "dashboard";
   const programs = mergeSkillPrograms(state.skillPrograms || [], false);
   const careers = mergeSkillCareerResources(
     state.skillCareerResources || [],
@@ -113,6 +116,58 @@ export function renderSkillZoneWorkspace(state, {
     }
   ];
 
+  // STRICT SECTION-WISE INTERFACE ISOLATION:
+  // When inside an individual Skill Zone feature, render ONLY the Back-to-Skill-Zone header
+  // + that selected feature's interface (ZERO other Skill cards, ZERO Zone Hero, ZERO Common Services).
+  if (subTab !== "dashboard") {
+    const activeMeta = subTabs.find((t) => t.key === subTab) || subTabs[0];
+    const roleFilterBar = subTab === "programs" ? `
+      <div class="gv-card p-3 flex flex-wrap items-center gap-2">
+        <span class="text-[11px] font-extrabold text-[#14532D] mr-1">${isBn ? "আপনার ভূমিকা:" : "Learning Path For:"}</span>
+        ${SKILL_AUDIENCE_ROLES.map((r) => {
+          const active = (sz.audienceRole || "ALL") === r.key;
+          return `
+            <button
+              type="button"
+              data-skill-role="${r.key}"
+              class="min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
+                active
+                  ? "bg-[#14532D] text-white shadow-sm"
+                  : "bg-[#F7F9F5] text-[#14532D] hover:bg-[#ECFDF5] border border-[#CDE0D3]"
+              }"
+            >${escapeHtml(isBn ? r.bn : r.en)}</button>
+          `;
+        }).join("")}
+      </div>
+    ` : "";
+
+    return `
+      <div data-module="skill-zone" data-skill-active-section="${escapeHtml(subTab)}" class="space-y-5 animate-fade-up">
+        ${renderIsolatedSectionHeader({
+          zoneRoute: "skill-zone",
+          sectionKey: subTab,
+          sectionBadge: isBn ? "স্কিল জোন • নির্বাচিত বিভাগ" : "Skill Zone • Focused Section",
+          title: activeMeta.label,
+          subtitle: activeMeta.desc,
+          isBn,
+          rightActionsHtml: state.isAdmin ? `
+            <button type="button" data-nav="admin" data-from-zone="skill-zone" data-open-admin-sub="skill-cms" class="px-3 py-1.5 min-h-[36px] rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0C3B20] text-xs font-extrabold">
+              Admin CMS ↗
+            </button>
+          ` : ""
+        })}
+
+        ${roleFilterBar}
+
+        ${subTab === "programs" ? renderSkillProgramsSection(state, programs, progressMap, isBn) : ""}
+        ${subTab === "careers" ? renderSkillCareerPrepSection(state, careers, isBn) : ""}
+        ${subTab === "my-learning" ? renderUserProgressSection(state, enrolledEntries, inProgressCount, completedCount, isBn) : ""}
+        ${subTab === "connected" ? connectedModulesHtml : ""}
+      </div>
+    `;
+  }
+
+  // SKILL ZONE HOME (dashboard) — Preserves existing Zone Home layout, cards & Common Services
   return `
     <div data-zone-dashboard="skill-zone" class="space-y-6">
       ${topNavHtml}
@@ -170,16 +225,21 @@ export function renderSkillZoneWorkspace(state, {
         </div>
       </section>
 
-      <!-- Skill Zone Section Menu Navigation Cards (Unified Modern Card System) -->
-      <nav
-        data-feature-card-grid="skill-sections"
-        class="grid grid-cols-2 ${state.isAdmin ? "lg:grid-cols-5" : "lg:grid-cols-4"} gap-2.5 sm:gap-3.5"
-        role="tablist"
-        aria-label="Skill Zone Navigation"
-      >
-        ${subTabs.map((t) => {
-          const isActive = subTab === t.key;
-          return renderFeatureNavCard({
+      <!-- Skill Zone Section Menu Navigation Cards (Zone Home Only) -->
+      <section class="space-y-3">
+        <div class="flex flex-wrap items-end justify-between gap-2 px-1">
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold text-[#14532D] tracking-tight">${isBn ? "স্কিল জোন বিভাগসমূহ" : "Skill Development & Career Modules"}</h3>
+            <p class="text-xs text-[#475569]">${isBn ? "যেকোনো কার্ডে ট্যাপ করে সংশ্লিষ্ট বিভাগটি খুলুন।" : "Tap any module card below to open its dedicated workspace."}</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full bg-teal-50 border border-teal-200 text-[11px] font-bold text-teal-900">${subTabs.length} Modules</span>
+        </div>
+        <nav
+          data-feature-card-grid="skill-sections"
+          class="grid grid-cols-2 ${state.isAdmin ? "lg:grid-cols-5" : "lg:grid-cols-4"} gap-2.5 sm:gap-3.5"
+          aria-label="Skill Zone Navigation"
+        >
+          ${subTabs.map((t) => renderFeatureNavCard({
             zone: "skill",
             variant: "tab-card",
             accent: t.accent,
@@ -187,36 +247,27 @@ export function renderSkillZoneWorkspace(state, {
             title: t.label,
             subtitle: t.desc,
             badge: t.badge,
-            active: isActive,
             attrs: {
-              role: "tab",
-              "aria-selected": isActive ? "true" : "false",
               "data-skill-sub": t.key
             }
-          });
-        }).join("")}
-        ${state.isAdmin ? renderFeatureNavCard({
-          zone: "skill",
-          variant: "tab-card",
-          accent: "amber",
-          icon: "slidersHorizontal",
-          route: "admin",
-          title: "Manage Skill CMS",
-          subtitle: "Add & manage skill programs, categories and verified career resources",
-          badge: "Admin CMS",
-          badgeClass: "!bg-amber-400 !border-amber-400 !text-[#0C3B20]",
-          featured: true,
-          attrs: { "data-open-admin-sub": "skill-cms" }
-        }) : ""}
-      </nav>
+          })).join("")}
+          ${state.isAdmin ? renderFeatureNavCard({
+            zone: "skill",
+            variant: "tab-card",
+            accent: "amber",
+            icon: "slidersHorizontal",
+            route: "admin",
+            title: "Manage Skill CMS",
+            subtitle: "Add & manage skill programs, categories and verified career resources",
+            badge: "Admin CMS",
+            badgeClass: "!bg-amber-400 !border-amber-400 !text-[#0C3B20]",
+            featured: true,
+            attrs: { "data-from-zone": "skill-zone", "data-open-admin-sub": "skill-cms" }
+          }) : ""}
+        </nav>
+      </section>
 
-      <!-- Active Sub-View -->
-      ${subTab === "programs" ? renderSkillProgramsSection(state, programs, progressMap, isBn) : ""}
-      ${subTab === "careers" ? renderSkillCareerPrepSection(state, careers, isBn) : ""}
-      ${subTab === "my-learning" ? renderUserProgressSection(state, enrolledEntries, inProgressCount, completedCount, isBn) : ""}
-      ${subTab === "connected" ? connectedModulesHtml : ""}
-
-      <!-- 5 Common Services -->
+      <!-- 5 Common Services (ONLY on Skill Zone Home) -->
       ${commonModulesHtml}
     </div>
   `;

@@ -2058,7 +2058,7 @@ function renderIsolatedFeatureHeader(state, activeTab, lang) {
       <div class="flex flex-wrap items-center justify-between gap-2.5">
         <button
           type="button"
-          data-wf-tab="dashboard"
+          data-nav-back="women-farmer"
           data-wf-back-home="1"
           class="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs sm:text-sm font-extrabold transition-colors"
         >

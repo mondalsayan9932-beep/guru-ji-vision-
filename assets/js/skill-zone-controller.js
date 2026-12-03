@@ -18,7 +18,7 @@ import {
 
 export function createInitialSkillZoneState() {
   return {
-    subTab: "programs", // programs | careers | my-learning | connected
+    subTab: "dashboard", // dashboard (Zone Home) | programs | careers | my-learning | connected
     category: "ALL",
     audienceRole: "ALL", // ALL | STUDENT | FARMER | WOMEN_FARMER
     format: "ALL", // ALL | VIDEO | COURSE | PDF | CERT
@@ -49,7 +49,8 @@ export function bindSkillZoneEvents({
   firebaseService,
   renderActiveView,
   showToast,
-  openAuthModal
+  openAuthModal,
+  navigateTo
 }) {
   // Delegated click handler
   document.addEventListener("click", async (e) => {
@@ -58,8 +59,13 @@ export function bindSkillZoneEvents({
 
     // --- PUBLIC / LEARNER SKILL ZONE ACTIONS ---
     if (target.dataset.skillSub) {
-      state.skillZone.subTab = target.dataset.skillSub;
-      renderActiveView();
+      const nextSub = target.dataset.skillSub;
+      state.skillZone.subTab = nextSub;
+      if (navigateTo) {
+        navigateTo("skill-zone", { section: nextSub });
+      } else {
+        renderActiveView();
+      }
       return;
     }
 

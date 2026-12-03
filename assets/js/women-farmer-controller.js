@@ -257,20 +257,20 @@ export function bindWomenFarmerEvents({
       return;
     }
 
-    // 2. Sub-tab switcher (with legacy alias normalization & clean section isolation)
+    // 2. Sub-tab switcher (syncs real browser history entry for accurate Back navigation & deep links)
     if (target.dataset.wfTab) {
       const nextRaw = target.dataset.wfTab;
+      let nextSub = nextRaw;
       if (nextRaw === "videos") {
-        wf.subTab = "training";
+        nextSub = "training";
         wf.trainingSubTab = "videos";
       } else if (nextRaw === "learning") {
-        wf.subTab = "training";
+        nextSub = "training";
         wf.trainingSubTab = "guides";
       } else if (nextRaw === "rights") {
-        wf.subTab = "helpline";
-      } else {
-        wf.subTab = nextRaw;
+        nextSub = "helpline";
       }
+      wf.subTab = nextSub;
       if (wf.subTab !== "expert") {
         state.activeDoubtChat = null;
       }
@@ -278,14 +278,18 @@ export function bindWomenFarmerEvents({
         closeActiveVideoPlayer(wf);
       }
       wf.editingPostId = "";
-      renderActiveView();
       if (isBoardSubTab(wf.subTab)) subscribeVisiblePostLikes();
       else unsubscribeAllVisiblePostLikes();
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (navigateTo) {
+        navigateTo("women-farmer", { section: wf.subTab });
+      } else {
+        renderActiveView();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
       return;
     }
 
-    // 3. Legacy area action routing (kept backwards compatible)
+    // 3. Legacy area action routing (kept backwards compatible + history-aware)
     if (target.dataset.wfAreaAction) {
       const action = target.dataset.wfAreaAction;
       const val = target.dataset.wfAreaValue || "";
@@ -295,34 +299,37 @@ export function bindWomenFarmerEvents({
         wf.schemeMode = val || "ALL";
         wf.schemeCategory = "ALL";
         unsubscribeAllVisiblePostLikes();
-        renderActiveView();
+        if (navigateTo) navigateTo("women-farmer", { section: "schemes" });
+        else renderActiveView();
       } else if (action === "wf-scheme-cat") {
         wf.subTab = "schemes";
         wf.schemeGroup = "AGRI";
         wf.schemeMode = "ALL";
         wf.schemeCategory = val || "ALL";
         unsubscribeAllVisiblePostLikes();
-        renderActiveView();
+        if (navigateTo) navigateTo("women-farmer", { section: "schemes" });
+        else renderActiveView();
       } else if (action === "wf-scheme-detail") {
         wf.subTab = "schemes";
         wf.selectedSchemeId = val || "";
         unsubscribeAllVisiblePostLikes();
-        renderActiveView();
+        if (navigateTo) navigateTo("women-farmer", { section: "schemes" });
+        else renderActiveView();
       } else if (action === "wf-discussion") {
         wf.subTab = val === "SUCCESS_STORIES" ? "stories" : "discussion";
         wf.discussionCategory = val || "ALL";
-        renderActiveView();
+        if (navigateTo) navigateTo("women-farmer", { section: wf.subTab });
+        else renderActiveView();
         subscribeVisiblePostLikes();
       } else if (action === "wf-rights") {
         wf.subTab = "helpline";
         unsubscribeAllVisiblePostLikes();
-        renderActiveView();
+        if (navigateTo) navigateTo("women-farmer", { section: "helpline" });
+        else renderActiveView();
       } else if (action === "route" && val) {
         unsubscribeAllVisiblePostLikes();
-        state.lastZone = "women-farmer";
-        navigateTo(val);
+        navigateTo(val, { fromZone: "women-farmer" });
       }
-      window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
 

@@ -19,6 +19,7 @@ import {
 import {
   buildDoubtChatId,
   compressImageFileToBase64,
+  escapeHtml,
   isUpcomingMeeting,
   safeUrl,
   searchFreeWikipedia,
@@ -134,6 +135,14 @@ import {
   profileTypeToLedgerScope,
   resolveActiveFinancialProfile
 } from "./money-profile-utils.js";
+import {
+  buildRouteHash,
+  getZoneBackLabel,
+  isZoneHomeState,
+  normalizeSectionForRoute,
+  parseLocationHash,
+  resolveParentZoneRoute
+} from "./navigation-utils.js";
 
 const VALID_ROUTES = new Set([
   "home",
@@ -458,6 +467,9 @@ function switchActiveCommonZone(nextZoneRaw, shouldRender = true) {
     state.moneyRequestedUnauthorizedProfile = "";
   }
   syncActiveCommonZoneSubscriptions();
+  if (state.route === "money" || state.route === "meeting" || state.route === "community") {
+    syncCurrentHistoryHash(true);
+  }
   if (shouldRender) renderActiveView();
 }
 
@@ -862,32 +874,210 @@ function renderShellChrome() {
   }
 }
 
+// ----------------------------------------------------------------------------
+// UNIFIED HISTORY STACK & SUBPAGE BACK BAR
+// ----------------------------------------------------------------------------
+let navStack = [];
+let navStackIndex = -1;
+let lastSyncedHash = "";
+
+function getCurrentSectionForRoute(route) {
+  switch (route) {
+    case "women-farmer":
+      return normalizeSectionForRoute(route, state.womenFarmer?.subTab || "dashboard");
+    case "farmer-zone":
+      return normalizeSectionForRoute(route, state.farmerZoneTab || "overview");
+    case "skill-zone":
+      return normalizeSectionForRoute(route, state.skillZone?.subTab || "dashboard");
+    case "agri-entrepreneurship":
+      return normalizeSectionForRoute(route, state.agriEntrepreneurship?.subTab || "dashboard");
+    case "student":
+      return normalizeSectionForRoute(route, state.studentSubTab || "materials");
+    case "farmer-finance":
+      return normalizeSectionForRoute(route, state.farmerFinance?.subTab || "schemes");
+    case "money":
+    case "meeting":
+    case "community":
+      return normalizeCommonZoneId(state.activeCommonZone || state.lastZone) || getActiveCommonZoneId();
+    default:
+      return "";
+  }
+}
+
+function getCurrentSubForRoute(route) {
+  if (route === "community") {
+    return state.communitySubTab === "careers" ? "careers" : "";
+  }
+  return "";
+}
+
+function buildNavEntry(seq) {
+  const section = getCurrentSectionForRoute(state.route);
+  const sub = getCurrentSubForRoute(state.route);
+  const hash = buildRouteHash(state.route, section, sub);
+  return {
+    navSeq: seq,
+    route: state.route,
+    section,
+    sub,
+    lastZone: state.lastZone || "",
+    commonZone: state.activeCommonZone || "",
+    hash
+  };
+}
+
+function syncCurrentHistoryHash(replaceOnly = true) {
+  if (typeof window === "undefined") return;
+  const idx = navStackIndex >= 0 ? navStackIndex : 0;
+  const entry = buildNavEntry(idx);
+  lastSyncedHash = entry.hash;
+  if (replaceOnly) {
+    if (navStackIndex >= 0 && navStackIndex < navStack.length) {
+      navStack[navStackIndex] = entry;
+    } else {
+      navStack = [entry];
+      navStackIndex = 0;
+    }
+    try {
+      history.replaceState(entry, "", entry.hash || window.location.pathname);
+    } catch (_) {}
+  }
+}
+
+function closeOpenInPageModalIfAny() {
+  // 1. DOM overlay modals
+  const reader = document.getElementById("readerModal");
+  if (reader && !reader.classList.contains("hidden")) {
+    closeReaderModal();
+    return true;
+  }
+  const auth = document.getElementById("authModal");
+  if (auth && !auth.classList.contains("hidden")) {
+    closeAuthModal();
+    return true;
+  }
+  const profile = document.getElementById("profileModal");
+  if (profile && !profile.classList.contains("hidden")) {
+    closeProfileModal();
+    return true;
+  }
+  const drawer = document.getElementById("mobileDrawer");
+  if (drawer && !drawer.classList.contains("-translate-x-full")) {
+    closeDrawer();
+    return true;
+  }
+  // 2. State-driven modals (Education PDF / Video modals, Women Farmer active video player)
+  if (state.edu?.previewVideoUrl || state.edu?.previewVideoWatchUrl) {
+    state.edu.previewVideoUrl = "";
+    state.edu.previewVideoWatchUrl = "";
+    state.edu.previewVideoTitle = "";
+    state.edu.previewVideoAltEmbed = false;
+    state.edu.previewVideoError = "";
+    renderActiveView();
+    return true;
+  }
+  if (state.edu?.previewPdfUrl) {
+    state.edu.previewPdfUrl = "";
+    state.edu.previewPdfTitle = "";
+    renderActiveView();
+    return true;
+  }
+  if (state.womenFarmer?.activeVideoUrl || state.womenFarmer?.activeVideoId) {
+    state.womenFarmer.activeVideoUrl = "";
+    state.womenFarmer.activeVideoId = "";
+    state.womenFarmer.activeVideoTitle = "";
+    state.womenFarmer.activeVideoWatchUrl = "";
+    renderActiveView();
+    return true;
+  }
+  return false;
+}
+
+function cleanupTransientOverlaysOnRouteChange() {
+  closeDrawer();
+  closeReaderModal();
+  if (state.edu) {
+    state.edu.previewPdfUrl = "";
+    state.edu.previewPdfTitle = "";
+    state.edu.previewVideoUrl = "";
+    state.edu.previewVideoWatchUrl = "";
+    state.edu.previewVideoTitle = "";
+    state.edu.previewVideoAltEmbed = false;
+    state.edu.previewVideoError = "";
+  }
+  if (state.womenFarmer) {
+    state.womenFarmer.activeVideoUrl = "";
+    state.womenFarmer.activeVideoId = "";
+    state.womenFarmer.activeVideoTitle = "";
+    state.womenFarmer.activeVideoWatchUrl = "";
+  }
+}
+
+function navigateBack(fallbackRoute = "", fallbackSection = "") {
+  if (closeOpenInPageModalIfAny()) return;
+
+  // If we have a real previous in-app history entry, defer to browser history.back()
+  // so visible Back and device/browser Back execute the exact same step (zero duplicate entries).
+  if (typeof window !== "undefined" && navStackIndex > 0) {
+    history.back();
+    return;
+  }
+
+  // Deep-link / direct-entry / refreshed-page fallback: go cleanly to the parent zone or Home
+  const currentIsZoneHome = isZoneHomeState(state.route, getCurrentSectionForRoute(state.route));
+  let targetRoute = fallbackRoute;
+  if (!targetRoute) {
+    if (PRIMARY_ZONE_ROUTES.has(state.route) && !currentIsZoneHome) {
+      targetRoute = state.route;
+    } else if (currentIsZoneHome) {
+      targetRoute = "home";
+    } else {
+      targetRoute = resolveParentZoneRoute(state.route, state.lastZone, state.activeCommonZone) || "home";
+    }
+  }
+  navigateTo(targetRoute, {
+    section: fallbackSection || (PRIMARY_ZONE_ROUTES.has(targetRoute) ? (targetRoute === "farmer-zone" ? "overview" : "dashboard") : ""),
+    replace: false
+  });
+}
+
 function renderSubpageBackBar(route, lastZone) {
   if (route === "home" || PRIMARY_ZONE_ROUTES.has(route)) return "";
-  const backIcon = `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>`;
-  const zoneLabelMap = {
-    "student-zone": "Back to Student Zone",
-    "farmer-zone": "Back to Farmer Zone",
-    "women-farmer": "Back to Women Farmer Zone",
-    "skill-zone": "Back to Skill Zone",
-    "agri-entrepreneurship": "Back to Agri-Entrepreneurship Zone"
-  };
-  const effectiveZone = lastZone || ((route === "student" || route === "student-calculator") ? "student-zone" : "");
-  const zoneLabel = zoneLabelMap[effectiveZone] || "";
-  const safeLastZone = zoneLabel ? effectiveZone : "";
+  const isBn = state.lang === "bn";
+  const backIcon = `<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>`;
+  const parentZone = resolveParentZoneRoute(route, lastZone, state.activeCommonZone);
+  const prevEntry = navStackIndex > 0 ? navStack[navStackIndex - 1] : null;
+  const cameFromNestedFeature = Boolean(
+    prevEntry &&
+    prevEntry.route !== "home" &&
+    !isZoneHomeState(prevEntry.route, prevEntry.section) &&
+    prevEntry.hash !== buildRouteHash(route, getCurrentSectionForRoute(route), getCurrentSubForRoute(route))
+  );
+  const primaryFallback = parentZone || "home";
+  const primaryLabel = cameFromNestedFeature
+    ? (isBn ? "আগের পেজে ফিরুন" : "Back")
+    : getZoneBackLabel(primaryFallback, isBn);
+
   return `
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+    <div data-subpage-back-bar="${escapeHtml(route)}" class="mb-4 flex flex-wrap items-center justify-between gap-2 no-print">
       <div class="flex flex-wrap items-center gap-2">
-        ${safeLastZone ? `
-          <button data-nav="${safeLastZone}" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#ECFDF5] border border-[#D9EAE0] text-[#14532D] text-xs font-extrabold shadow-sm transition-colors">
-            ${backIcon}
-            <span>${zoneLabel}</span>
+        <button
+          data-nav-back="${escapeHtml(primaryFallback)}"
+          type="button"
+          class="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#ECFDF5] border border-[#D9EAE0] text-[#14532D] text-xs font-extrabold shadow-sm transition-colors"
+        >
+          ${backIcon}
+          <span>${escapeHtml(primaryLabel)}</span>
+        </button>
+        ${cameFromNestedFeature && parentZone ? `
+          <button
+            data-nav="${escapeHtml(parentZone)}"
+            type="button"
+            class="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-extrabold transition-colors"
+          >
+            <span>${escapeHtml(getZoneBackLabel(parentZone, isBn).replace(/^Back to /, ""))}</span>
           </button>
         ` : ""}
-        <button data-nav="home" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl ${safeLastZone ? "bg-[#ECFDF5] hover:bg-[#DCFCE7] border border-[#BBF7D0]" : "bg-white hover:bg-[#ECFDF5] border border-[#D9EAE0] shadow-sm"} text-[#14532D] text-xs font-extrabold transition-colors">
-          ${safeLastZone ? "" : backIcon}
-          <span>${safeLastZone ? "Home" : "Back to Home"}</span>
-        </button>
       </div>
     </div>
   `;
@@ -977,33 +1167,159 @@ function renderActiveView({ fromLiveUpdate = false } = {}) {
   if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
 }
 
-function navigateTo(route, updateHash = true) {
+function navigateTo(route, optionsOrUpdateHash = true) {
+  const opts = typeof optionsOrUpdateHash === "object" && optionsOrUpdateHash !== null
+    ? optionsOrUpdateHash
+    : { updateHash: optionsOrUpdateHash !== false };
+  const updateHash = opts.updateHash !== false;
+  const fromPopState = Boolean(opts.fromPopState);
+  const replace = Boolean(opts.replace);
+
   const cleanRoute = VALID_ROUTES.has(route) ? route : "home";
   const consultationRoutes = new Set(["career-guidance", "farmer-advisor", "professor", "doubt"]);
   if (!consultationRoutes.has(cleanRoute)) {
     state.activeDoubtChat = null;
     firebaseService.setSub("activeDoubtMessages", null);
   }
+
+  cleanupTransientOverlaysOnRouteChange();
+
+  // Apply section/sub state cleanly for routes with in-zone sections
+  if (cleanRoute === "women-farmer") {
+    if (opts.section !== undefined) {
+      state.womenFarmer.subTab = normalizeSectionForRoute("women-farmer", opts.section);
+    } else if (!opts.preserveSection) {
+      state.womenFarmer.subTab = "dashboard";
+    }
+    if (state.womenFarmer.subTab !== "expert") {
+      state.activeDoubtChat = null;
+    }
+  } else if (cleanRoute === "farmer-zone") {
+    if (opts.section !== undefined) {
+      state.farmerZoneTab = normalizeSectionForRoute("farmer-zone", opts.section);
+    } else if (!opts.preserveSection) {
+      state.farmerZoneTab = "overview";
+    }
+  } else if (cleanRoute === "skill-zone") {
+    if (opts.section !== undefined) {
+      state.skillZone.subTab = normalizeSectionForRoute("skill-zone", opts.section);
+    } else if (!opts.preserveSection) {
+      state.skillZone.subTab = "dashboard";
+    }
+  } else if (cleanRoute === "agri-entrepreneurship") {
+    if (!state.agriEntrepreneurship) {
+      state.agriEntrepreneurship = createInitialAgriEntrepreneurshipState();
+    }
+    if (opts.section !== undefined) {
+      state.agriEntrepreneurship.subTab = normalizeSectionForRoute("agri-entrepreneurship", opts.section);
+    } else if (!opts.preserveSection) {
+      state.agriEntrepreneurship.subTab = "dashboard";
+    }
+  } else if (cleanRoute === "student") {
+    if (opts.section !== undefined && opts.section !== "") {
+      state.studentSubTab = normalizeSectionForRoute("student", opts.section);
+    }
+  } else if (cleanRoute === "farmer-finance") {
+    if (opts.section !== undefined && opts.section !== "" && state.farmerFinance) {
+      state.farmerFinance.subTab = normalizeSectionForRoute("farmer-finance", opts.section);
+      state.farmerFinance.selectedSchemeId = "";
+    }
+  } else if (cleanRoute === "money" || cleanRoute === "meeting" || cleanRoute === "community") {
+    const requestedZone = normalizeCommonZoneId(opts.commonZone || opts.section || "");
+    if (requestedZone) {
+      if (state.activeCommonZone !== requestedZone) {
+        state.zoneMoneyTransactions = [];
+        state.zoneMoneyBudgets = [];
+        state.zoneOpeningBalance = 0;
+        state.zoneMeetings = [];
+        state.zoneCommunityPosts = [];
+        state.moneyFilter = "ALL";
+        state.communityCircle = "ALL";
+      }
+      state.activeCommonZone = requestedZone;
+    }
+    if (cleanRoute === "community" && opts.sub !== undefined) {
+      state.communitySubTab = opts.sub === "careers" ? "careers" : "forum";
+    }
+  }
+
+  // Maintain accurate parent zone context (NEVER blindly wipe lastZone during nested navigation!)
   if (cleanRoute === "home") {
     state.lastZone = "";
   } else if (PRIMARY_ZONE_ROUTES.has(cleanRoute)) {
     state.lastZone = cleanRoute;
     const zId = normalizeCommonZoneId(cleanRoute);
     if (zId) state.activeCommonZone = zId;
+  } else if (opts.fromZone && PRIMARY_ZONE_ROUTES.has(opts.fromZone)) {
+    state.lastZone = opts.fromZone;
+  } else if (cleanRoute === "money" || cleanRoute === "meeting" || cleanRoute === "community") {
+    const zId = getActiveCommonZoneId();
+    state.activeCommonZone = zId;
+    state.lastZone = getCommonZoneMeta(zId).route;
+  } else if (!state.lastZone || !PRIMARY_ZONE_ROUTES.has(state.lastZone)) {
+    state.lastZone = resolveParentZoneRoute(cleanRoute, state.lastZone, state.activeCommonZone);
   }
+
   state.route = cleanRoute;
   if (cleanRoute === "money" || cleanRoute === "meeting" || cleanRoute === "community") {
     syncActiveCommonZoneSubscriptions();
   }
-  if (updateHash && typeof window !== "undefined") {
-    const nextHash = cleanRoute === "home" ? "" : `#${cleanRoute}`;
-    if (window.location.hash !== nextHash) {
-      history.pushState({ route: cleanRoute, lastZone: state.lastZone }, "", nextHash || window.location.pathname);
+
+  // Synchronize browser history cleanly without duplicate entries or redirect loops
+  const nextSection = getCurrentSectionForRoute(cleanRoute);
+  const nextSub = getCurrentSubForRoute(cleanRoute);
+  const nextHash = buildRouteHash(cleanRoute, nextSection, nextSub);
+
+  if (typeof window !== "undefined") {
+    if (fromPopState) {
+      const popSeq = typeof opts.popSeq === "number" ? opts.popSeq : -1;
+      if (popSeq >= 0 && popSeq < navStack.length) {
+        navStackIndex = popSeq;
+        navStack[navStackIndex] = buildNavEntry(popSeq);
+      } else {
+        const matchIdx = navStack.findIndex((item) => item.hash === nextHash);
+        if (matchIdx >= 0) {
+          navStackIndex = matchIdx;
+        } else {
+          navStack = [buildNavEntry(0)];
+          navStackIndex = 0;
+        }
+      }
+      lastSyncedHash = nextHash;
+    } else if (updateHash) {
+      const currentEntry = navStackIndex >= 0 ? navStack[navStackIndex] : null;
+      const isSameHash = currentEntry ? currentEntry.hash === nextHash : (window.location.hash === nextHash && navStack.length > 0);
+      if (replace || isSameHash || navStack.length === 0) {
+        const seq = navStackIndex >= 0 ? navStackIndex : 0;
+        const entry = buildNavEntry(seq);
+        if (navStack.length === 0) {
+          navStack = [entry];
+          navStackIndex = 0;
+        } else {
+          navStack[navStackIndex] = entry;
+        }
+        lastSyncedHash = nextHash;
+        try {
+          history.replaceState(entry, "", nextHash || window.location.pathname);
+        } catch (_) {}
+      } else {
+        navStack = navStack.slice(0, navStackIndex + 1);
+        const seq = navStack.length;
+        const entry = buildNavEntry(seq);
+        navStack.push(entry);
+        navStackIndex = seq;
+        lastSyncedHash = nextHash;
+        try {
+          history.pushState(entry, "", nextHash || window.location.pathname);
+        } catch (_) {}
+      }
     }
   }
-  closeDrawer();
+
   renderActiveView();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (typeof window !== "undefined") {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   // Auto-load genuine live Weather / Official Mandi prices on first visit
   if (cleanRoute === "weather" && !state.weatherData && !state.weatherLoading) {
@@ -1681,7 +1997,7 @@ function bindGlobalEvents() {
     }
 
     const selector = [
-      "[data-nav]", "[data-action]",
+      "[data-nav-back]", "[data-nav]", "[data-action]",
       "[data-weather-quick]", "[data-weather-pick]", "[data-market-quick-crop]", "[data-market-quick-mandi]",
       "[data-student-sub]", "[data-student-sem]", "[data-student-cat]", "[data-student-jump-sem]", "[data-read-material]", "[data-quiz-q]",
       "[data-load-crop-tool]", "[data-apply-crop-preset]", "[data-edit-fq]", "[data-del-fq]",
@@ -1699,30 +2015,30 @@ function bindGlobalEvents() {
     const target = e.target.closest(selector);
     if (!target) return;
 
-    // Navigation (supports deep-link entry from all 5 primary Zones with strict zone isolation)
+    // Unified history-aware Back button (matches browser/device Back 100%)
+    if (target.dataset.navBack !== undefined) {
+      navigateBack(target.dataset.navBack || "", target.dataset.navBackSection || "");
+      return;
+    }
+
+    // Navigation (supports deep-link entry from all 5 primary Zones with strict zone & section isolation)
     if (target.dataset.nav) {
+      const nextRoute = target.dataset.nav;
+      const navOpts = {};
       if (target.dataset.fromZone) {
-        state.lastZone = target.dataset.fromZone;
-      } else if (!PRIMARY_ZONE_ROUTES.has(target.dataset.nav)) {
+        navOpts.fromZone = target.dataset.fromZone;
+      } else if (nextRoute === "home") {
         state.lastZone = "";
       }
       const explicitCommonZone = normalizeCommonZoneId(
-        target.dataset.commonZone || target.dataset.fromZone || (PRIMARY_ZONE_ROUTES.has(target.dataset.nav) ? target.dataset.nav : "")
+        target.dataset.commonZone || target.dataset.fromZone || (PRIMARY_ZONE_ROUTES.has(nextRoute) ? nextRoute : "")
       );
       if (explicitCommonZone) {
-        if (state.activeCommonZone !== explicitCommonZone) {
-          state.zoneMoneyTransactions = [];
-          state.zoneMoneyBudgets = [];
-          state.zoneOpeningBalance = 0;
-          state.zoneMeetings = [];
-          state.zoneCommunityPosts = [];
-          state.moneyFilter = "ALL";
-          state.communityCircle = "ALL";
-        }
-        state.activeCommonZone = explicitCommonZone;
+        navOpts.commonZone = explicitCommonZone;
       }
       if (target.dataset.openStudentSub) {
         state.studentSubTab = target.dataset.openStudentSub;
+        navOpts.section = target.dataset.openStudentSub;
       }
       if (target.dataset.openStudentCat) {
         state.studentCategory = target.dataset.openStudentCat;
@@ -1730,6 +2046,7 @@ function bindGlobalEvents() {
       if (target.dataset.openFfSub && state.farmerFinance) {
         state.farmerFinance.subTab = target.dataset.openFfSub;
         state.farmerFinance.selectedSchemeId = "";
+        navOpts.section = target.dataset.openFfSub;
       }
       if (target.dataset.openFfQuick && state.farmerFinance) {
         state.farmerFinance.schemeQuickFilter = target.dataset.openFfQuick;
@@ -1737,27 +2054,29 @@ function bindGlobalEvents() {
       if (target.dataset.openSkillCat && state.skillZone) {
         state.skillZone.subTab = "programs";
         state.skillZone.category = target.dataset.openSkillCat;
+        navOpts.section = "programs";
       }
       if (target.dataset.openMoneyScope && !target.dataset.commonZone) {
         const zFromScope = normalizeCommonZoneId(target.dataset.openMoneyScope);
-        if (zFromScope) state.activeCommonZone = zFromScope;
+        if (zFromScope) navOpts.commonZone = zFromScope;
         state.moneyLedgerScope = target.dataset.openMoneyScope;
         state.moneyRequestedUnauthorizedProfile = "";
       }
       if (target.dataset.openCommSub) {
         state.communitySubTab = target.dataset.openCommSub;
+        navOpts.sub = target.dataset.openCommSub;
       }
       if (target.dataset.openAdminSub) {
         state.adminSubTab = target.dataset.openAdminSub;
       }
       if (target.dataset.openFarmerTab) {
-        state.farmerZoneTab = target.dataset.openFarmerTab === "nearby" ? "nearby" : "overview";
+        navOpts.section = target.dataset.openFarmerTab === "nearby" ? "nearby" : "overview";
       } else if (target.dataset.farmerZoneTab) {
-        state.farmerZoneTab = target.dataset.farmerZoneTab === "nearby" ? "nearby" : "overview";
-      } else if (target.dataset.nav === "farmer-zone") {
-        state.farmerZoneTab = "overview";
+        navOpts.section = target.dataset.farmerZoneTab === "nearby" ? "nearby" : "overview";
+      } else if (nextRoute === "farmer-zone") {
+        navOpts.section = "overview";
       }
-      navigateTo(target.dataset.nav);
+      navigateTo(nextRoute, navOpts);
       return;
     }
 
@@ -2070,15 +2389,22 @@ function bindGlobalEvents() {
       return;
     }
 
-    // Student Hub interactions
-    if (target.dataset.studentSub) { state.studentSubTab = target.dataset.studentSub; renderActiveView(); return; }
+    // Student Hub interactions (updates URL hash cleanly for Back/Refresh)
+    if (target.dataset.studentSub) {
+      navigateTo("student", { section: target.dataset.studentSub, fromZone: state.lastZone || "student-zone" });
+      return;
+    }
     if (target.dataset.studentSem !== undefined) { state.studentSemester = parseInt(target.dataset.studentSem, 10) || 0; state.quizSubmitted = false; renderActiveView(); return; }
     if (target.dataset.studentCat) { state.studentCategory = target.dataset.studentCat; renderActiveView(); return; }
-    if (target.dataset.studentJumpSem) { state.studentSemester = parseInt(target.dataset.studentJumpSem, 10) || 0; state.studentSubTab = "materials"; renderActiveView(); return; }
+    if (target.dataset.studentJumpSem) {
+      state.studentSemester = parseInt(target.dataset.studentJumpSem, 10) || 0;
+      navigateTo("student", { section: "materials", fromZone: state.lastZone || "student-zone" });
+      return;
+    }
     if (target.dataset.readMaterial) { openMaterialReader(target.dataset.readMaterial); return; }
     if (target.dataset.quizQ) { state.quizAnswers[target.dataset.quizQ] = parseInt(target.dataset.quizOpt, 10); renderActiveView(); return; }
 
-    // Farmer Help & Agri Tools presets
+    // Farmer Help & Agri Tools presets (preserves parent zone context for nested Back!)
     if (target.dataset.loadCropTool || target.dataset.applyCropPreset) {
       const id = target.dataset.loadCropTool || target.dataset.applyCropPreset;
       const crop = CROP_PRESETS.find((c) => c.id === id);
@@ -2086,7 +2412,7 @@ function bindGlobalEvents() {
         state.fertInput = { ...state.fertInput, nPerHa: crop.npkPerHa.n, pPerHa: crop.npkPerHa.p, kPerHa: crop.npkPerHa.k };
         state.seedInput = { ...state.seedInput, rowSpacingCm: crop.spacingCm.row, plantSpacingCm: crop.spacingCm.plant };
         showToast(`Loaded ${crop.nameEn} NPK & spacing preset.`);
-        navigateTo("tools");
+        navigateTo("tools", { fromZone: state.lastZone || "farmer-zone" });
       }
       return;
     }
@@ -2121,8 +2447,13 @@ function bindGlobalEvents() {
       return;
     }
 
-    // Community & Careers
-    if (target.dataset.commSub) { state.communitySubTab = target.dataset.commSub; renderActiveView(); return; }
+    // Community & Careers (syncs sub-tab with hash cleanly without duplicate history entries)
+    if (target.dataset.commSub) {
+      state.communitySubTab = target.dataset.commSub;
+      if (state.route === "community") syncCurrentHistoryHash(true);
+      renderActiveView();
+      return;
+    }
     if (target.dataset.commTopic) { state.communityTopic = target.dataset.commTopic; renderActiveView(); return; }
     if (target.dataset.commCircle) { state.communityCircle = target.dataset.commCircle; renderActiveView(); return; }
     if (target.dataset.careerCat) { state.careerCategory = target.dataset.careerCat; renderActiveView(); return; }
@@ -3615,19 +3946,32 @@ function bindGlobalEvents() {
     }
   });
 
-  // Browser Back/Forward (popstate) & Hash deep link listeners
-  const syncRouteFromLocation = (popState) => {
-    const h = (window.location.hash || "").replace(/^#/, "");
-    const targetRoute = (h && VALID_ROUTES.has(h)) ? h : (popState?.route && VALID_ROUTES.has(popState.route) ? popState.route : "home");
-    if (popState && typeof popState.lastZone === "string") {
-      state.lastZone = popState.lastZone;
-    }
-    if (targetRoute !== state.route) {
-      navigateTo(targetRoute, false);
-    }
+  // Browser/Device Back & Forward (popstate) + Direct Hash Deep-Link Listener
+  const syncRouteFromLocation = (popState, fromHashChange = false) => {
+    const rawHash = window.location.hash || "";
+    // Prevent duplicate re-sync when hashchange fires right after pushState/popstate
+    if (fromHashChange && rawHash === lastSyncedHash) return;
+
+    const parsed = parseLocationHash(rawHash, VALID_ROUTES);
+    const hasPopRoute = popState && typeof popState.route === "string" && VALID_ROUTES.has(popState.route);
+    const targetRoute = parsed.route !== "home" || !hasPopRoute ? parsed.route : popState.route;
+    const targetSection = parsed.section || (hasPopRoute ? (popState.section || "") : "");
+    const targetSub = parsed.sub || (hasPopRoute ? (popState.sub || "") : "");
+    const targetLastZone = (popState && typeof popState.lastZone === "string") ? popState.lastZone : "";
+    const targetCommonZone = (popState && typeof popState.commonZone === "string") ? popState.commonZone : "";
+
+    navigateTo(targetRoute, {
+      section: targetSection,
+      sub: targetSub,
+      fromZone: targetLastZone,
+      commonZone: targetCommonZone,
+      fromPopState: !fromHashChange,
+      replace: fromHashChange,
+      popSeq: popState && typeof popState.navSeq === "number" ? popState.navSeq : undefined
+    });
   };
-  window.addEventListener("popstate", (e) => syncRouteFromLocation(e.state));
-  window.addEventListener("hashchange", () => syncRouteFromLocation(null));
+  window.addEventListener("popstate", (e) => syncRouteFromLocation(e.state, false));
+  window.addEventListener("hashchange", () => syncRouteFromLocation(null, true));
 
   // PWA Install Prompt
   window.addEventListener("beforeinstallprompt", (e) => {
@@ -3651,7 +3995,8 @@ bindFarmerFinanceEvents({
   showToast,
   withBusySubmit,
   openAuthModal,
-  loadOfficialMandiData
+  loadOfficialMandiData,
+  navigateTo
 });
 bindWomenFarmerEvents({
   state,
@@ -3690,18 +4035,21 @@ bindWomenNearbyEvents({
   renderActiveView,
   showToast,
   withBusySubmit,
-  openAuthModal
+  openAuthModal,
+  navigateTo
 });
 bindSkillZoneEvents({
   state,
   firebaseService,
   renderActiveView,
   showToast,
-  openAuthModal
+  openAuthModal,
+  navigateTo
 });
 bindAgriEntrepreneurshipEvents({
   state,
-  renderActiveView
+  renderActiveView,
+  navigateTo
 });
 bindHomePromoBannerAdminEvents({
   state,
@@ -3710,12 +4058,14 @@ bindHomePromoBannerAdminEvents({
   showToast,
   withBusySubmit
 });
-const initialHash = (window.location.hash || "").replace(/^#/, "");
-if (initialHash && VALID_ROUTES.has(initialHash)) {
-  navigateTo(initialHash, false);
-} else {
-  renderActiveView();
-}
+
+// Restore exact route + section + zone context on initial load / direct deep link / refresh
+const initialParsed = parseLocationHash(window.location.hash || "", VALID_ROUTES);
+navigateTo(initialParsed.route, {
+  section: initialParsed.section,
+  sub: initialParsed.sub,
+  replace: true
+});
 
 // Show auth session loading overlay ONLY when returning from Google Redirect or opening a protected route
 if (firebaseService.hasPendingRedirect()) {
