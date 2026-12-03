@@ -22,12 +22,7 @@ import {
 } from "./content-permissions.js";
 import { createInitialContentAdminUiState } from "./content-manager-admin-ui.js";
 import { createInitialContentStudioState } from "./content-manager-studio-ui.js";
-
-function extractYoutubeVideoId(url) {
-  const s = String(url || "").trim();
-  const m = s.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-  return m ? m[1] : "";
-}
+import { normalizeYouTubeUrlForSave } from "./edu-cms-utils.js";
 
 function findOwnItem(state, catKey, id) {
   const my = state.myUploadedContent || {};
@@ -466,9 +461,8 @@ export function bindContentManagerEvents({ state, firebaseService, showToast, re
             published: getBool("published")
           }, studio.editingId);
         } else if (catKey === "student_videos") {
-          const ytUrl = getStr("youtubeUrl");
-          const videoId = extractYoutubeVideoId(ytUrl);
-          if (!videoId) throw new Error("Please enter a valid YouTube video URL.");
+          const yt = normalizeYouTubeUrlForSave(getStr("youtubeUrl"), { allowPlaylist: false, required: true });
+          if (!yt.ok) throw new Error(yt.error || "Please enter a valid YouTube video URL.");
           const subjectKey = getStr("subjectKey") || "AGRONOMY";
           await firebaseService.saveStudyMaterial(uid, {
             title: getStr("title"),
@@ -478,10 +472,11 @@ export function bindContentManagerEvents({ state, firebaseService, showToast, re
             topic: getStr("topic"),
             category: "VIDEO_LECTURE",
             language: getStr("language") || "EN",
-            youtubeUrl: ytUrl,
-            youtubeVideoId: videoId,
-            thumbnailUrl: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
-            resourceUrl: ytUrl,
+            youtubeUrl: yt.watchUrl,
+            youtubeVideoId: yt.videoId,
+            thumbnailUrl: yt.thumbnailUrl,
+            resourceUrl: yt.watchUrl,
+            sourceUrl: yt.watchUrl,
             summary: getStr("summary"),
             sourceName: getStr("sourceName"),
             published: getBool("published")
@@ -581,17 +576,16 @@ export function bindContentManagerEvents({ state, firebaseService, showToast, re
             published: getBool("published")
           }, studio.editingId);
         } else if (catKey === "women_videos") {
-          const ytUrl = getStr("youtubeUrl");
-          const videoId = extractYoutubeVideoId(ytUrl);
-          if (!videoId) throw new Error("Please enter a valid YouTube video URL.");
+          const yt = normalizeYouTubeUrlForSave(getStr("youtubeUrl"), { allowPlaylist: false, required: true });
+          if (!yt.ok) throw new Error(yt.error || "Please enter a valid YouTube video URL.");
           await firebaseService.saveWomenVideo(uid, {
             title: getStr("title"),
             category: getStr("category"),
             language: getStr("language"),
             audience: getStr("audience"),
-            youtubeUrl: ytUrl,
-            videoId,
-            thumbnailUrl: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
+            youtubeUrl: yt.watchUrl,
+            videoId: yt.videoId,
+            thumbnailUrl: yt.thumbnailUrl,
             description: getStr("description"),
             sourceName: getStr("sourceName"),
             lastVerifiedDate: new Date().toISOString().slice(0, 10),
@@ -613,6 +607,8 @@ export function bindContentManagerEvents({ state, firebaseService, showToast, re
           const category = catKey === "agri_entrepreneurship_resources"
             ? "ENTREPRENEURSHIP_BUSINESS"
             : (getStr("category") || "AGRI_SKILL_DEV");
+          const ytCheck = normalizeYouTubeUrlForSave(getStr("youtubeUrl"), { allowPlaylist: true, required: false });
+          if (!ytCheck.ok) throw new Error(ytCheck.error || "Please enter a valid YouTube URL.");
           await firebaseService.saveSkillProgram(uid, {
             title: getStr("title"),
             category,
@@ -621,10 +617,10 @@ export function bindContentManagerEvents({ state, firebaseService, showToast, re
             duration: getStr("duration"),
             verifiedFees: getStr("verifiedFees"),
             description: getStr("description"),
-            youtubeUrl: getStr("youtubeUrl"),
+            youtubeUrl: ytCheck.canonicalUrl || "",
             pdfUrl: getStr("pdfUrl"),
             officialSourceUrl: getStr("officialSourceUrl"),
-            lessons: [{ id: "lesson_1", title: getStr("lessonTitle") || "Module 1: Overview", summary: getStr("description").slice(0, 200) }],
+            lessons: [{ id: "lesson_1", title: getStr("lessonTitle") || "Module 1: Overview" }],
             published: getBool("published")
           }, { editId: studio.editingId });
         } else if (catKey === "skill_career_resources") {

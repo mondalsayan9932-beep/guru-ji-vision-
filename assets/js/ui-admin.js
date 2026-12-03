@@ -156,7 +156,7 @@ function renderAdminMaterials(state) {
         </div>
         <input id="amTopic" type="text" maxlength="120" placeholder="Topic / Chapter (e.g. Tillage, IPM, Soil Colloids)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
         <div class="space-y-1.5">
-          <input id="amUrl" type="url" maxlength="400" placeholder="PDF / Official Resource URL (https://...)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+          <input id="amUrl" type="text" maxlength="400" placeholder="PDF / YouTube Video / Official Resource URL (https://...)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
           <label class="inline-flex items-center gap-2 text-xs font-bold text-[#1E7E45] cursor-pointer">
             <span>⬆️ Or upload PDF to Firebase Storage</span>
             <input id="amPdfUpload" type="file" accept="application/pdf" class="hidden" />

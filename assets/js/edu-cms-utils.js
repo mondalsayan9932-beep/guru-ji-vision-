@@ -118,13 +118,13 @@ const YOUTUBE_ALLOWED_HOSTS = new Set([
  * Rejects non-YouTube domains and non-HTTPS/HTTP schemes to prevent unsafe iframes.
  */
 export function extractYouTubeInfo(rawUrl = "") {
-  let input = String(rawUrl || "").trim();
+  let input = String(rawUrl || "").trim().replace(/^[<("']+|[>)"']+$/g, "").trim();
   if (!input) return { ok: false, error: "YouTube URL is required." };
 
   // Support bare 11-char video IDs or protocol-less YouTube links gracefully
   if (/^[a-zA-Z0-9_-]{11}$/.test(input)) {
     input = `https://www.youtube.com/watch?v=${input}`;
-  } else if (/^(www\.|m\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(input)) {
+  } else if (/^(www\.|m\.|music\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(input)) {
     input = `https://${input}`;
   }
 
@@ -132,7 +132,7 @@ export function extractYouTubeInfo(rawUrl = "") {
   try {
     parsed = new URL(input);
   } catch (_) {
-    return { ok: false, error: "Please enter a valid YouTube URL starting with https://." };
+    return { ok: false, error: "Please enter a valid YouTube URL (e.g., https://www.youtube.com/watch?v=... or https://youtu.be/...)." };
   }
 
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
@@ -196,6 +196,30 @@ export function extractYouTubeInfo(rawUrl = "") {
   }
 
   return { ok: false, error: "Could not detect a valid YouTube video or playlist ID in this URL." };
+}
+
+/**
+ * Authoritative validation helper for saving YouTube URLs across all Admin &
+ * Content Manager forms. Explicitly differentiates single videos vs playlists.
+ */
+export function normalizeYouTubeUrlForSave(rawUrl = "", { allowPlaylist = false, required = true } = {}) {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) {
+    return required
+      ? { ok: false, error: "YouTube URL is required." }
+      : { ok: true, empty: true, canonicalUrl: "", watchUrl: "", videoId: "", thumbnailUrl: "", isPlaylist: false };
+  }
+  const info = extractYouTubeInfo(trimmed);
+  if (!info.ok) return info;
+  if (!allowPlaylist && !info.videoId) {
+    return {
+      ok: false,
+      error: info.isPlaylist
+        ? "This is a YouTube playlist URL. Please paste a single YouTube video link (youtube.com/watch?v=..., youtu.be/..., embed/, or shorts/)."
+        : "Could not detect a valid 11-character YouTube Video ID in this URL."
+    };
+  }
+  return { ...info, empty: false };
 }
 
 /**

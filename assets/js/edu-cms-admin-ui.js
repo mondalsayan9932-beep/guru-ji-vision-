@@ -228,12 +228,12 @@ function renderCmsVideosSection(state, cms) {
           <h3 id="avFormTitle" class="text-base font-extrabold text-[#14532D]">Add YouTube Learning Video</h3>
           <button id="avCancelEdit" type="button" class="hidden text-xs font-bold text-rose-600">Cancel Edit</button>
         </div>
-        <p class="text-[11px] text-[#496052]">Paste any official YouTube video URL (youtube.com/watch?v=... or youtu.be/...). Video ID and thumbnail are verified automatically.</p>
+        <p class="text-[11px] text-[#496052]">Paste any official YouTube video URL (youtube.com/watch?v=..., youtu.be/..., embed/, or shorts/). Video ID and thumbnail are verified automatically.</p>
         <input id="avEditId" type="hidden" value="" />
         <input id="avTitle" type="text" required minlength="2" maxlength="150" placeholder="Video Title *" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-sm" />
         <input id="avTitleBn" type="text" maxlength="180" placeholder="Bengali Title (optional)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
-        <input id="avYoutubeUrl" type="url" required maxlength="400" placeholder="YouTube URL (https://www.youtube.com/watch?v=...) *" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs font-semibold" />
-        <input id="avThumbnailUrl" type="url" maxlength="400" placeholder="Custom Thumbnail URL (optional — auto-detected from YouTube)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
+        <input id="avYoutubeUrl" type="text" required maxlength="400" placeholder="YouTube URL (watch?v=, youtu.be/, embed/, or shorts/) *" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs font-semibold" />
+        <input id="avThumbnailUrl" type="text" maxlength="400" placeholder="Custom Thumbnail URL (optional — auto-detected from YouTube)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
         <div class="grid grid-cols-2 gap-2">
           <select id="avSubjectKey" class="px-3 py-2 rounded-xl border border-[#CDE0D3] bg-white text-xs">
             ${AGRI_SUBJECTS.map((s) => `<option value="${s.key}">${escapeHtml(s.en)}</option>`).join("")}

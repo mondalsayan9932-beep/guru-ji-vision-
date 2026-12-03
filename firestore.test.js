@@ -4582,6 +4582,511 @@ test("Content Upload Permissions: Multi-Category CM (Farmer, Women, Skill, Revie
   await assertFails(multiDb.collection("farmerCropGuides").doc("guide_rice_ipm").delete());
 });
 
+test("YouTube Videos (womenVideos) & Bilingual Skill Programs: FARMER/WOMEN_FARMER/BOTH audiences + bilingual metadata succeed; invalid URLs & unauthorized writes fail", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID, { email: "alice@agri.edu.in", email_verified: true }).firestore();
+  const publicDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastTime(5000);
+
+  // Admin publishes a Farmer YouTube training video (audience = FARMER)
+  await assertSucceeds(
+    adminDb.collection("womenVideos").doc("vid_farmer_drip_1").set({
+      title: "Drip Irrigation Setup for Vegetable Farmers",
+      titleBn: "সবজি চাষের জন্য ড্রিপ সেচ ব্যবস্থা",
+      description: "Practical field setup of drip lines and fertigation tank.",
+      descriptionBn: "ড্রিপ লাইন এবং ফার্টিগেশন ট্যাঙ্ক স্থাপনের ব্যবহারিক নির্দেশিকা।",
+      category: "MODERN_FARMING",
+      language: "BILINGUAL",
+      youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      videoId: "dQw4w9WgXcQ",
+      thumbnailUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      sourceName: "KVK Training",
+      audience: "FARMER",
+      skillCategory: "AGRI_SKILL_DEV",
+      published: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(publicDb.collection("womenVideos").doc("vid_farmer_drip_1").get());
+
+  // Invalid non-YouTube URL or empty videoId MUST FAIL
+  await assertFails(
+    adminDb.collection("womenVideos").doc("vid_bad_url").set({
+      title: "Invalid Link Video",
+      category: "MODERN_FARMING",
+      language: "EN",
+      youtubeUrl: "https://evil.example.com/watch?v=dQw4w9WgXcQ",
+      videoId: "dQw4w9WgXcQ",
+      audience: "WOMEN_FARMER",
+      published: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    adminDb.collection("womenVideos").doc("vid_empty_id").set({
+      title: "Playlist Missing VideoId",
+      category: "MODERN_FARMING",
+      language: "EN",
+      youtubeUrl: "https://www.youtube.com/playlist?list=PL1234567890",
+      videoId: "",
+      audience: "BOTH",
+      published: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    studentDb.collection("womenVideos").doc("vid_unauth").set({
+      title: "Unauthorized Video",
+      category: "MODERN_FARMING",
+      language: "EN",
+      youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      videoId: "dQw4w9WgXcQ",
+      audience: "FARMER",
+      published: true,
+      createdBy: STUDENT_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin publishes a Skill Program with full bilingual fields
+  await assertSucceeds(
+    adminDb.collection("skillPrograms").doc("prog_bilingual_1").set({
+      title: "Organic Vermicompost Production",
+      titleBn: "জৈব ভার্মিকম্পোস্ট উৎপাদন",
+      category: "ORGANIC_NATURAL_FARMING",
+      targetRoles: ["FARMER", "WOMEN_FARMER"],
+      provider: "KVK Training",
+      providerBn: "কেভিকে প্রশিক্ষণ",
+      description: "Complete step-by-step vermicompost bed setup and marketing.",
+      descriptionBn: "ধাপে ধাপে ভার্মিকম্পোস্ট বেড তৈরি ও বাজারজাতকরণ প্রশিক্ষণ।",
+      eligibility: "Open to farmers and SHG women",
+      eligibilityBn: "কৃষক এবং স্বনির্ভর গোষ্ঠীর নারীদের জন্য উন্মুক্ত",
+      duration: "2 Weeks",
+      durationBn: "২ সপ্তাহ",
+      verifiedFees: "Free",
+      verifiedFeesBn: "বিনামূল্যে",
+      certificateDetails: "Completion Certificate",
+      certificateDetailsBn: "সমাপ্তি শংসাপত্র",
+      objectivesEn: "Build low-cost compost beds.",
+      objectivesBn: "কম খরচে কম্পোস্ট বেড তৈরি করা।",
+      materialsEn: "Cow dung, crop residue, Eisenia fetida earthworms.",
+      materialsBn: "গোবর, ফসলের অবশিষ্টাংশ, কেঁচো।",
+      trainingMethodEn: "Video demonstration + field practice.",
+      trainingMethodBn: "ভিডিও প্রদর্শনী ও মাঠ পর্যায়ে অনুশীলন।",
+      practicalActivitiesEn: "Prepare a 6x3 ft vermibed.",
+      practicalActivitiesBn: "৬×৩ ফুট ভার্মিবেড তৈরি করুন।",
+      instructionsEn: "Keep moisture around 50%.",
+      instructionsBn: "আর্দ্রতা প্রায় ৫০% বজায় রাখুন।",
+      completionInfoEn: "Mark all lessons complete to unlock record.",
+      completionInfoBn: "সব পাঠ সম্পন্ন করলে রেকর্ড আনলক হবে।",
+      lessons: [{ id: "l1", title: "Bed Setup", titleBn: "বেড তৈরি", summary: "Prepare shaded pit." }],
+      published: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(publicDb.collection("skillPrograms").doc("prog_bilingual_1").get());
+});
+
+test("Skill Seminars & Workshops (skillSeminars): Published public read, drafts Admin-only, strict HTTPS URL validation & Admin-only write", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID, { email: "alice@agri.edu.in", email_verified: true }).firestore();
+  const publicDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastTime(5000);
+
+  // Admin creates published seminar
+  await assertSucceeds(
+    adminDb.collection("skillSeminars").doc("sem_live_1").set({
+      title: "Smart Soil Health & Precision Nutrient Workshop",
+      titleBn: "স্মার্ট মাটি স্বাস্থ্য ও সুষম সার ব্যবস্থাপনা কর্মশালা",
+      description: "Live interactive workshop for agriculture students and farmers.",
+      descriptionBn: "কৃষি শিক্ষার্থী ও কৃষকদের জন্য লাইভ কর্মশালা।",
+      posterUrl: "https://example.org/poster.jpg",
+      targetAudiences: ["AGRICULTURE_STUDENTS", "FARMERS", "WOMEN_FARMER"],
+      category: "WORKSHOP",
+      eventDate: "2026-12-20",
+      eventTime: "10:30 AM IST",
+      venueOrPlatform: "Google Meet + KVK Hall",
+      mode: "HYBRID",
+      organizer: "Guru Ji Vision Agri Network",
+      speaker: "Dr. S. Mondal",
+      registrationUrl: "https://forms.gle/example123",
+      youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      meetingUrl: "https://meet.google.com/abc-defg-hij",
+      contactDetails: "help@example.org",
+      additionalInfo: "Free participation certificate for attendees.",
+      status: "UPCOMING",
+      published: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin creates unpublished draft seminar
+  await assertSucceeds(
+    adminDb.collection("skillSeminars").doc("sem_draft_1").set({
+      title: "Internal Draft Seminar",
+      description: "Not yet published to public users.",
+      targetAudiences: ["EVERYONE"],
+      category: "SEMINAR",
+      mode: "ONLINE",
+      status: "UPCOMING",
+      published: false,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Public CAN read published seminar, CANNOT read draft seminar
+  await assertSucceeds(publicDb.collection("skillSeminars").doc("sem_live_1").get());
+  await assertFails(publicDb.collection("skillSeminars").doc("sem_draft_1").get());
+  await assertSucceeds(adminDb.collection("skillSeminars").doc("sem_draft_1").get());
+
+  // Non-HTTPS javascript: URL MUST FAIL
+  await assertFails(
+    adminDb.collection("skillSeminars").doc("sem_xss_blocked").set({
+      title: "Bad URL Seminar",
+      description: "Should fail javascript URL check.",
+      targetAudiences: ["EVERYONE"],
+      category: "SEMINAR",
+      mode: "ONLINE",
+      registrationUrl: "javascript:alert(1)",
+      status: "UPCOMING",
+      published: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Student CANNOT create or update seminars
+  await assertFails(
+    studentDb.collection("skillSeminars").doc("sem_student_blocked").set({
+      title: "Unauthorized Student Seminar",
+      description: "Must be blocked.",
+      targetAudiences: ["AGRICULTURE_STUDENTS"],
+      category: "SEMINAR",
+      mode: "ONLINE",
+      status: "UPCOMING",
+      published: true,
+      createdBy: STUDENT_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    studentDb.collection("skillSeminars").doc("sem_live_1").update({
+      title: "Tampered Seminar",
+      updatedAt: pastTime(1000),
+    })
+  );
+});
+
+test("Student Competitive Examinations: Private answer keys locked until release, private WhatsApp PII isolated, single-submission lock & anti-tampering enforced", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const studentADb = testEnv.authenticatedContext(STUDENT_UID, { email: "alice@agri.edu.in", email_verified: true }).firestore();
+  const studentBDb = testEnv.authenticatedContext(FARMER_UID, { email: "bob@agri.edu.in", email_verified: true }).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastTime(6000);
+
+  // 1. Admin creates competitive exam (resultsReleased = false)
+  await assertSucceeds(
+    adminDb.collection("competitiveExams").doc("exam_ibps_afo_1").set({
+      title: "IBPS AFO Practice Test #1",
+      titleBn: "IBPS AFO অনুশীলন পরীক্ষা #১",
+      examCategory: "IBPS_AFO",
+      description: "Independent practice test covering Agronomy & Soil Science.",
+      instructions: "Read every question carefully.",
+      durationMinutes: 60,
+      negativeMarkingEnabled: true,
+      negativeMarkPerWrong: 0.25,
+      resultReleaseMode: "ADMIN_RELEASE",
+      resultsReleased: false,
+      status: "LIVE",
+      published: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. Admin creates MCQ + Descriptive questions (no answer keys in public doc)
+  await assertSucceeds(
+    adminDb.collection("competitiveExamQuestions").doc("q_mcq_1").set({
+      examId: "exam_ibps_afo_1",
+      questionType: "MCQ",
+      orderIndex: 1,
+      subject: "Soil Science",
+      questionText: "Optimal soil pH range for most field crops is:",
+      options: ["4.0 - 4.5", "6.0 - 7.5", "8.5 - 9.5", "3.0 - 3.5"],
+      marks: 2,
+      wordLimit: 0,
+      published: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("competitiveExamQuestions").doc("q_desc_1").set({
+      examId: "exam_ibps_afo_1",
+      questionType: "DESCRIPTIVE",
+      orderIndex: 2,
+      subject: "Agronomy",
+      questionText: "Explain Integrated Nutrient Management (INM) in rice-wheat cropping system.",
+      options: [],
+      marks: 10,
+      wordLimit: 250,
+      published: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 3. Admin creates PRIVATE answer keys
+  await assertSucceeds(
+    adminDb.collection("competitiveExamAnswerKeys").doc("q_mcq_1").set({
+      examId: "exam_ibps_afo_1",
+      questionId: "q_mcq_1",
+      questionType: "MCQ",
+      correctIndex: 1,
+      explanation: "Most field crops prefer near-neutral pH (6.0-7.5).",
+      modelAnswer: "",
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Public can read published exam & questions, but students CANNOT read private answer keys before release!
+  await assertSucceeds(guestDb.collection("competitiveExams").doc("exam_ibps_afo_1").get());
+  await assertSucceeds(guestDb.collection("competitiveExamQuestions").doc("q_mcq_1").get());
+  await assertFails(studentADb.collection("competitiveExamAnswerKeys").doc("q_mcq_1").get());
+  await assertFails(guestDb.collection("competitiveExamAnswerKeys").doc("q_mcq_1").get());
+  await assertSucceeds(adminDb.collection("competitiveExamAnswerKeys").doc("q_mcq_1").get());
+
+  // 4. Student A registers with validated WhatsApp number & explicit consent
+  const regId = `exam_ibps_afo_1__${STUDENT_UID}`;
+  await assertSucceeds(
+    studentADb.collection("competitiveExamRegistrations").doc(regId).set({
+      examId: "exam_ibps_afo_1",
+      userId: STUDENT_UID,
+      studentName: "Alice Roy",
+      whatsappNumber: "+919876543210",
+      email: "alice@agri.edu.in",
+      institution: "BCKV Mohanpur",
+      examCategory: "IBPS_AFO",
+      consentAccepted: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Invalid WhatsApp number or missing consent MUST FAIL
+  await assertFails(
+    studentBDb.collection("competitiveExamRegistrations").doc(`exam_ibps_afo_1__${FARMER_UID}`).set({
+      examId: "exam_ibps_afo_1",
+      userId: FARMER_UID,
+      studentName: "Bob Sen",
+      whatsappNumber: "12345",
+      examCategory: "IBPS_AFO",
+      consentAccepted: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Private PII isolation: Student A & Admin can read regId; Student B & Guest are STRICTLY DENIED
+  await assertSucceeds(studentADb.collection("competitiveExamRegistrations").doc(regId).get());
+  await assertSucceeds(adminDb.collection("competitiveExamRegistrations").doc(regId).get());
+  await assertFails(studentBDb.collection("competitiveExamRegistrations").doc(regId).get());
+  await assertFails(guestDb.collection("competitiveExamRegistrations").doc(regId).get());
+
+  // 5. Student A creates an IN_PROGRESS attempt (zero descriptive marks/feedback)
+  const attemptId = `exam_ibps_afo_1__${STUDENT_UID}`;
+  const attemptBase = {
+    examId: "exam_ibps_afo_1",
+    userId: STUDENT_UID,
+    studentName: "Alice Roy",
+    examCategory: "IBPS_AFO",
+    status: "IN_PROGRESS",
+    mcqAnswers: { q_mcq_1: 1 },
+    descriptiveAnswers: { q_desc_1: "Combining organic manure, biofertilizers, and balanced NPK." },
+    timeTakenSec: 180,
+    mcqTotalMarks: 2,
+    mcqObtainedMarks: 0,
+    mcqCorrect: 0,
+    mcqIncorrect: 0,
+    mcqUnanswered: 1,
+    descriptiveTotalMarks: 10,
+    descriptiveObtainedMarks: 0,
+    descriptiveScores: {},
+    totalMarks: 12,
+    totalObtainedMarks: 0,
+    percentage: 0,
+    evaluationStatus: "PENDING",
+    examinerFeedback: "",
+    resultPublished: false,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertSucceeds(studentADb.collection("competitiveExamAttempts").doc(attemptId).set(attemptBase));
+
+  // Student A CANNOT tamper with descriptive marks or self-publish result!
+  await assertFails(
+    studentADb.collection("competitiveExamAttempts").doc(attemptId).update({
+      descriptiveObtainedMarks: 10,
+      descriptiveScores: { q_desc_1: 10 },
+      resultPublished: true,
+      updatedAt: pastTime(4000),
+    })
+  );
+
+  // Student A submits attempt (status -> SUBMITTED)
+  await assertSucceeds(
+    studentADb.collection("competitiveExamAttempts").doc(attemptId).update({
+      status: "SUBMITTED",
+      submittedAt: pastTime(3500),
+      updatedAt: pastTime(3500),
+    })
+  );
+
+  // SINGLE-SUBMISSION LOCK: Student A CANNOT edit attempt after SUBMITTED!
+  await assertFails(
+    studentADb.collection("competitiveExamAttempts").doc(attemptId).update({
+      mcqAnswers: { q_mcq_1: 2 },
+      updatedAt: pastTime(3000),
+    })
+  );
+
+  // Other student B CANNOT read Student A's attempt
+  await assertFails(studentBDb.collection("competitiveExamAttempts").doc(attemptId).get());
+
+  // 6. Admin evaluates MCQ + Descriptive answers & publishes result
+  await assertSucceeds(
+    adminDb.collection("competitiveExamAttempts").doc(attemptId).update({
+      mcqObtainedMarks: 2,
+      mcqCorrect: 1,
+      mcqIncorrect: 0,
+      mcqUnanswered: 0,
+      descriptiveObtainedMarks: 8,
+      descriptiveScores: { q_desc_1: 8 },
+      totalObtainedMarks: 10,
+      percentage: 83.33,
+      evaluationStatus: "PUBLISHED",
+      examinerFeedback: "Clear explanation of INM principles.",
+      resultPublished: true,
+      evaluatedBy: ADMIN_UID,
+      updatedAt: pastTime(2000),
+    })
+  );
+
+  // 7. Admin releases exam answer keys -> Student A can now read answer key; Guest still denied!
+  await assertSucceeds(
+    adminDb.collection("competitiveExams").doc("exam_ibps_afo_1").update({
+      resultsReleased: true,
+      updatedAt: pastTime(1500),
+    })
+  );
+  await assertSucceeds(studentADb.collection("competitiveExamAnswerKeys").doc("q_mcq_1").get());
+  await assertFails(guestDb.collection("competitiveExamAnswerKeys").doc("q_mcq_1").get());
+});
+
+test("Full-Field Write Stress Test: studyMaterials, skillPrograms, agricultureSchemes, nearbyServiceListings stay well below 1000-expression limit", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const cmUid = "cm_stress_user_1";
+  const cmEmail = "cmstress@gmail.com";
+  const cmDb = testEnv.authenticatedContext(cmUid, { email: cmEmail, email_verified: true }).firestore();
+  const ts = pastTime(5000);
+  const ts2 = pastTime(1500);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("contentManagerInvites").doc(cmEmail).set({
+      email: cmEmail,
+      status: "ACTIVE",
+      categories: { student_videos: true, skill_programs: true },
+      actions: { canCreate: true, canEditOwn: true, canDeleteOwn: true, canUploadFiles: true },
+      grantedByUid: ADMIN_UID,
+      grantedByEmail: ADMIN_EMAIL,
+      grantedAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("contentManagers").doc(cmUid).set({
+      uid: cmUid,
+      email: cmEmail,
+      role: "CONTENT_MANAGER",
+      status: "ACTIVE",
+      linkedAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // 1. Full-field studyMaterials (Admin + CM create & CM update)
+  const fullMat = {
+    title: "Full Material", titleBn: "পূর্ণ উপকরণ", semester: 3, subject: "Agronomy", subjectKey: "AGRONOMY", topic: "Rice",
+    category: "VIDEO_LECTURE", summary: "Detailed summary text", summaryBn: "বিস্তারিত সারাংশ", contentText: "Body text", contentTextBn: "বাংলা লেখা",
+    sourceName: "ICAR", sourceUrl: "https://icar.org.in", referenceCitation: "ICAR 2025", lastUpdatedDate: "2026-01-01",
+    downloadPermitted: true, contentOrigin: "OFFICIAL_PUBLICATION", examTags: ["ICAR"], popularityScore: 10, verifiedForAi: true,
+    language: "BILINGUAL", youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", youtubeVideoId: "dQw4w9WgXcQ", thumbnailUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+    examCategory: "IBPS_AFO", examYear: "2025", answerKeyUrl: "https://icar.org.in/key", pyqOrigin: "OFFICIAL_PYQ", fileName: "a.pdf", fileType: "PDF",
+    resourceUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", published: true, createdBy: cmUid, createdAt: ts, updatedAt: ts,
+  };
+  await assertSucceeds(cmDb.collection("studyMaterials").doc("cm_full_mat").set(fullMat));
+  await assertSucceeds(cmDb.collection("studyMaterials").doc("cm_full_mat").update({ title: "Updated Video", updatedAt: ts2 }));
+
+  // 2. Full-field bilingual skillPrograms (CM create & CM update)
+  await assertSucceeds(cmDb.collection("skillPrograms").doc("cm_full_skill").set({
+    title: "Full Skill", titleBn: "দক্ষতা", category: "AGRI_SKILL_DEV", targetRoles: ["EVERYONE"], provider: "ICAR", providerBn: "আইসিএআর",
+    description: "Full description here", descriptionBn: "বিস্তারিত", eligibility: "All", eligibilityBn: "সবাই", duration: "4 weeks", durationBn: "৪ সপ্তাহ",
+    verifiedFees: "Free", verifiedFeesBn: "বিনামূল্যে", certificateDetails: "Yes", certificateDetailsBn: "হ্যাঁ",
+    objectivesEn: "Obj", objectivesBn: "উদ্দেশ্য", materialsEn: "Mat", materialsBn: "উপকরণ", trainingMethodEn: "M", trainingMethodBn: "পদ্ধতি",
+    practicalActivitiesEn: "P", practicalActivitiesBn: "ব্যবহারিক", instructionsEn: "I", instructionsBn: "নির্দেশ", completionInfoEn: "C", completionInfoBn: "সমাপ্তি",
+    youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", courseUrl: "https://icar.org.in", pdfUrl: "https://icar.org.in/a.pdf",
+    applicationUrl: "https://icar.org.in/apply", officialSourceUrl: "https://icar.org.in", certificateUrl: "https://icar.org.in/cert",
+    lessons: [{ id: "l1", title: "L1", titleBn: "পাঠ ১" }], published: true, createdBy: cmUid, createdAt: ts, updatedAt: ts,
+  }));
+  await assertSucceeds(cmDb.collection("skillPrograms").doc("cm_full_skill").update({ title: "Updated Skill", updatedAt: ts2 }));
+
+  // 3. Full-field agricultureSchemes (Admin create & update)
+  await assertSucceeds(adminDb.collection("agricultureSchemes").doc("full_scheme").set({
+    schemeSlug: "pm-kisan", name: "PM KISAN", nameBn: "পিএম কিষান", category: "FINANCIAL_ASSISTANCE", secondaryCategories: ["WOMEN_FARMER"],
+    womenFarmerEligible: true, govtLevel: "CENTRAL", applicableState: "All India", applicableRegion: "All", applicableRegionBn: "সর্বভারত",
+    applicableDistricts: ["All"], purpose: "Income support", purposeBn: "আয় সহায়তা", benefits: "Rs 6000", benefitsBn: "৬০০০ টাকা",
+    eligibleCategories: "All", eligibleCategoriesBn: "সব", landholding: "Any", landholdingBn: "যেকোনো", tenantFarmers: "Check", tenantFarmersBn: "দেখুন",
+    womenFarmers: "Eligible", womenFarmersBn: "যোগ্য", ageLimit: "18+", ageLimitBn: "১৮+", incomeLimit: "Tax", incomeLimitBn: "কর",
+    residency: "India", residencyBn: "ভারত", whoCanApply: ["Farmers"], whoCanApplyBn: ["কৃষক"], whoCannotApply: ["Taxpayers"], whoCannotApplyBn: ["করদাতা"],
+    requiredDocuments: ["Aadhaar"], applicationProcess: "Online", applicationProcessBn: "অনলাইন", officialPortalUrl: "https://pmkisan.gov.in",
+    offlineProcess: "CSC", offlineProcessBn: "সিএসসি", department: "MoA", departmentBn: "কৃষি", helpline: "155261", helplineBn: "১৫৫২৬১", helplineTel: "155261",
+    deadline: "Open", deadlineBn: "খোলা", status: "ACTIVE", lastVerifiedDate: "2026-01-01", officialSourceUrl: "https://pmkisan.gov.in",
+    officialSourceName: "PM KISAN", lastUpdateNote: "Verified", published: true, createdBy: ADMIN_UID, createdAt: ts, updatedAt: ts,
+  }));
+  await assertSucceeds(adminDb.collection("agricultureSchemes").doc("full_scheme").update({ lastUpdateNote: "Re-verified", updatedAt: ts2 }));
+
+  // 4. Full-field nearbyServiceListings (Admin create & update)
+  await assertSucceeds(adminDb.collection("nearbyServiceListings").doc("full_nearby").set({
+    name: "Kisan Shop", nameBn: "কিষান দোকান", ownerName: "Ram", category: "SEED_SHOP", categories: ["SEED_SHOP"], address: "Main Road 1",
+    area: "Town", locality: "Market", district: "Nadia", state: "West Bengal", pinCode: "741235", phone: "9876543210", website: "https://example.org",
+    openingHours: "9-6", notes: "Seeds", lat: 23.0, lng: 88.5, dataSource: "ADMIN", verificationStatus: "ADMIN_VERIFIED", approvalStatus: "APPROVED",
+    publicationStatus: "PUBLISHED", published: true, isArchived: false, submittedBy: ADMIN_UID, submittedByName: "Admin", updatedBy: ADMIN_UID,
+    updatedByName: "Admin", verifiedBy: ADMIN_UID, lastVerifiedDate: "2026-01-01", createdAt: ts, updatedAt: ts,
+  }));
+  await assertSucceeds(adminDb.collection("nearbyServiceListings").doc("full_nearby").update({ notes: "Updated", updatedAt: ts2 }));
+});
+
+
+
 
 
 

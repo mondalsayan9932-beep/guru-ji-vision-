@@ -10,7 +10,7 @@
 // ============================================================================
 
 import { firebaseService } from "./firebase-service.js";
-import { extractYouTubeInfo } from "./edu-cms-utils.js";
+import { extractYouTubeInfo, normalizeYouTubeUrlForSave } from "./edu-cms-utils.js";
 import { mergeAgricultureSchemes } from "./govt-schemes-data.js";
 import {
   mergeWomenSuccessStories,
@@ -209,7 +209,7 @@ export function bindWomenCmsEvents({
       const editEl = document.getElementById("awvEditId");
       if (editEl) editEl.value = "";
       const titleEl = document.getElementById("awvFormTitle");
-      if (titleEl) titleEl.textContent = "Add Women Farmer YouTube Video";
+      if (titleEl) titleEl.textContent = "Add Farmer & Women Farmer YouTube Video";
       target.classList.add("hidden");
       return;
     }
@@ -438,18 +438,18 @@ export function bindWomenCmsEvents({
     const form = e.target;
     if (!form) return;
 
-    // Save Women Farmer YouTube Video
+    // Save Farmer / Women Farmer YouTube Video
     if (form.id === "adminWomenVideoForm") {
       e.preventDefault();
       if (!state.user || !state.isAdmin) { showToast("Admin access required.", true); return; }
       const rawUrl = document.getElementById("awvUrl")?.value?.trim() || "";
-      const yt = extractYouTubeInfo(rawUrl);
+      const yt = normalizeYouTubeUrlForSave(rawUrl, { allowPlaylist: false, required: true });
       if (!yt.ok) {
-        showToast(yt.error || "Please enter a valid YouTube URL (youtube.com or youtu.be).", true);
+        showToast(yt.error || "Please enter a valid YouTube video URL (youtube.com/watch?v=..., youtu.be/..., embed/, or shorts/).", true);
         return;
       }
       const title = document.getElementById("awvTitle")?.value?.trim() || "";
-      if (title.length < 2) { showToast("Please enter a valid English video title.", true); return; }
+      if (title.length < 2) { showToast("Please enter a valid English video title (minimum 2 characters).", true); return; }
 
       await withBusySubmit(form, async () => {
         try {
@@ -472,10 +472,15 @@ export function bindWomenCmsEvents({
           form.reset();
           const editEl = document.getElementById("awvEditId");
           if (editEl) editEl.value = "";
+          const titleEl = document.getElementById("awvFormTitle");
+          if (titleEl) titleEl.textContent = "Add Farmer & Women Farmer YouTube Video";
+          const dateEl = document.getElementById("awvVerifiedDate");
+          if (dateEl) dateEl.value = new Date().toISOString().slice(0, 10);
           document.getElementById("awvCancelEdit")?.classList.add("hidden");
-          showToast(editId ? "YouTube video updated!" : "YouTube video saved to Women Farmer Library!");
+          showToast(editId ? "YouTube video updated!" : "YouTube video saved and published!");
         } catch (err) {
-          showToast(err.message || "Unable to save YouTube video.", true);
+          console.error("Women/Farmer video save failed:", err);
+          showToast(err?.message || "Unable to save YouTube video.", true);
         }
       });
       return;

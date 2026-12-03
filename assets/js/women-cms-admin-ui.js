@@ -138,7 +138,7 @@ function renderAdminWomenVideosSection(state, allVideos) {
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
       <form id="adminWomenVideoForm" class="lg:col-span-5 gv-card p-5 space-y-2.5 h-fit">
         <div class="flex items-center justify-between">
-          <h4 id="awvFormTitle" class="text-base font-extrabold text-[#14532D]">Add Women Farmer YouTube Video</h4>
+          <h4 id="awvFormTitle" class="text-base font-extrabold text-[#14532D]">Add Farmer &amp; Women Farmer YouTube Video</h4>
           <button id="awvCancelEdit" type="button" class="hidden text-xs font-bold text-rose-600">Cancel Edit</button>
         </div>
         <input id="awvEditId" type="hidden" value="" />
@@ -158,8 +158,9 @@ function renderAdminWomenVideosSection(state, allVideos) {
         </div>
         <div class="grid grid-cols-2 gap-2">
           <select id="awvAudience" class="px-3 py-2 rounded-xl border border-[#CDE0D3] bg-white text-xs font-bold">
-            <option value="BOTH">Women Farmers &amp; Students</option>
-            <option value="WOMEN_FARMER">Women Farmers Only</option>
+            <option value="BOTH">Both (Women Farmers &amp; Farmers)</option>
+            <option value="WOMEN_FARMER">Women Farmer Only</option>
+            <option value="FARMER">Farmer Only</option>
           </select>
           <input id="awvVerifiedDate" type="date" value="${escapeHtml(new Date().toISOString().slice(0, 10))}" class="px-3 py-2 rounded-xl border border-[#CDE0D3] text-xs" />
         </div>
@@ -168,7 +169,7 @@ function renderAdminWomenVideosSection(state, allVideos) {
         <textarea id="awvDescBn" rows="2" maxlength="1200" placeholder="সংক্ষিপ্ত বিবরণ (বাংলা)" class="w-full px-3.5 py-2 rounded-xl border border-[#CDE0D3] text-xs"></textarea>
         <label class="flex items-center gap-2 text-xs font-bold text-[#14532D] pt-1">
           <input id="awvPublished" type="checkbox" checked class="w-4 h-4 accent-[#14532D]" />
-          Publish immediately to Women Farmer Zone (and Student Zone if shared)
+          Publish immediately (visible in target Zone &amp; Skill Courses Zone)
         </label>
         <button type="submit" class="w-full min-h-[44px] py-2.5 rounded-xl bg-[#14532D] hover:bg-[#0C3B20] text-white text-sm font-extrabold">
           Save YouTube Video

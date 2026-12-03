@@ -17,6 +17,7 @@ import { firebaseService } from "./firebase-service.js";
 import { resolveSubjectKey } from "./agri-education-data.js";
 import {
   extractYouTubeInfo,
+  normalizeYouTubeUrlForSave,
   validateStudyDocumentFile
 } from "./edu-cms-utils.js";
 
@@ -445,144 +446,168 @@ export function bindEduCmsEvents({
 
     // 1. Video Learning Form
     if (form.id === "adminVideoForm") {
-      await withBusySubmit(form, async () => {
-        const rawUrl = (document.getElementById("avYoutubeUrl")?.value || "").trim();
-        const yt = extractYouTubeInfo(rawUrl);
-        if (!yt.ok || !yt.videoId) {
-          throw new Error(yt.error || "Please enter a valid YouTube video URL (youtube.com/watch?v=... or youtu.be/...).");
-        }
-        const editId = document.getElementById("avEditId")?.value || "";
-        const customThumb = (document.getElementById("avThumbnailUrl")?.value || "").trim();
-        const title = document.getElementById("avTitle")?.value || "";
-        const subject = document.getElementById("avSubject")?.value || "";
+      try {
+        await withBusySubmit(form, async () => {
+          const rawUrl = (document.getElementById("avYoutubeUrl")?.value || "").trim();
+          const yt = normalizeYouTubeUrlForSave(rawUrl, { allowPlaylist: false, required: true });
+          if (!yt.ok) {
+            throw new Error(yt.error || "Please enter a valid YouTube video URL (youtube.com/watch?v=..., youtu.be/..., embed/, or shorts/).");
+          }
+          const editId = document.getElementById("avEditId")?.value || "";
+          const customThumb = (document.getElementById("avThumbnailUrl")?.value || "").trim();
+          const title = (document.getElementById("avTitle")?.value || "").trim();
+          const subject = (document.getElementById("avSubject")?.value || "").trim();
+          const summary = (document.getElementById("avDescription")?.value || "").trim();
+          if (title.length < 2) throw new Error("Video title must be at least 2 characters.");
+          if (subject.length < 2) throw new Error("Subject label must be at least 2 characters.");
+          if (summary.length < 5) throw new Error("Video description must be at least 5 characters.");
 
-        await firebaseService.saveStudyMaterial(
-          state.user.uid,
-          {
-            title,
-            titleBn: document.getElementById("avTitleBn")?.value || "",
-            semester: document.getElementById("avSemester")?.value || 1,
-            category: "VIDEO_LECTURE",
-            subjectKey: document.getElementById("avSubjectKey")?.value || resolveSubjectKey(subject, title),
-            subject,
-            topic: document.getElementById("avTopic")?.value || "",
-            language: document.getElementById("avLanguage")?.value || "EN",
-            resourceUrl: yt.watchUrl || yt.canonicalUrl,
-            youtubeUrl: yt.watchUrl || yt.canonicalUrl,
-            youtubeVideoId: yt.videoId,
-            thumbnailUrl: customThumb || yt.thumbnailUrl,
-            sourceName: document.getElementById("avSourceName")?.value || "YouTube Educational Lecture",
-            sourceUrl: yt.watchUrl || yt.canonicalUrl,
-            lastUpdatedDate: new Date().toISOString().slice(0, 10),
-            contentOrigin: "CURATED_REFERENCE",
-            summary: document.getElementById("avDescription")?.value || "",
-            contentText: "",
-            published: Boolean(document.getElementById("avPublished")?.checked),
-            verifiedForAi: false,
-            downloadPermitted: false
-          },
-          editId
-        );
-        resetVideoForm();
-        showToast(editId ? "Video lecture updated live!" : "Video lecture saved to Student Zone!");
-      });
+          await firebaseService.saveStudyMaterial(
+            state.user.uid,
+            {
+              title,
+              titleBn: document.getElementById("avTitleBn")?.value || "",
+              semester: document.getElementById("avSemester")?.value || 1,
+              category: "VIDEO_LECTURE",
+              subjectKey: document.getElementById("avSubjectKey")?.value || resolveSubjectKey(subject, title),
+              subject,
+              topic: document.getElementById("avTopic")?.value || "",
+              language: document.getElementById("avLanguage")?.value || "EN",
+              resourceUrl: yt.watchUrl || yt.canonicalUrl,
+              youtubeUrl: yt.watchUrl || yt.canonicalUrl,
+              youtubeVideoId: yt.videoId,
+              thumbnailUrl: customThumb || yt.thumbnailUrl,
+              sourceName: document.getElementById("avSourceName")?.value || "YouTube Educational Lecture",
+              sourceUrl: yt.watchUrl || yt.canonicalUrl,
+              lastUpdatedDate: new Date().toISOString().slice(0, 10),
+              contentOrigin: "CURATED_REFERENCE",
+              summary,
+              contentText: "",
+              published: Boolean(document.getElementById("avPublished")?.checked),
+              verifiedForAi: false,
+              downloadPermitted: false
+            },
+            editId
+          );
+          resetVideoForm();
+          showToast(editId ? "Video lecture updated live!" : "Video lecture saved to Student Zone!");
+        });
+      } catch (err) {
+        console.error("Admin video save failed:", err);
+        showToast(err?.message || "Failed to save YouTube video lecture. Check the URL and your Admin permissions.", true);
+      }
       return;
     }
 
     // 2. Official PYQ Paper Form
     if (form.id === "adminPyqForm") {
-      await withBusySubmit(form, async () => {
-        const editId = document.getElementById("apyqEditId")?.value || "";
-        const title = document.getElementById("apyqTitle")?.value || "";
-        const subject = document.getElementById("apyqSubject")?.value || "";
-        const pyqOrigin = document.getElementById("apyqOrigin")?.value || "OFFICIAL_PYQ";
-        const contentOrigin = pyqOrigin === "OFFICIAL_PYQ"
-          ? "OFFICIAL_PUBLICATION"
-          : (pyqOrigin === "AI_PRACTICE" ? "AI_PRACTICE" : "CURATED_REFERENCE");
+      try {
+        await withBusySubmit(form, async () => {
+          const editId = document.getElementById("apyqEditId")?.value || "";
+          const title = document.getElementById("apyqTitle")?.value || "";
+          const subject = document.getElementById("apyqSubject")?.value || "";
+          const pyqOrigin = document.getElementById("apyqOrigin")?.value || "OFFICIAL_PYQ";
+          const contentOrigin = pyqOrigin === "OFFICIAL_PYQ"
+            ? "OFFICIAL_PUBLICATION"
+            : (pyqOrigin === "AI_PRACTICE" ? "AI_PRACTICE" : "CURATED_REFERENCE");
 
-        await firebaseService.saveStudyMaterial(
-          state.user.uid,
-          {
-            title,
-            semester: document.getElementById("apyqSemester")?.value || 1,
-            category: "PYQ",
-            subjectKey: document.getElementById("apyqSubjectKey")?.value || resolveSubjectKey(subject, title),
-            subject,
-            topic: `${document.getElementById("apyqExamCategory")?.value || "Exam"} ${document.getElementById("apyqExamYear")?.value || ""}`.trim(),
-            examCategory: document.getElementById("apyqExamCategory")?.value || "BSC_SEMESTER",
-            examYear: document.getElementById("apyqExamYear")?.value || "",
-            pyqOrigin,
-            resourceUrl: document.getElementById("apyqPaperUrl")?.value || "",
-            answerKeyUrl: document.getElementById("apyqAnswerKeyUrl")?.value || "",
-            sourceName: document.getElementById("apyqSourceName")?.value || "Exam Authority",
-            sourceUrl: document.getElementById("apyqSourceUrl")?.value || "",
-            lastUpdatedDate: new Date().toISOString().slice(0, 10),
-            contentOrigin,
-            summary: document.getElementById("apyqSummary")?.value || "",
-            contentText: "",
-            downloadPermitted: Boolean(document.getElementById("apyqDownloadOk")?.checked),
-            published: Boolean(document.getElementById("apyqPublished")?.checked),
-            verifiedForAi: false
-          },
-          editId
-        );
-        resetPyqForm();
-        showToast(editId ? "PYQ paper updated live!" : "PYQ paper saved live!");
-      });
+          await firebaseService.saveStudyMaterial(
+            state.user.uid,
+            {
+              title,
+              semester: document.getElementById("apyqSemester")?.value || 1,
+              category: "PYQ",
+              subjectKey: document.getElementById("apyqSubjectKey")?.value || resolveSubjectKey(subject, title),
+              subject,
+              topic: `${document.getElementById("apyqExamCategory")?.value || "Exam"} ${document.getElementById("apyqExamYear")?.value || ""}`.trim(),
+              examCategory: document.getElementById("apyqExamCategory")?.value || "BSC_SEMESTER",
+              examYear: document.getElementById("apyqExamYear")?.value || "",
+              pyqOrigin,
+              resourceUrl: document.getElementById("apyqPaperUrl")?.value || "",
+              answerKeyUrl: document.getElementById("apyqAnswerKeyUrl")?.value || "",
+              sourceName: document.getElementById("apyqSourceName")?.value || "Exam Authority",
+              sourceUrl: document.getElementById("apyqSourceUrl")?.value || "",
+              lastUpdatedDate: new Date().toISOString().slice(0, 10),
+              contentOrigin,
+              summary: document.getElementById("apyqSummary")?.value || "",
+              contentText: "",
+              downloadPermitted: Boolean(document.getElementById("apyqDownloadOk")?.checked),
+              published: Boolean(document.getElementById("apyqPublished")?.checked),
+              verifiedForAi: false
+            },
+            editId
+          );
+          resetPyqForm();
+          showToast(editId ? "PYQ paper updated live!" : "PYQ paper saved live!");
+        });
+      } catch (err) {
+        console.error("Admin PYQ save failed:", err);
+        showToast(err?.message || "Failed to save PYQ paper.", true);
+      }
       return;
     }
 
     // 3. Practice Test & Mock Test Form
     if (form.id === "adminMockTestForm") {
-      await withBusySubmit(form, async () => {
-        const editId = document.getElementById("amtEditId")?.value || "";
-        await firebaseService.saveMockTest(
-          state.user.uid,
-          {
-            title: document.getElementById("amtTitle")?.value || "",
-            testType: document.getElementById("amtTestType")?.value || "MOCK_TEST",
-            durationMinutes: document.getElementById("amtDuration")?.value || 30,
-            examCategory: document.getElementById("amtExamCategory")?.value || "ALL",
-            subjectKey: document.getElementById("amtSubjectKey")?.value || "ALL",
-            semester: document.getElementById("amtSemester")?.value || 0,
-            difficulty: document.getElementById("amtDifficulty")?.value || "ALL",
-            description: document.getElementById("amtDescription")?.value || "",
-            onlyOfficialPyq: Boolean(document.getElementById("amtOfficialPyqOnly")?.checked),
-            published: Boolean(document.getElementById("amtPublished")?.checked)
-          },
-          editId
-        );
-        resetMockTestForm();
-        showToast(editId ? "Practice / Mock Test updated!" : "Practice / Mock Test created live!");
-      });
+      try {
+        await withBusySubmit(form, async () => {
+          const editId = document.getElementById("amtEditId")?.value || "";
+          await firebaseService.saveMockTest(
+            state.user.uid,
+            {
+              title: document.getElementById("amtTitle")?.value || "",
+              testType: document.getElementById("amtTestType")?.value || "MOCK_TEST",
+              durationMinutes: document.getElementById("amtDuration")?.value || 30,
+              examCategory: document.getElementById("amtExamCategory")?.value || "ALL",
+              subjectKey: document.getElementById("amtSubjectKey")?.value || "ALL",
+              semester: document.getElementById("amtSemester")?.value || 0,
+              difficulty: document.getElementById("amtDifficulty")?.value || "ALL",
+              description: document.getElementById("amtDescription")?.value || "",
+              onlyOfficialPyq: Boolean(document.getElementById("amtOfficialPyqOnly")?.checked),
+              published: Boolean(document.getElementById("amtPublished")?.checked)
+            },
+            editId
+          );
+          resetMockTestForm();
+          showToast(editId ? "Practice / Mock Test updated!" : "Practice / Mock Test created live!");
+        });
+      } catch (err) {
+        console.error("Admin Mock Test save failed:", err);
+        showToast(err?.message || "Failed to save Practice / Mock Test.", true);
+      }
       return;
     }
 
     // 4. Agricultural Learning Resource Form (All 7 Categories)
     if (form.id === "adminResourceForm") {
-      await withBusySubmit(form, async () => {
-        const editId = document.getElementById("aresEditId")?.value || "";
-        await firebaseService.saveDiscoveredStudyResource(
-          state.user.uid,
-          {
-            title: document.getElementById("aresTitle")?.value || "",
-            category: document.getElementById("aresCategory")?.value || "ICAR_RESOURCE",
-            subjectKey: document.getElementById("aresSubjectKey")?.value || "OTHER",
-            sourceWebsite: document.getElementById("aresSourceWebsite")?.value || "Official Institution",
-            topic: document.getElementById("aresTopic")?.value || "Agriculture",
-            language: document.getElementById("aresLanguage")?.value || "EN",
-            resourceOrigin: document.getElementById("aresOrigin")?.value || "OFFICIAL_ICAR",
-            publicationDate: document.getElementById("aresPubDate")?.value || new Date().toISOString().slice(0, 10),
-            sourceUrl: document.getElementById("aresSourceUrl")?.value || "",
-            summary: document.getElementById("aresSummary")?.value || "",
-            reviewStatus: document.getElementById("aresStatus")?.value || "APPROVED_PUBLISHED",
-            discoveryMethod: "ADMIN_SUBMITTED"
-          },
-          editId
-        );
-        resetResourceForm();
-        showToast(editId ? "Learning resource updated live!" : "Agricultural learning resource saved!");
-      });
+      try {
+        await withBusySubmit(form, async () => {
+          const editId = document.getElementById("aresEditId")?.value || "";
+          await firebaseService.saveDiscoveredStudyResource(
+            state.user.uid,
+            {
+              title: document.getElementById("aresTitle")?.value || "",
+              category: document.getElementById("aresCategory")?.value || "ICAR_RESOURCE",
+              subjectKey: document.getElementById("aresSubjectKey")?.value || "OTHER",
+              sourceWebsite: document.getElementById("aresSourceWebsite")?.value || "Official Institution",
+              topic: document.getElementById("aresTopic")?.value || "Agriculture",
+              language: document.getElementById("aresLanguage")?.value || "EN",
+              resourceOrigin: document.getElementById("aresOrigin")?.value || "OFFICIAL_ICAR",
+              publicationDate: document.getElementById("aresPubDate")?.value || new Date().toISOString().slice(0, 10),
+              sourceUrl: document.getElementById("aresSourceUrl")?.value || "",
+              summary: document.getElementById("aresSummary")?.value || "",
+              reviewStatus: document.getElementById("aresStatus")?.value || "APPROVED_PUBLISHED",
+              discoveryMethod: "ADMIN_SUBMITTED"
+            },
+            editId
+          );
+          resetResourceForm();
+          showToast(editId ? "Learning resource updated live!" : "Agricultural learning resource saved!");
+        });
+      } catch (err) {
+        console.error("Admin Learning Resource save failed:", err);
+        showToast(err?.message || "Failed to save Agricultural Learning Resource.", true);
+      }
       return;
     }
   });

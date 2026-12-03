@@ -100,6 +100,10 @@ import {
   createInitialSkillZoneState
 } from "./skill-zone-controller.js";
 import {
+  bindCompetitiveExamEvents,
+  createInitialCompExamState
+} from "./competitive-exam-controller.js";
+import {
   bindAgriEntrepreneurshipEvents,
   createInitialAgriEntrepreneurshipState,
   renderAgriEntrepreneurshipZoneView
@@ -121,6 +125,7 @@ import {
   createInitialEduCmsState
 } from "./edu-cms-controller.js";
 import {
+  normalizeYouTubeUrlForSave,
   resolveMockTestQuestions,
   validateStudyDocumentFile
 } from "./edu-cms-utils.js";
@@ -302,12 +307,19 @@ const state = {
   womenCms: createInitialWomenCmsState(),
   womenNearby: createInitialWomenNearbyState(),
 
-  // Phase 6: Skill Zone Training Programs, Career Preparation & Private User Progress
+  // Phase 6: Skill Zone Training Programs, Seminars, Competitive Exams, Career Preparation & Private User Progress
   skillPrograms: [],
   skillCareerResources: [],
+  skillSeminars: [],
+  competitiveExams: [],
+  competitiveExamQuestions: [],
+  competitiveExamAnswerKeys: [],
+  competitiveExamRegistrations: [],
+  competitiveExamAttempts: [],
   userSkillProgress: [],
   skillZone: createInitialSkillZoneState(),
   skillCms: createInitialSkillCmsState(),
+  compExam: createInitialCompExamState(),
 
   // Agri-Entrepreneurship Zone State (Agribusiness Ideas, DPR Cost Estimator & Scheme Search)
   agriEntrepreneurship: createInitialAgriEntrepreneurshipState(),
@@ -385,9 +397,12 @@ let toastTimer = null;
 function showToast(msg, isError = false) {
   const el = document.getElementById("toast");
   if (!el) return;
+  const errFlag = typeof isError === "string"
+    ? isError.toLowerCase() === "error" || isError.toLowerCase() === "danger"
+    : Boolean(isError);
   el.textContent = msg;
   el.classList.remove("hidden", "bg-[#14532D]", "bg-rose-700");
-  el.classList.add(isError ? "bg-rose-700" : "bg-[#14532D]");
+  el.classList.add(errFlag ? "bg-rose-700" : "bg-[#14532D]");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add("hidden"), 4200);
 }
@@ -591,7 +606,12 @@ function clearPrivateStateOnLogout() {
   state.directoryAuditLogs = [];
   state.nearbySyncRuns = [];
   state.userSkillProgress = [];
+  state.competitiveExamAnswerKeys = [];
+  state.competitiveExamRegistrations = [];
+  state.competitiveExamAttempts = [];
+  state.compExam = createInitialCompExamState();
   state.skillZone.viewingCertificateId = "";
+  state.skillZone.activeVideoModal = null;
   clearFarmerFinancePrivateState(state);
   clearWomenFarmerTransientState(state);
 
@@ -617,6 +637,9 @@ function clearPrivateStateOnLogout() {
         sigKey === "directoryAuditLogs" ||
         sigKey === "nearbySyncRuns" ||
         sigKey === "userSkillProgress" ||
+        sigKey === "competitiveExamAnswerKeys" ||
+        sigKey === "competitiveExamRegistrations" ||
+        sigKey === "competitiveExamAttempts" ||
         sigKey === "studentDoubtThreads" ||
         sigKey === "professorDoubtThreads" ||
         sigKey.startsWith("ff:") ||
@@ -718,7 +741,10 @@ const ROUTE_DATA_DEPS = {
   ]),
   "skill-zone": new Set([
     "studyMaterials", "quizzes", "mockTests", "careerOpportunities", "meetings", "communityPosts", "professors",
-    "skillPrograms", "skillCareerResources", "userSkillProgress", "userProfile"
+    "skillPrograms", "skillCareerResources", "skillSeminars", "womenVideos",
+    "competitiveExams", "competitiveExamQuestions", "competitiveExamAnswerKeys",
+    "competitiveExamRegistrations", "competitiveExamAttempts",
+    "userSkillProgress", "userProfile"
   ]),
   "agri-entrepreneurship": new Set([
     "agricultureSchemes", "skillPrograms", "communityPosts", "professors", "meetings", "firestoreMarketPrices"
@@ -754,7 +780,9 @@ const ROUTE_DATA_DEPS = {
     "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
     "nearbyServiceListings", "nearbySyncMeta", "nearbySyncRuns",
     "shgDirectoryListings", "shgDirectoryLoading", "shgDirectoryError", "directoryAuditLogs",
-    "skillPrograms", "skillCareerResources"
+    "skillPrograms", "skillCareerResources", "skillSeminars",
+    "competitiveExams", "competitiveExamQuestions", "competitiveExamAnswerKeys",
+    "competitiveExamRegistrations", "competitiveExamAttempts"
   ]),
   owner: new Set([
     "appSettings", "ownerUsers", "ownerAdmins", "ownerActivities",
@@ -3720,20 +3748,39 @@ function bindGlobalEvents() {
       if (form.id === "adminMaterialForm" && state.user) {
         await withBusySubmit(form, async () => {
           const editId = document.getElementById("amEditId").value;
+          const categoryVal = document.getElementById("amCategory").value;
+          const rawUrl = (document.getElementById("amUrl")?.value || "").trim();
+          let normalizedResourceUrl = rawUrl;
+          let youtubeUrl = "";
+          let youtubeVideoId = "";
+          let thumbnailUrl = "";
+          if (categoryVal === "VIDEO_LECTURE") {
+            const yt = normalizeYouTubeUrlForSave(rawUrl, { allowPlaylist: false, required: true });
+            if (!yt.ok) {
+              throw new Error(yt.error || "Please enter a valid YouTube video URL.");
+            }
+            normalizedResourceUrl = yt.canonicalUrl;
+            youtubeUrl = yt.canonicalUrl;
+            youtubeVideoId = yt.videoId;
+            thumbnailUrl = yt.thumbnailUrl;
+          }
           await firebaseService.saveStudyMaterial(
             state.user.uid,
             {
               title: document.getElementById("amTitle").value,
               titleBn: document.getElementById("amTitleBn")?.value || "",
               semester: document.getElementById("amSemester").value,
-              category: document.getElementById("amCategory").value,
+              category: categoryVal,
               subjectKey: document.getElementById("amSubjectKey")?.value || resolveSubjectKey(document.getElementById("amSubject").value, document.getElementById("amTitle").value),
               subject: document.getElementById("amSubject").value,
               topic: document.getElementById("amTopic")?.value || "",
               language: document.getElementById("amLanguage")?.value || "EN",
               fileName: document.getElementById("amFileName")?.value || "",
               fileType: document.getElementById("amFileType")?.value || "",
-              resourceUrl: document.getElementById("amUrl").value,
+              resourceUrl: normalizedResourceUrl,
+              youtubeUrl,
+              youtubeVideoId,
+              thumbnailUrl,
               sourceName: document.getElementById("amSourceName")?.value || "",
               sourceUrl: document.getElementById("amSourceUrl")?.value || "",
               referenceCitation: document.getElementById("amReference")?.value || "",
@@ -3755,7 +3802,11 @@ function bindGlobalEvents() {
           if (ftEl) ftEl.value = "";
           const metaEl = document.getElementById("amUploadMeta");
           if (metaEl) metaEl.textContent = "Uploaded files attach their cloud URL automatically.";
-          showToast(editId ? "Agriculture note updated live!" : "Agriculture note saved live to Firestore!");
+          showToast(
+            editId
+              ? (categoryVal === "VIDEO_LECTURE" ? "YouTube lecture updated live!" : "Agriculture note updated live!")
+              : (categoryVal === "VIDEO_LECTURE" ? "YouTube lecture published live to Firestore!" : "Agriculture note saved live to Firestore!")
+          );
         });
         return;
       }
@@ -4152,8 +4203,17 @@ bindSkillZoneEvents({
   firebaseService,
   renderActiveView,
   showToast,
+  withBusySubmit,
   openAuthModal,
   navigateTo
+});
+bindCompetitiveExamEvents({
+  state,
+  firebaseService,
+  renderActiveView,
+  showToast,
+  withBusySubmit,
+  openAuthModal
 });
 bindContentManagerEvents({
   state,

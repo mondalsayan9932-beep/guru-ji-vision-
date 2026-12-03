@@ -13,6 +13,7 @@ import {
   DEFAULT_APP_SETTINGS
 } from "./config.js";
 import { buildDoubtChatId, getTimestampMs, isValidGoogleMeetUrl, parseMeetingEpochMs } from "./calculators.js";
+import { normalizeYouTubeUrlForSave } from "./edu-cms-utils.js";
 import {
   buildScopedBudgetPayload,
   buildScopedTransactionPayload,
@@ -522,7 +523,8 @@ class FirebaseService {
       "announcements", "meetings", "professors", "appSettings", "homePromoBanner", "firestoreMarketPrices",
       "agricultureSchemes", "universitySyllabi", "discoveredStudyResources", "mockTests",
       "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
-      "skillPrograms", "skillCareerResources", "farmerCropGuides",
+      "skillPrograms", "skillCareerResources", "skillSeminars",
+      "competitiveExams", "competitiveExamQuestions", "farmerCropGuides",
       "nearbyServiceListings", "nearbySyncMeta", "shgDirectoryListings"
     ]);
     for (const [key, unsub] of this.activeUnsubs.entries()) {
@@ -731,7 +733,8 @@ class FirebaseService {
       "announcements", "meetings", "professors", "firestoreMarketPrices", "agricultureSchemes",
       "universitySyllabi", "discoveredStudyResources", "mockTests",
       "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
-      "skillPrograms", "skillCareerResources", "farmerCropGuides",
+      "skillPrograms", "skillCareerResources", "skillSeminars",
+      "competitiveExams", "competitiveExamQuestions", "farmerCropGuides",
       "appSettings", "homePromoBanner"
     ];
     // Prevent duplicate tear-down and re-subscription when the public query scope has not changed
@@ -995,6 +998,48 @@ class FirebaseService {
       onUpdate("skillCareerResources", list, true);
     }, () => {}));
 
+    // Skill Zone Seminars & Workshops (/skillSeminars)
+    const skillSemQ = isAdmin
+      ? query(collection(this.db, "skillSeminars"), limit(150))
+      : query(collection(this.db, "skillSeminars"), where("published", "==", true), limit(150));
+    this.setSub("skillSeminars", onSnapshot(skillSemQ, (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        createdAtMs: getTimestampMs(d.data().createdAt),
+        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt),
+        fromCloud: true
+      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onUpdate("skillSeminars", list, true);
+    }, () => {}));
+
+    // Student Competitive Examinations (/competitiveExams & /competitiveExamQuestions)
+    const compExamsQ = isAdmin
+      ? query(collection(this.db, "competitiveExams"), limit(120))
+      : query(collection(this.db, "competitiveExams"), where("published", "==", true), limit(120));
+    this.setSub("competitiveExams", onSnapshot(compExamsQ, (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        createdAtMs: getTimestampMs(d.data().createdAt),
+        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt),
+        fromCloud: true
+      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onUpdate("competitiveExams", list, true);
+    }, () => {}));
+
+    const compQsQ = isAdmin
+      ? query(collection(this.db, "competitiveExamQuestions"), limit(600))
+      : query(collection(this.db, "competitiveExamQuestions"), where("published", "==", true), limit(600));
+    this.setSub("competitiveExamQuestions", onSnapshot(compQsQ, (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
+      })).sort((a, b) => (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
+      onUpdate("competitiveExamQuestions", list, true);
+    }, () => {}));
+
     // Farmer Zone Dynamic Crop Production, Irrigation, Pest, Disease & Resistant Variety Guides (/farmerCropGuides)
     const cropGuidesQ = isAdmin
       ? query(collection(this.db, "farmerCropGuides"), limit(200))
@@ -1186,8 +1231,8 @@ class FirebaseService {
     const requiredPrivateKeys = [
       "farmerQueries", "quizAttempts", "studyBookmarks",
       "myPendingNearbyListings", "myPendingShgListings", "myCommunityPosts",
-      "userSkillProgress",
-      ...(isAdmin ? ["directoryAuditLogs", "nearbySyncRuns"] : [])
+      "userSkillProgress", "competitiveExamRegistrations", "competitiveExamAttempts",
+      ...(isAdmin ? ["directoryAuditLogs", "nearbySyncRuns", "competitiveExamAnswerKeys"] : [])
     ];
     if (this.privateSubKey === privKey && requiredPrivateKeys.every((k) => this.activeUnsubs.has(k))) {
       return;
@@ -1262,6 +1307,45 @@ class FirebaseService {
       },
       () => {}
     ));
+
+    // Competitive Exam Private Registrations (Owner-only or Admin)
+    const regQ = isAdmin
+      ? query(collection(this.db, "competitiveExamRegistrations"), limit(500))
+      : query(collection(this.db, "competitiveExamRegistrations"), where("userId", "==", uid), limit(100));
+    this.setSub("competitiveExamRegistrations", onSnapshot(regQ, (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        createdAtMs: getTimestampMs(d.data().createdAt),
+        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
+      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onUpdate("competitiveExamRegistrations", list);
+    }, () => {}));
+
+    // Competitive Exam Private Attempts (Owner-only or Admin)
+    const attQ = isAdmin
+      ? query(collection(this.db, "competitiveExamAttempts"), limit(500))
+      : query(collection(this.db, "competitiveExamAttempts"), where("userId", "==", uid), limit(100));
+    this.setSub("competitiveExamAttempts", onSnapshot(attQ, (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        submittedAtMs: getTimestampMs(d.data().submittedAt),
+        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
+      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onUpdate("competitiveExamAttempts", list);
+    }, () => {}));
+
+    if (isAdmin) {
+      this.setSub("competitiveExamAnswerKeys", onSnapshot(
+        query(collection(this.db, "competitiveExamAnswerKeys"), limit(600)),
+        (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          onUpdate("competitiveExamAnswerKeys", list);
+        },
+        () => {}
+      ));
+    }
 
     // Phase 6: Private Owner-Only User Skill Enrolment & Progress (/users/{uid}/skillProgress)
     this.setSub("userSkillProgress", onSnapshot(
@@ -2813,15 +2897,37 @@ class FirebaseService {
       "ALL", "BSC_SEMESTER", "ICAR_ENTRANCE", "ICAR_JRF", "CUET_PG", "IBPS_AFO", "NABARD", "STATE_AO", "OTHER_COMPETITIVE"
     ];
     const validPyqOrigins = ["OFFICIAL_PYQ", "PRACTICE_SET", "AI_PRACTICE"];
+    const category = ["NOTES_PDF", "VIDEO_LECTURE", "PYQ", "PRACTICAL"].includes(data.category) ? data.category : "NOTES_PDF";
+    const title = String(data.title || "").trim().slice(0, 150);
+    const subject = String(data.subject || "").trim().slice(0, 80);
+    const summary = String(data.summary || "").trim().slice(0, 1000);
+    if (title.length < 2) throw new Error("Title must be at least 2 characters.");
+    if (subject.length < 2) throw new Error("Subject must be at least 2 characters.");
+    if (summary.length < 5) throw new Error("Description / Summary must be at least 5 characters.");
+
+    let resourceUrl = String(data.resourceUrl || "").trim().slice(0, 400);
+    let youtubeUrl = String(data.youtubeUrl || "").trim().slice(0, 400);
+    let youtubeVideoId = String(data.youtubeVideoId || "").trim().slice(0, 20);
+    let thumbnailUrl = String(data.thumbnailUrl || "").trim().slice(0, 400);
+
+    if (category === "VIDEO_LECTURE") {
+      const yt = normalizeYouTubeUrlForSave(youtubeUrl || resourceUrl || youtubeVideoId, { allowPlaylist: false, required: true });
+      if (!yt.ok) throw new Error(yt.error || "Please provide a valid YouTube video URL.");
+      youtubeUrl = yt.watchUrl;
+      resourceUrl = yt.watchUrl;
+      youtubeVideoId = yt.videoId;
+      if (!thumbnailUrl) thumbnailUrl = yt.thumbnailUrl;
+    }
+
     const base = {
-      title: String(data.title || "").trim().slice(0, 150),
+      title,
       semester: Math.min(8, Math.max(1, parseInt(data.semester, 10) || 1)),
-      subject: String(data.subject || "").trim().slice(0, 80),
-      category: ["NOTES_PDF", "VIDEO_LECTURE", "PYQ", "PRACTICAL"].includes(data.category) ? data.category : "NOTES_PDF",
-      summary: String(data.summary || "").trim().slice(0, 1000),
+      subject,
+      category,
+      summary,
       contentText: String(data.contentText || "").trim().slice(0, 12000),
       verifiedForAi: data.verifiedForAi !== false,
-      resourceUrl: String(data.resourceUrl || "").trim().slice(0, 400),
+      resourceUrl,
       published: data.published !== false,
       updatedAt: serverTimestamp()
     };
@@ -2838,9 +2944,9 @@ class FirebaseService {
     if (data.contentOrigin && validOrigins.includes(data.contentOrigin)) base.contentOrigin = data.contentOrigin;
     if (Array.isArray(data.examTags) && data.examTags.length) base.examTags = data.examTags.slice(0, 10);
     if (data.language && validLanguages.includes(data.language)) base.language = data.language;
-    if (typeof data.youtubeUrl === "string" && data.youtubeUrl.trim()) base.youtubeUrl = data.youtubeUrl.trim().slice(0, 400);
-    if (typeof data.youtubeVideoId === "string" && data.youtubeVideoId.trim()) base.youtubeVideoId = data.youtubeVideoId.trim().slice(0, 20);
-    if (typeof data.thumbnailUrl === "string" && data.thumbnailUrl.trim()) base.thumbnailUrl = data.thumbnailUrl.trim().slice(0, 400);
+    if (youtubeUrl) base.youtubeUrl = youtubeUrl.slice(0, 400);
+    if (youtubeVideoId) base.youtubeVideoId = youtubeVideoId.slice(0, 20);
+    if (thumbnailUrl) base.thumbnailUrl = thumbnailUrl.slice(0, 400);
     if (data.examCategory && validExams.includes(data.examCategory)) base.examCategory = data.examCategory;
     if (typeof data.examYear === "string" && data.examYear.trim()) base.examYear = data.examYear.trim().slice(0, 20);
     if (typeof data.answerKeyUrl === "string" && data.answerKeyUrl.trim()) base.answerKeyUrl = data.answerKeyUrl.trim().slice(0, 400);
@@ -3722,22 +3828,30 @@ class FirebaseService {
       "SHG_FPO", "FINANCIAL_LITERACY"
     ];
     const validLangs = ["EN", "BN", "HI", "BILINGUAL"];
+    const validAudiences = ["WOMEN_FARMER", "FARMER", "BOTH"];
+    const title = String(data.title || "").trim().slice(0, 160);
+    if (title.length < 2) throw new Error("Video title must be at least 2 characters.");
+    const yt = normalizeYouTubeUrlForSave(data.youtubeUrl || data.videoId || "", { allowPlaylist: false, required: true });
+    if (!yt.ok) throw new Error(yt.error || "Please enter a valid YouTube video URL.");
     const base = {
-      title: String(data.title || "").trim().slice(0, 160),
+      title,
       titleBn: String(data.titleBn || "").trim().slice(0, 200),
       description: String(data.description || "").trim().slice(0, 1000),
       descriptionBn: String(data.descriptionBn || "").trim().slice(0, 1200),
       category: validCats.includes(data.category) ? data.category : "WOMEN_FARMER_TRAINING",
       language: validLangs.includes(data.language) ? data.language : "BILINGUAL",
-      youtubeUrl: String(data.youtubeUrl || "").trim().slice(0, 300),
-      videoId: String(data.videoId || "").trim().slice(0, 11),
-      thumbnailUrl: String(data.thumbnailUrl || "").trim().slice(0, 400),
+      youtubeUrl: yt.watchUrl.slice(0, 300),
+      videoId: yt.videoId.slice(0, 11),
+      thumbnailUrl: String(data.thumbnailUrl || yt.thumbnailUrl || "").trim().slice(0, 400),
       sourceName: String(data.sourceName || "Verified Agricultural Video").trim().slice(0, 160),
-      audience: data.audience === "WOMEN_FARMER" ? "WOMEN_FARMER" : "BOTH",
+      audience: validAudiences.includes(data.audience) ? data.audience : "BOTH",
       lastVerifiedDate: String(data.lastVerifiedDate || new Date().toISOString().slice(0, 10)).trim().slice(0, 20),
       published: data.published !== false,
       updatedAt: serverTimestamp()
     };
+    if (typeof data.skillCategory === "string" && data.skillCategory.trim()) {
+      base.skillCategory = data.skillCategory.trim().slice(0, 60);
+    }
     if (editId) {
       await updateDoc(doc(this.db, "womenVideos", editId), base);
     } else {
@@ -4579,26 +4693,46 @@ class FirebaseService {
       (Array.isArray(data.targetRoles) ? data.targetRoles : ["ALL"]).filter((r) => validRoles.has(r))
     ));
     const lessons = (Array.isArray(data.lessons) ? data.lessons : [])
-      .map((l, idx) => ({
-        id: String(l?.id || `l${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || `l${idx + 1}`,
-        title: String(l?.title || "").trim().slice(0, 180)
-      }))
+      .map((l, idx) => {
+        const entry = {
+          id: String(l?.id || `l${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || `l${idx + 1}`,
+          title: String(l?.title || "").trim().slice(0, 180)
+        };
+        if (typeof l?.titleBn === "string" && l.titleBn.trim()) {
+          entry.titleBn = l.titleBn.trim().slice(0, 200);
+        }
+        return entry;
+      })
       .filter((l) => l.title)
       .slice(0, 30);
     if (!lessons.length) throw new Error("At least 1 defined lesson is required.");
 
+    const title = String(data.title || "").trim().slice(0, 160);
+    const provider = String(data.provider || "").trim().slice(0, 140);
+    const description = String(data.description || "").trim().slice(0, 1200);
+    if (title.length < 2) throw new Error("Program title must be at least 2 characters.");
+    if (provider.length < 2) throw new Error("Training provider must be at least 2 characters.");
+    if (description.length < 5) throw new Error("Program description must be at least 5 characters.");
+
+    let normalizedYt = "";
+    if (String(data.youtubeUrl || "").trim()) {
+      const ytCheck = normalizeYouTubeUrlForSave(data.youtubeUrl, { allowPlaylist: true, required: false });
+      if (!ytCheck.ok) throw new Error(ytCheck.error || "Please enter a valid YouTube URL.");
+      normalizedYt = ytCheck.canonicalUrl || "";
+    }
+
     const base = {
-      title: String(data.title || "").trim().slice(0, 160),
+      title,
       titleBn: String(data.titleBn || "").trim().slice(0, 200),
       category: validCats.has(data.category) ? data.category : "AGRI_SKILL_DEV",
       targetRoles: targetRoles.length ? targetRoles : ["ALL"],
-      provider: String(data.provider || "").trim().slice(0, 140),
-      description: String(data.description || "").trim().slice(0, 1200),
+      provider,
+      description,
       eligibility: String(data.eligibility || "").trim().slice(0, 300),
       duration: String(data.duration || "").trim().slice(0, 100),
       verifiedFees: String(data.verifiedFees || "").trim().slice(0, 160),
       certificateDetails: String(data.certificateDetails || "").trim().slice(0, 260),
-      youtubeUrl: String(data.youtubeUrl || "").trim().slice(0, 400),
+      youtubeUrl: normalizedYt.slice(0, 400),
       courseUrl: String(data.courseUrl || "").trim().slice(0, 400),
       pdfUrl: String(data.pdfUrl || "").trim().slice(0, 400),
       applicationUrl: String(data.applicationUrl || "").trim().slice(0, 400),
@@ -4608,6 +4742,22 @@ class FirebaseService {
       published: Boolean(data.published),
       updatedAt: serverTimestamp()
     };
+
+    const optBilingualFields = [
+      ["providerBn", 180], ["descriptionBn", 1500], ["eligibilityBn", 400],
+      ["durationBn", 140], ["verifiedFeesBn", 200], ["certificateDetailsBn", 320],
+      ["objectivesEn", 1000], ["objectivesBn", 1200],
+      ["materialsEn", 800], ["materialsBn", 1000],
+      ["trainingMethodEn", 800], ["trainingMethodBn", 1000],
+      ["practicalActivitiesEn", 1000], ["practicalActivitiesBn", 1200],
+      ["instructionsEn", 1200], ["instructionsBn", 1500],
+      ["completionInfoEn", 600], ["completionInfoBn", 800]
+    ];
+    optBilingualFields.forEach(([key, maxLen]) => {
+      if (typeof data[key] === "string" && data[key].trim()) {
+        base[key] = data[key].trim().slice(0, maxLen);
+      }
+    });
 
     if (editId) {
       await updateDoc(doc(this.db, "skillPrograms", editId), base);
@@ -4647,6 +4797,13 @@ class FirebaseService {
       (Array.isArray(data.targetRoles) ? data.targetRoles : ["ALL"]).filter((r) => validRoles.has(r))
     ));
 
+    let normalizedCareerYt = "";
+    if (String(data.youtubeUrl || "").trim()) {
+      const ytCheck = normalizeYouTubeUrlForSave(data.youtubeUrl, { allowPlaylist: true, required: false });
+      if (!ytCheck.ok) throw new Error(ytCheck.error || "Please enter a valid YouTube URL.");
+      normalizedCareerYt = ytCheck.canonicalUrl || "";
+    }
+
     const base = {
       title: String(data.title || "").trim().slice(0, 160),
       titleBn: String(data.titleBn || "").trim().slice(0, 200),
@@ -4659,7 +4816,7 @@ class FirebaseService {
       deadline: String(data.deadline || "").trim().slice(0, 60),
       officialSourceUrl: String(data.officialSourceUrl || "").trim().slice(0, 400),
       applicationUrl: String(data.applicationUrl || "").trim().slice(0, 400),
-      youtubeUrl: String(data.youtubeUrl || "").trim().slice(0, 400),
+      youtubeUrl: normalizedCareerYt.slice(0, 400),
       pdfUrl: String(data.pdfUrl || "").trim().slice(0, 400),
       verifiedNote: String(data.verifiedNote || "").trim().slice(0, 260),
       published: Boolean(data.published),
@@ -5033,6 +5190,338 @@ class FirebaseService {
   async deleteFarmerCropGuide(id) {
     if (!this.ready || !id) return;
     await this.mods.fsMod.deleteDoc(this.mods.fsMod.doc(this.db, "farmerCropGuides", id));
+  }
+
+  // --------------------------------------------------------------------------
+  // 18. SKILL ZONE SEMINARS & WORKSHOPS (/skillSeminars)
+  // --------------------------------------------------------------------------
+  async saveSkillSeminar(uid, data, editId = "") {
+    if (!this.ready || !uid) throw new Error("Authorized Admin sign-in required.");
+    const { collection, doc, addDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    const validAudiences = new Set(["EVERYONE", "WOMEN_FARMER", "AGRICULTURE_STUDENTS", "FARMERS"]);
+    const validCategories = new Set(["SEMINAR", "WORKSHOP", "WEBINAR", "FIELD_DEMO", "TRAINING_CAMP", "CONFERENCE"]);
+    const validModes = new Set(["ONLINE", "OFFLINE", "HYBRID"]);
+    const validStatuses = new Set(["UPCOMING", "ONGOING", "COMPLETED"]);
+
+    const title = String(data.title || "").trim().slice(0, 180);
+    const description = String(data.description || "").trim().slice(0, 2000);
+    if (title.length < 2) throw new Error("Seminar/Workshop title must be at least 2 characters.");
+    if (description.length < 5) throw new Error("Description must be at least 5 characters.");
+
+    let youtubeUrl = "";
+    if (String(data.youtubeUrl || "").trim()) {
+      const yt = normalizeYouTubeUrlForSave(data.youtubeUrl, { allowPlaylist: true, required: false });
+      if (!yt.ok) throw new Error(yt.error || "Please enter a valid YouTube recording/video URL.");
+      youtubeUrl = yt.canonicalUrl || "";
+    }
+
+    const rawAudiences = Array.isArray(data.targetAudiences) ? data.targetAudiences : ["EVERYONE"];
+    const targetAudiences = Array.from(new Set(rawAudiences.filter((a) => validAudiences.has(a))));
+
+    const base = {
+      title,
+      titleBn: String(data.titleBn || "").trim().slice(0, 220),
+      description,
+      descriptionBn: String(data.descriptionBn || "").trim().slice(0, 2500),
+      posterUrl: String(data.posterUrl || "").trim().slice(0, 600),
+      targetAudiences: targetAudiences.length ? targetAudiences : ["EVERYONE"],
+      category: validCategories.has(data.category) ? data.category : "SEMINAR",
+      eventDate: String(data.eventDate || "").trim().slice(0, 30),
+      eventTime: String(data.eventTime || "").trim().slice(0, 40),
+      venueOrPlatform: String(data.venueOrPlatform || "").trim().slice(0, 200),
+      mode: validModes.has(data.mode) ? data.mode : "ONLINE",
+      organizer: String(data.organizer || "").trim().slice(0, 160),
+      speaker: String(data.speaker || "").trim().slice(0, 160),
+      registrationUrl: String(data.registrationUrl || "").trim().slice(0, 400),
+      youtubeUrl: youtubeUrl.slice(0, 400),
+      meetingUrl: String(data.meetingUrl || "").trim().slice(0, 400),
+      contactDetails: String(data.contactDetails || "").trim().slice(0, 240),
+      additionalInfo: String(data.additionalInfo || "").trim().slice(0, 1200),
+      status: validStatuses.has(data.status) ? data.status : "UPCOMING",
+      published: Boolean(data.published),
+      updatedAt: serverTimestamp()
+    };
+
+    if (editId) {
+      await updateDoc(doc(this.db, "skillSeminars", editId), base);
+      return editId;
+    }
+    const ref = await addDoc(collection(this.db, "skillSeminars"), {
+      ...base,
+      createdBy: uid,
+      createdAt: serverTimestamp()
+    });
+    return ref.id;
+  }
+
+  async setSkillSeminarPublished(id, published) {
+    if (!this.ready || !id) return;
+    const { doc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    await updateDoc(doc(this.db, "skillSeminars", id), {
+      published: Boolean(published),
+      updatedAt: serverTimestamp()
+    });
+  }
+
+  async deleteSkillSeminar(id) {
+    if (!this.ready || !id) return;
+    await this.mods.fsMod.deleteDoc(this.mods.fsMod.doc(this.db, "skillSeminars", id));
+  }
+
+  // --------------------------------------------------------------------------
+  // 19. STUDENT COMPETITIVE EXAMINATIONS (EXAMS, QUESTIONS, KEYS, REG & ATTEMPTS)
+  // --------------------------------------------------------------------------
+  async saveCompetitiveExam(uid, data, editId = "") {
+    if (!this.ready || !uid) throw new Error("Admin sign-in required.");
+    const { collection, doc, addDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    const validCats = new Set([
+      "IBPS_AFO", "NABARD_GRADE_A", "WBPSC_ADO", "AGRICULTURE_OFFICER", "ICAR_ENTRANCE", "OTHER"
+    ]);
+    const validRelease = new Set(["IMMEDIATE_AFTER_SUBMIT", "ADMIN_RELEASE"]);
+    const validStatuses = new Set(["UPCOMING", "LIVE", "CLOSED"]);
+
+    const title = String(data.title || "").trim().slice(0, 180);
+    const description = String(data.description || "").trim().slice(0, 1500);
+    if (title.length < 3) throw new Error("Exam title must be at least 3 characters.");
+    if (description.length < 5) throw new Error("Exam description must be at least 5 characters.");
+
+    const durationMinutes = Math.min(360, Math.max(5, parseInt(data.durationMinutes, 10) || 60));
+    const negativeMarkingEnabled = Boolean(data.negativeMarkingEnabled);
+    const negativeMarkPerWrong = negativeMarkingEnabled
+      ? Math.min(5, Math.max(0, Number(data.negativeMarkPerWrong) || 0.25))
+      : 0;
+    const resultReleaseMode = validRelease.has(data.resultReleaseMode) ? data.resultReleaseMode : "ADMIN_RELEASE";
+    const resultsReleased = resultReleaseMode === "IMMEDIATE_AFTER_SUBMIT" ? true : Boolean(data.resultsReleased);
+
+    const base = {
+      title,
+      titleBn: String(data.titleBn || "").trim().slice(0, 220),
+      examCategory: validCats.has(data.examCategory) ? data.examCategory : "IBPS_AFO",
+      description,
+      descriptionBn: String(data.descriptionBn || "").trim().slice(0, 1800),
+      instructions: String(data.instructions || "").trim().slice(0, 2000),
+      durationMinutes,
+      negativeMarkingEnabled,
+      negativeMarkPerWrong,
+      resultReleaseMode,
+      resultsReleased,
+      descriptiveDeadline: String(data.descriptiveDeadline || "").trim().slice(0, 40),
+      status: validStatuses.has(data.status) ? data.status : "LIVE",
+      published: Boolean(data.published),
+      updatedAt: serverTimestamp()
+    };
+
+    if (editId) {
+      await updateDoc(doc(this.db, "competitiveExams", editId), base);
+      return editId;
+    }
+    const ref = await addDoc(collection(this.db, "competitiveExams"), {
+      ...base,
+      createdBy: uid,
+      createdAt: serverTimestamp()
+    });
+    return ref.id;
+  }
+
+  async setCompetitiveExamFlags(examId, patch = {}) {
+    if (!this.ready || !examId) return;
+    const { doc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    const payload = { updatedAt: serverTimestamp() };
+    if (typeof patch.published === "boolean") payload.published = patch.published;
+    if (typeof patch.resultsReleased === "boolean") payload.resultsReleased = patch.resultsReleased;
+    if (typeof patch.status === "string" && ["UPCOMING", "LIVE", "CLOSED"].includes(patch.status)) {
+      payload.status = patch.status;
+    }
+    await updateDoc(doc(this.db, "competitiveExams", examId), payload);
+  }
+
+  async deleteCompetitiveExam(examId) {
+    if (!this.ready || !examId) return;
+    await this.mods.fsMod.deleteDoc(this.mods.fsMod.doc(this.db, "competitiveExams", examId));
+  }
+
+  async saveCompetitiveExamQuestion(uid, data, editId = "") {
+    if (!this.ready || !uid) throw new Error("Admin sign-in required.");
+    const { collection, doc, setDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    const examId = String(data.examId || "").trim();
+    if (!examId) throw new Error("Exam ID is required.");
+    const questionType = data.questionType === "DESCRIPTIVE" ? "DESCRIPTIVE" : "MCQ";
+    const questionText = String(data.questionText || "").trim().slice(0, 1200);
+    if (questionText.length < 5) throw new Error("Question text must be at least 5 characters.");
+    const marks = Math.min(100, Math.max(0.5, Number(data.marks) || (questionType === "MCQ" ? 1 : 10)));
+    const orderIndex = Math.min(500, Math.max(1, parseInt(data.orderIndex, 10) || 1));
+
+    const options = questionType === "MCQ"
+      ? (Array.isArray(data.options) ? data.options : []).map((o) => String(o || "").trim().slice(0, 240))
+      : [];
+    if (questionType === "MCQ" && (options.length !== 4 || options.some((o) => !o))) {
+      throw new Error("All 4 options are required for MCQ questions.");
+    }
+
+    const qRef = editId
+      ? doc(this.db, "competitiveExamQuestions", editId)
+      : doc(collection(this.db, "competitiveExamQuestions"));
+    const qId = qRef.id;
+
+    const qPayload = {
+      examId,
+      questionType,
+      orderIndex,
+      subject: String(data.subject || "Agriculture").trim().slice(0, 100),
+      questionText,
+      questionTextBn: String(data.questionTextBn || "").trim().slice(0, 1400),
+      options,
+      marks,
+      wordLimit: questionType === "DESCRIPTIVE" ? Math.min(3000, Math.max(50, parseInt(data.wordLimit, 10) || 300)) : 0,
+      published: data.published !== false,
+      updatedAt: serverTimestamp()
+    };
+
+    const keyPayload = {
+      examId,
+      questionId: qId,
+      questionType,
+      correctIndex: questionType === "MCQ" ? Math.min(3, Math.max(0, parseInt(data.correctIndex, 10) || 0)) : -1,
+      explanation: String(data.explanation || "").trim().slice(0, 1200),
+      modelAnswer: String(data.modelAnswer || "").trim().slice(0, 2000),
+      updatedAt: serverTimestamp()
+    };
+
+    if (editId) {
+      await updateDoc(qRef, qPayload);
+      await setDoc(doc(this.db, "competitiveExamAnswerKeys", qId), {
+        ...keyPayload,
+        createdBy: uid,
+        createdAt: serverTimestamp()
+      }, { merge: true });
+    } else {
+      await setDoc(qRef, { ...qPayload, createdBy: uid, createdAt: serverTimestamp() });
+      await setDoc(doc(this.db, "competitiveExamAnswerKeys", qId), {
+        ...keyPayload,
+        createdBy: uid,
+        createdAt: serverTimestamp()
+      });
+    }
+    return qId;
+  }
+
+  async deleteCompetitiveExamQuestion(qId) {
+    if (!this.ready || !qId) return;
+    const { doc, deleteDoc } = this.mods.fsMod;
+    await deleteDoc(doc(this.db, "competitiveExamQuestions", qId));
+    await deleteDoc(doc(this.db, "competitiveExamAnswerKeys", qId)).catch(() => {});
+  }
+
+  async fetchReleasedAnswerKeysForExam(examId) {
+    if (!this.ready || !examId) return [];
+    const { collection, query, where, getDocs } = this.mods.fsMod;
+    const snap = await getDocs(query(collection(this.db, "competitiveExamAnswerKeys"), where("examId", "==", examId)));
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  }
+
+  async saveCompetitiveExamRegistration(uid, data) {
+    if (!this.ready || !uid) throw new Error("Sign in to register for this examination.");
+    const { doc, getDoc, setDoc, serverTimestamp } = this.mods.fsMod;
+    const examId = String(data.examId || "").trim();
+    if (!examId) throw new Error("Exam ID is required.");
+    const regId = `${examId}_${uid}`.slice(0, 128);
+    const ref = doc(this.db, "competitiveExamRegistrations", regId);
+    const existing = await getDoc(ref);
+
+    const payload = {
+      examId,
+      userId: uid,
+      studentName: String(data.studentName || "").trim().slice(0, 100),
+      whatsappNumber: String(data.whatsappNumber || "").replace(/[^\d+]/g, "").slice(0, 20),
+      email: String(data.email || "").trim().slice(0, 120),
+      institution: String(data.institution || "").trim().slice(0, 140),
+      examCategory: String(data.examCategory || "IBPS_AFO").trim().slice(0, 40),
+      consentAccepted: true,
+      updatedAt: serverTimestamp()
+    };
+    if (!existing.exists()) {
+      payload.createdAt = serverTimestamp();
+    } else {
+      payload.createdAt = existing.data().createdAt;
+    }
+    await setDoc(ref, payload);
+    return regId;
+  }
+
+  async saveCompetitiveExamAttempt(uid, data) {
+    if (!this.ready || !uid) throw new Error("Sign in to save your exam attempt.");
+    const { doc, getDoc, setDoc, serverTimestamp } = this.mods.fsMod;
+    const examId = String(data.examId || "").trim();
+    if (!examId) throw new Error("Exam ID is required.");
+    const attemptId = `${examId}_${uid}`.slice(0, 128);
+    const ref = doc(this.db, "competitiveExamAttempts", attemptId);
+    const existing = await getDoc(ref);
+
+    if (existing.exists() && existing.data().status === "SUBMITTED") {
+      throw new Error("This examination has already been submitted and cannot be modified.");
+    }
+
+    const status = data.status === "SUBMITTED" ? "SUBMITTED" : "IN_PROGRESS";
+    const payload = {
+      examId,
+      userId: uid,
+      studentName: String(data.studentName || "").trim().slice(0, 100),
+      examCategory: String(data.examCategory || "IBPS_AFO").trim().slice(0, 40),
+      status,
+      mcqAnswers: data.mcqAnswers && typeof data.mcqAnswers === "object" ? data.mcqAnswers : {},
+      descriptiveAnswers: data.descriptiveAnswers && typeof data.descriptiveAnswers === "object" ? data.descriptiveAnswers : {},
+      timeTakenSec: Math.min(86400, Math.max(0, parseInt(data.timeTakenSec, 10) || 0)),
+      mcqTotalMarks: Number(data.mcqTotalMarks) || 0,
+      mcqObtainedMarks: Number(data.mcqObtainedMarks) || 0,
+      mcqCorrect: parseInt(data.mcqCorrect, 10) || 0,
+      mcqIncorrect: parseInt(data.mcqIncorrect, 10) || 0,
+      mcqUnanswered: parseInt(data.mcqUnanswered, 10) || 0,
+      descriptiveTotalMarks: Number(data.descriptiveTotalMarks) || 0,
+      descriptiveObtainedMarks: 0,
+      descriptiveScores: {},
+      totalMarks: Number(data.totalMarks) || 0,
+      totalObtainedMarks: Number(data.totalObtainedMarks) || 0,
+      percentage: Number(data.percentage) || 0,
+      evaluationStatus: data.evaluationStatus === "AUTO_GRADED" ? "AUTO_GRADED" : "PENDING",
+      examinerFeedback: "",
+      resultPublished: Boolean(data.resultPublished),
+      updatedAt: serverTimestamp()
+    };
+    if (status === "SUBMITTED") {
+      payload.submittedAt = serverTimestamp();
+    }
+    if (!existing.exists()) {
+      payload.createdAt = serverTimestamp();
+    } else {
+      payload.createdAt = existing.data().createdAt;
+    }
+    await setDoc(ref, payload);
+    return attemptId;
+  }
+
+  async evaluateCompetitiveExamAttemptByAdmin(adminUid, attemptId, evaluation) {
+    if (!this.ready || !adminUid || !attemptId) throw new Error("Admin sign-in required.");
+    const { doc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    await updateDoc(doc(this.db, "competitiveExamAttempts", attemptId), {
+      mcqTotalMarks: Number(evaluation.mcqTotalMarks) || 0,
+      mcqObtainedMarks: Number(evaluation.mcqObtainedMarks) || 0,
+      mcqCorrect: parseInt(evaluation.mcqCorrect, 10) || 0,
+      mcqIncorrect: parseInt(evaluation.mcqIncorrect, 10) || 0,
+      mcqUnanswered: parseInt(evaluation.mcqUnanswered, 10) || 0,
+      descriptiveTotalMarks: Number(evaluation.descriptiveTotalMarks) || 0,
+      descriptiveObtainedMarks: Number(evaluation.descriptiveObtainedMarks) || 0,
+      descriptiveScores: evaluation.descriptiveScores && typeof evaluation.descriptiveScores === "object" ? evaluation.descriptiveScores : {},
+      totalMarks: Number(evaluation.totalMarks) || 0,
+      totalObtainedMarks: Number(evaluation.totalObtainedMarks) || 0,
+      percentage: Number(evaluation.percentage) || 0,
+      evaluationStatus: ["PENDING", "AUTO_GRADED", "EVALUATED", "PUBLISHED"].includes(evaluation.evaluationStatus)
+        ? evaluation.evaluationStatus
+        : "EVALUATED",
+      examinerFeedback: String(evaluation.examinerFeedback || "").trim().slice(0, 1500),
+      resultPublished: Boolean(evaluation.resultPublished),
+      evaluatedBy: adminUid,
+      updatedAt: serverTimestamp()
+    });
   }
 }
 
