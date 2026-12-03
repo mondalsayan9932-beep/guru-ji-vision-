@@ -4140,6 +4140,449 @@ test("Phase 5 — Zone-Isolated Meetings and Community Posts across all 5 zones,
   );
 });
 
+// ============================================================================
+// CENTRALIZED CONTENT UPLOAD PERMISSION SYSTEM — ZERO-TRUST RBAC & AUDIT TESTS
+// ============================================================================
+
+test("Content Upload Permissions: Super Admin grants, edits, disables/revokes; Unauthorized Gmail strictly blocked", async () => {
+  const superAdminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const cmUid = "cm_student_only_701";
+  const cmEmail = "student.editor@gmail.com";
+  const cmDb = testEnv.authenticatedContext(cmUid, {
+    email: cmEmail,
+    email_verified: true,
+  }).firestore();
+  const unauthUid = "random_user_801";
+  const unauthEmail = "random.user@gmail.com";
+  const unauthDb = testEnv.authenticatedContext(unauthUid, {
+    email: unauthEmail,
+    email_verified: true,
+  }).firestore();
+
+  const ts = pastTime(5000);
+
+  // 1. Unauthorized user CANNOT create a permission invite or self-bind contentManagers/{uid}
+  await assertFails(
+    unauthDb.collection("contentManagerInvites").doc(unauthEmail).set({
+      email: unauthEmail,
+      status: "ACTIVE",
+      categories: { student_notes_pdf: true },
+      actions: { canCreate: true, canEditOwn: true, canDeleteOwn: true, canUploadFiles: true },
+      grantedByUid: unauthUid,
+      grantedByEmail: unauthEmail,
+      grantedAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    unauthDb.collection("contentManagers").doc(unauthUid).set({
+      uid: unauthUid,
+      email: unauthEmail,
+      role: "CONTENT_MANAGER",
+      status: "ACTIVE",
+      linkedAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. Super Admin grants Student Notes + MCQ ONLY (canCreate & canEditOwn = true, canDeleteOwn = false)
+  await assertSucceeds(
+    superAdminDb.collection("contentManagerInvites").doc(cmEmail).set({
+      email: cmEmail,
+      displayName: "Agronomy TA",
+      status: "ACTIVE",
+      categories: {
+        student_notes_pdf: true,
+        student_mcq: true,
+        student_pyq: false,
+        student_videos: false,
+        farmer_crop_guides: false,
+      },
+      actions: {
+        canCreate: true,
+        canEditOwn: true,
+        canDeleteOwn: false,
+        canUploadFiles: true,
+      },
+      grantedByUid: ADMIN_UID,
+      grantedByEmail: ADMIN_EMAIL,
+      grantedAt: ts,
+      updatedAt: ts,
+      revokedAt: null,
+    })
+  );
+
+  // 3. Authorized CM can read ONLY their own invite doc (NOT list all invites) and bind their own UID
+  await assertSucceeds(cmDb.collection("contentManagerInvites").doc(cmEmail).get());
+  await assertFails(cmDb.collection("contentManagerInvites").get());
+  await assertFails(unauthDb.collection("contentManagerInvites").doc(cmEmail).get());
+
+  await assertSucceeds(
+    cmDb.collection("contentManagers").doc(cmUid).set({
+      uid: cmUid,
+      email: cmEmail,
+      displayName: "Agronomy TA",
+      role: "CONTENT_MANAGER",
+      status: "ACTIVE",
+      linkedAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 4. CM CANNOT modify their own permissions, CANNOT become Admin, CANNOT access Settings or Private Money Manager
+  await assertFails(
+    cmDb.collection("contentManagerInvites").doc(cmEmail).update({
+      categories: { student_notes_pdf: true, farmer_crop_guides: true },
+      updatedAt: pastTime(2000),
+    })
+  );
+  await assertFails(
+    cmDb.collection("admins").doc(cmUid).set({
+      email: cmEmail,
+      roleTitle: "Fake Admin",
+      addedBy: cmUid,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    cmDb.collection("appSettings").doc("global").set({
+      whatsappNumber: "9999999999",
+      supportEmail: cmEmail,
+      aboutText: "Hacked",
+      heroHeadline: "Hacked",
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    cmDb.collection("users").doc(STUDENT_UID).collection("studentFinancialTransactions").get()
+  );
+
+  // 5. CM CAN create & edit OWN studyMaterials (NOTES_PDF) and quizzes (MCQ)
+  await assertSucceeds(
+    cmDb.collection("studyMaterials").doc("cm_note_1").set({
+      title: "Soil Fertility Unit 1 Notes",
+      semester: 3,
+      subject: "Soil Science",
+      category: "NOTES_PDF",
+      summary: "Verified ICAR lecture summary on soil pH and NPK cycles.",
+      resourceUrl: "https://example.org/soil-unit-1.pdf",
+      published: true,
+      createdBy: cmUid,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    cmDb.collection("studyMaterials").doc("cm_note_1").update({
+      title: "Soil Fertility Unit 1 Revised",
+      updatedAt: pastTime(1500),
+    })
+  );
+  // Delete own MUST FAIL because canDeleteOwn == false
+  await assertFails(cmDb.collection("studyMaterials").doc("cm_note_1").delete());
+
+  // Uploading PYQ or VIDEO_LECTURE or Farmer Crop Guide MUST FAIL (not in granted categories!)
+  await assertFails(
+    cmDb.collection("studyMaterials").doc("cm_pyq_blocked").set({
+      title: "Unauthorized PYQ",
+      semester: 4,
+      subject: "Agronomy",
+      category: "PYQ",
+      summary: "Should be blocked by category rule.",
+      resourceUrl: "https://example.org/pyq.pdf",
+      published: true,
+      createdBy: cmUid,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    cmDb.collection("farmerCropGuides").doc("cm_crop_blocked").set({
+      cropName: "Rice",
+      season: "KHARIF",
+      topicCategory: "IRRIGATION",
+      title: "Unauthorized Farmer Guide",
+      summary: "Should be rejected for Student-only CM.",
+      content: "Detailed irrigation schedule for paddy fields.",
+      published: true,
+      createdBy: cmUid,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Super Admin creates a note; CM CANNOT edit or delete Admin's note
+  await assertSucceeds(
+    superAdminDb.collection("studyMaterials").doc("admin_note_1").set({
+      title: "Super Admin Master Note",
+      semester: 1,
+      subject: "Agronomy",
+      category: "NOTES_PDF",
+      summary: "Created by Super Admin.",
+      resourceUrl: "https://example.org/admin-note.pdf",
+      published: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    cmDb.collection("studyMaterials").doc("admin_note_1").update({
+      title: "Tampered by CM",
+      updatedAt: pastTime(1000),
+    })
+  );
+
+  // 6. Immutable Audit Logs: CM can append CREATED log for own UID, CANNOT read/update/delete audit logs; Super Admin CAN read
+  await assertSucceeds(
+    cmDb.collection("contentUploadAuditLogs").doc("audit_cm_1").set({
+      contentTitle: "Soil Fertility Unit 1 Notes",
+      categoryKey: "student_notes_pdf",
+      categoryLabel: "Study Notes & PDF Uploads",
+      zoneName: "Student Zone",
+      collectionName: "studyMaterials",
+      recordId: "cm_note_1",
+      action: "CREATED",
+      actorUid: cmUid,
+      actorEmail: cmEmail,
+      actorName: "Agronomy TA",
+      details: "Uploaded via Content Upload Studio",
+      createdAt: ts,
+    })
+  );
+  await assertFails(cmDb.collection("contentUploadAuditLogs").get());
+  await assertFails(cmDb.collection("contentUploadAuditLogs").doc("audit_cm_1").update({ action: "DELETED" }));
+  await assertFails(cmDb.collection("contentUploadAuditLogs").doc("audit_cm_1").delete());
+  await assertSucceeds(superAdminDb.collection("contentUploadAuditLogs").get());
+  await assertFails(superAdminDb.collection("contentUploadAuditLogs").doc("audit_cm_1").delete());
+
+  // 7. Unauthorized Gmail CANNOT create any content or audit logs
+  await assertFails(
+    unauthDb.collection("studyMaterials").doc("unauth_note_1").set({
+      title: "Unauthorized Note",
+      semester: 1,
+      subject: "Agronomy",
+      category: "NOTES_PDF",
+      summary: "Must be rejected.",
+      resourceUrl: "https://example.org/x.pdf",
+      published: true,
+      createdBy: unauthUid,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    unauthDb.collection("contentUploadAuditLogs").doc("audit_unauth_1").set({
+      contentTitle: "Fake Log",
+      categoryKey: "student_notes_pdf",
+      categoryLabel: "Notes",
+      zoneName: "Student Zone",
+      collectionName: "studyMaterials",
+      recordId: "x",
+      action: "CREATED",
+      actorUid: unauthUid,
+      actorEmail: unauthEmail,
+      createdAt: ts,
+    })
+  );
+});
+
+test("Content Upload Permissions: Multi-Category CM (Farmer, Women, Skill, Review Workflow) & Instant Revocation", async () => {
+  const superAdminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const multiUid = "cm_multi_zone_702";
+  const multiEmail = "multi.coordinator@gmail.com";
+  const multiDb = testEnv.authenticatedContext(multiUid, {
+    email: multiEmail,
+    email_verified: true,
+  }).firestore();
+
+  const ts = pastTime(5000);
+
+  await assertSucceeds(
+    superAdminDb.collection("contentManagerInvites").doc(multiEmail).set({
+      email: multiEmail,
+      displayName: "Zonal Coordinator",
+      status: "ACTIVE",
+      categories: {
+        farmer_crop_guides: true,
+        farmer_notices: true,
+        farmer_resources: true,
+        women_videos: true,
+        agri_entrepreneurship_resources: true,
+      },
+      actions: {
+        canCreate: true,
+        canEditOwn: true,
+        canDeleteOwn: true,
+        canUploadFiles: true,
+      },
+      grantedByUid: ADMIN_UID,
+      grantedByEmail: ADMIN_EMAIL,
+      grantedAt: ts,
+      updatedAt: ts,
+      revokedAt: null,
+    })
+  );
+  await assertSucceeds(
+    multiDb.collection("contentManagers").doc(multiUid).set({
+      uid: multiUid,
+      email: multiEmail,
+      displayName: "Zonal Coordinator",
+      role: "CONTENT_MANAGER",
+      status: "ACTIVE",
+      linkedAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Farmer Crop Guide: create, edit own, delete own SUCCEED
+  await assertSucceeds(
+    multiDb.collection("farmerCropGuides").doc("guide_rice_ipm").set({
+      cropName: "Rice",
+      cropNameBn: "ধান",
+      season: "KHARIF",
+      topicCategory: "PEST_MANAGEMENT",
+      title: "Yellow Stem Borer IPM Advisory",
+      summary: "Pheromone traps and Trichogramma release schedule for Kharif rice.",
+      content: "Install 5 pheromone traps per acre 20 days after transplanting and monitor egg masses.",
+      resistantVarieties: "Swarna Sub-1 (flood tolerant), Lalat (stem borer tolerant)",
+      published: true,
+      createdBy: multiUid,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    multiDb.collection("farmerCropGuides").doc("guide_rice_ipm").update({
+      summary: "Updated IPM advisory with KVK reference.",
+      updatedAt: pastTime(2000),
+    })
+  );
+
+  // Farmer Notice SUCCEEDS; Student Notice MUST FAIL (not granted!)
+  await assertSucceeds(
+    multiDb.collection("announcements").doc("notice_farmer_1").set({
+      title: "Kharif Seed Distribution Notice",
+      message: "Collect certified paddy seeds from block agriculture office.",
+      audience: "FARMERS",
+      active: true,
+      createdBy: multiUid,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    multiDb.collection("announcements").doc("notice_student_blocked").set({
+      title: "Unauthorized Student Notice",
+      message: "Should be rejected by audience permission.",
+      audience: "STUDENTS",
+      active: true,
+      createdBy: multiUid,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Discovered Resource: PENDING_REVIEW succeeds; self-approving APPROVED_PUBLISHED MUST FAIL!
+  await assertSucceeds(
+    multiDb.collection("discoveredStudyResources").doc("res_farmer_pending").set({
+      title: "ICAR Kharif Water Management Bulletin",
+      sourceWebsite: "ICAR",
+      publicationDate: "2026-06-01",
+      subjectKey: "AGRONOMY",
+      topic: "Irrigation",
+      category: "ICAR_RESOURCE",
+      sourceUrl: "https://icar.org.in/water-management",
+      dedupeKey: "https://icar.org.in/water-management|icar kharif",
+      discoveryMethod: "ADMIN_SUBMITTED",
+      reviewStatus: "PENDING_REVIEW",
+      zoneTag: "FARMER",
+      createdBy: multiUid,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    multiDb.collection("discoveredStudyResources").doc("res_self_approve_blocked").set({
+      title: "Self Approved Attempt",
+      sourceWebsite: "ICAR",
+      publicationDate: "2026-06-01",
+      subjectKey: "AGRONOMY",
+      topic: "Irrigation",
+      category: "ICAR_RESOURCE",
+      sourceUrl: "https://icar.org.in/self-approved",
+      dedupeKey: "https://icar.org.in/self-approved|attempt",
+      discoveryMethod: "ADMIN_SUBMITTED",
+      reviewStatus: "APPROVED_PUBLISHED",
+      zoneTag: "FARMER",
+      createdBy: multiUid,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Agri-Entrepreneurship skillProgram succeeds ONLY for ENTREPRENEURSHIP_BUSINESS (NOT COMPUTER_DIGITAL)
+  await assertSucceeds(
+    multiDb.collection("skillPrograms").doc("ae_mushroom_course").set({
+      title: "Mushroom Agribusiness & FPO Packaging",
+      category: "ENTREPRENEURSHIP_BUSINESS",
+      targetRoles: ["FARMER", "WOMEN_FARMER"],
+      provider: "MANAGE / KVK",
+      description: "Step-by-step enterprise setup for oyster mushroom production and branding.",
+      lessons: [{ id: "l1", title: "Market Sizing & Unit Economics", summary: "Cost & margin breakdown." }],
+      published: true,
+      createdBy: multiUid,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    multiDb.collection("skillPrograms").doc("skill_computer_blocked").set({
+      title: "Unauthorized Computer Course",
+      category: "COMPUTER_DIGITAL",
+      targetRoles: ["STUDENT"],
+      provider: "Generic",
+      description: "Blocked because skill_programs was not granted.",
+      lessons: [{ id: "l1", title: "Intro", summary: "Intro" }],
+      published: true,
+      createdBy: multiUid,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // INSTANT REVOCATION: Super Admin disables access → next write IMMEDIATELY FAILS
+  await assertSucceeds(
+    superAdminDb.collection("contentManagerInvites").doc(multiEmail).update({
+      status: "DISABLED",
+      revokedAt: pastTime(1500),
+      updatedAt: pastTime(1500),
+    })
+  );
+  await assertFails(
+    multiDb.collection("farmerCropGuides").doc("guide_after_disable").set({
+      cropName: "Wheat",
+      season: "RABI",
+      topicCategory: "CROP_PRODUCTION",
+      title: "Post-Disable Write Attempt",
+      summary: "Must fail immediately after disable.",
+      content: "Should be denied by live invite status check.",
+      published: true,
+      createdBy: multiUid,
+      createdAt: pastTime(1000),
+      updatedAt: pastTime(1000),
+    })
+  );
+  await assertFails(multiDb.collection("farmerCropGuides").doc("guide_rice_ipm").delete());
+});
+
+
 
 
 

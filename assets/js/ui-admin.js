@@ -29,6 +29,10 @@ import {
   classifyCommunityPostZone,
   getCommonZoneMeta
 } from "./common-zone-utils.js";
+import {
+  renderAdminContentPermissionsView,
+  renderAdminUploadAuditLogsView
+} from "./content-manager-admin-ui.js";
 
 // ----------------------------------------------------------------------------
 // 1. ADMIN DASHBOARD
@@ -57,6 +61,12 @@ export function renderAdminView(state) {
   const rawSub = state.adminSubTab || "edu-cms";
   const sub = ["materials", "quizzes", "syllabus-discovery"].includes(rawSub) ? "edu-cms" : rawSub;
   const tabs = [
+    ...(state.isSuperAdmin
+      ? [
+          ["content-permissions", "Content Manager & Upload Permissions"],
+          ["upload-audit", "Upload Activity / Audit Logs"]
+        ]
+      : []),
     ["edu-cms", "Education CMS"],
     ["women-cms", "Women Farmer CMS"],
     ["skill-cms", "Skill Zone CMS"],
@@ -98,6 +108,8 @@ export function renderAdminView(state) {
         `).join("")}
       </div>
 
+      ${sub === "content-permissions" ? renderAdminContentPermissionsView(state) : ""}
+      ${sub === "upload-audit" ? renderAdminUploadAuditLogsView(state) : ""}
       ${sub === "edu-cms" ? renderAdminEducationCmsView(state) : ""}
       ${sub === "women-cms" ? renderAdminWomenCmsView(state) : ""}
       ${sub === "skill-cms" ? renderAdminSkillCmsView(state) : ""}

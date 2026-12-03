@@ -14,7 +14,7 @@
 //    - Harvest & Post-Harvest (Maturity, Storage, Yield & Precautions)
 // ============================================================================
 
-import { escapeHtml } from "./calculators.js";
+import { escapeHtml, safeUrl } from "./calculators.js";
 import {
   CROP_GUIDE_TABS,
   PESTICIDE_SAFETY_PRECAUTIONS,
@@ -834,6 +834,56 @@ export function renderCropGuideSection(state) {
           `;
         }).join("")}
       </div>
+
+      ${(() => {
+        const cloudGuides = (state.farmerCropGuides || []).filter((g) => g.published !== false);
+        if (cloudGuides.length === 0) return "";
+        return `
+          <div class="space-y-3 pt-2" data-farmer-cloud-crop-guides="1">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h4 class="text-base font-extrabold text-[#14532D]">
+                ${isBn ? "অতিরিক্ত যাচাইকৃত ফসল ও রোগ-পোকা নির্দেশিকা" : "Latest Verified Crop, Irrigation, Pest & Disease Advisories"} (${cloudGuides.length})
+              </h4>
+              <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[#14532D] text-[10px] font-extrabold">
+                Live Firestore Updates
+              </span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              ${cloudGuides.map((g) => `
+                <article class="gv-card p-4 space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-1.5">
+                    <span class="px-2.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#BBF7D0] text-[#14532D] text-[10px] font-extrabold">
+                      ${escapeHtml(isBn && g.cropNameBn ? g.cropNameBn : g.cropName)} • ${escapeHtml(g.season || "ALL_SEASON")}
+                    </span>
+                    <span class="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-950 text-[10px] font-bold">
+                      ${escapeHtml(String(g.topicCategory || "CROP_PRODUCTION").replace(/_/g, " "))}
+                    </span>
+                  </div>
+                  <h5 class="text-sm font-extrabold text-[#14532D]">${escapeHtml(isBn && g.titleBn ? g.titleBn : g.title)}</h5>
+                  <p class="text-xs font-semibold text-[#334155]">${escapeHtml(g.summary || "")}</p>
+                  <p class="text-xs text-[#1E293B] whitespace-pre-line leading-relaxed">${escapeHtml(isBn && g.contentBn ? g.contentBn : (g.content || ""))}</p>
+                  ${g.resistantVarieties ? `
+                    <div class="rounded-xl bg-indigo-50/70 border border-indigo-200 p-2.5 text-xs text-indigo-950">
+                      <strong>${isBn ? "প্রতিরোধী ও সহনশীল জাত:" : "Resistant / Tolerant Varieties:"}</strong> ${escapeHtml(g.resistantVarieties)}
+                    </div>
+                  ` : ""}
+                  ${g.safetyNote ? `
+                    <div class="rounded-xl bg-amber-50 border border-amber-200 p-2 text-[11px] text-amber-950">
+                      ⚠️ ${escapeHtml(g.safetyNote)}
+                    </div>
+                  ` : ""}
+                  ${g.sourceName || g.sourceUrl ? `
+                    <div class="text-[11px] text-[#496052] pt-1">
+                      <strong>${isBn ? "উৎস:" : "Source:"}</strong> ${escapeHtml(g.sourceName || "Official Advisory")}
+                      ${g.sourceUrl ? ` • <a href="${escapeHtml(safeUrl(g.sourceUrl))}" target="_blank" rel="noopener noreferrer" class="text-[#15803D] font-bold underline">Reference Link ↗</a>` : ""}
+                    </div>
+                  ` : ""}
+                </article>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      })()}
     </section>
   `;
 }

@@ -35,11 +35,20 @@ service firebase.storage {
       );
     }
 
-    // Admin Study Materials Document Uploads (Publicly readable, verified admin PDF/DOC/PPT/TXT up to 25 MB)
-    match /study_materials/{fileName} {
-      allow read: if true;
-      allow write: if isStorageAdmin() &&
-        request.resource != null &&
+    function isStorageAuthorizedContentManager() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string &&
+        firestore.exists(/databases/(default)/documents/contentManagers/$(request.auth.uid)) &&
+        firestore.get(/databases/(default)/documents/contentManagers/$(request.auth.uid)).data.status == 'ACTIVE' &&
+        firestore.get(/databases/(default)/documents/contentManagers/$(request.auth.uid)).data.email == request.auth.token.email.lower() &&
+        firestore.exists(/databases/(default)/documents/contentManagerInvites/$(request.auth.token.email.lower())) &&
+        firestore.get(/databases/(default)/documents/contentManagerInvites/$(request.auth.token.email.lower())).data.status == 'ACTIVE' &&
+        firestore.get(/databases/(default)/documents/contentManagerInvites/$(request.auth.token.email.lower())).data.actions.canUploadFiles == true;
+    }
+
+    function isSafeStudyDocument() {
+      return request.resource != null &&
         request.resource.contentType in [
           'application/pdf',
           'application/msword',
@@ -49,6 +58,25 @@ service firebase.storage {
           'text/plain'
         ] &&
         request.resource.size <= 25 * 1024 * 1024;
+    }
+
+    // Admin Study Materials Document Uploads (Publicly readable, verified admin PDF/DOC/PPT/TXT up to 25 MB)
+    match /study_materials/{fileName} {
+      allow read: if true;
+      allow write: if isStorageAdmin() && isSafeStudyDocument();
+    }
+
+    // Owner-Scoped Study & Training Document Uploads for Authorized Content Managers & Admins
+    match /study_materials/{uploaderUid}/{fileName} {
+      allow read: if true;
+      allow create, update: if fileName.size() >= 1 && fileName.size() <= 180 &&
+        isSafeStudyDocument() &&
+        (
+          isStorageAdmin() ||
+          (request.auth != null && request.auth.uid == uploaderUid && isStorageAuthorizedContentManager())
+        );
+      allow delete: if isStorageAdmin() ||
+        (request.auth != null && request.auth.uid == uploaderUid && isStorageAuthorizedContentManager());
     }
 
     // Women Success Story Optional Image Uploads (Owner-scoped create/update/delete + Admin manage, JPEG/PNG/WEBP <= 5 MB)

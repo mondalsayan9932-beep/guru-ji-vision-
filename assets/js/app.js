@@ -143,6 +143,13 @@ import {
   parseLocationHash,
   resolveParentZoneRoute
 } from "./navigation-utils.js";
+import { hasActiveContentManagerAccess } from "./content-permissions.js";
+import { createInitialContentAdminUiState } from "./content-manager-admin-ui.js";
+import {
+  createInitialContentStudioState,
+  renderContentManagerStudioView
+} from "./content-manager-studio-ui.js";
+import { bindContentManagerEvents } from "./content-manager-controller.js";
 
 const VALID_ROUTES = new Set([
   "home",
@@ -167,6 +174,7 @@ const VALID_ROUTES = new Set([
   "meeting",
   "money",
   "doubt",
+  "content-studio",
   "admin",
   "owner"
 ]);
@@ -199,6 +207,14 @@ const state = {
   userProfile: null,
   isAdmin: false,
   isSuperAdmin: false,
+  contentManagerProfile: null,
+  contentManagerInvites: [],
+  contentManagers: [],
+  contentUploadAuditLogs: [],
+  farmerCropGuides: [],
+  myUploadedContent: {},
+  cmAdminUi: createInitialContentAdminUiState(),
+  contentStudio: createInitialContentStudioState(),
   facultyIdentity: {
     isAuthorizedProfessor: false,
     canHostMeetings: false,
@@ -519,6 +535,13 @@ function clearPrivateStateOnLogout() {
   state.userProfile = null;
   state.isAdmin = false;
   state.isSuperAdmin = false;
+  state.contentManagerProfile = null;
+  state.contentManagerInvites = [];
+  state.contentManagers = [];
+  state.contentUploadAuditLogs = [];
+  state.myUploadedContent = {};
+  state.cmAdminUi = createInitialContentAdminUiState();
+  state.contentStudio = createInitialContentStudioState();
   state.facultyIdentity = {
     isAuthorizedProfessor: false,
     canHostMeetings: false,
@@ -754,6 +777,7 @@ function getHomeStructureKey() {
     state.user?.uid || "GUEST",
     Boolean(state.facultyIdentity?.isAuthorizedProfessor),
     Boolean(state.isAdmin),
+    Boolean(hasActiveContentManagerAccess(state)),
     state.lang
   ].join("|");
 }
@@ -827,6 +851,9 @@ function renderShellChrome() {
   });
   document.querySelectorAll("[data-role-only='professor']").forEach((el) => {
     el.classList.toggle("hidden", !state.facultyIdentity?.isAuthorizedProfessor);
+  });
+  document.querySelectorAll("[data-role-only='content-manager']").forEach((el) => {
+    el.classList.toggle("hidden", !hasActiveContentManagerAccess(state));
   });
 
   // Active nav highlighting (mutate ONLY when className actually changes)
@@ -1134,6 +1161,7 @@ function renderActiveView({ fromLiveUpdate = false } = {}) {
     case "farmer-advisor": html = renderFarmerAdvisorView(state); break;
     case "professor": html = renderProfessorDashboardView(state); break;
     case "doubt": html = renderDoubtZoneView(state); break;
+    case "content-studio": html = renderContentManagerStudioView(state); break;
     case "admin": html = renderAdminView(state); break;
     case "owner": html = renderOwnerControlView(state); break;
     default: html = renderHomeView(state); break;
@@ -1697,7 +1725,31 @@ async function handleAuthStateChange(user) {
   state.isAdmin = roles.isAdmin;
   state.isSuperAdmin = roles.isSuperAdmin;
   state.facultyIdentity = roles.facultyIdentity;
+  state.contentManagerProfile = roles.contentManagerProfile || null;
   state.cloudConnected = true;
+
+  // Real-time self-permission listener so Super Admin permission edits/disable/revoke take effect instantly
+  firebaseService.subscribeContentManagerSelfPermission(user, (nextCmProfile) => {
+    const prevSig = computeCollectionSignature(state.contentManagerProfile);
+    const nextSig = computeCollectionSignature(nextCmProfile);
+    if (prevSig === nextSig) return;
+    state.contentManagerProfile = nextCmProfile;
+    if (hasActiveContentManagerAccess(state) && !state.isSuperAdmin) {
+      firebaseService.subscribeMyUploadedContent(user.uid, (subKey, list) => {
+        state.myUploadedContent = { ...(state.myUploadedContent || {}), [subKey]: list };
+        if (state.route === "content-studio") scheduleActiveViewRender();
+      });
+    }
+    renderShellChrome();
+    if (state.route === "content-studio" || state.route === "home") scheduleActiveViewRender();
+  });
+
+  if (hasActiveContentManagerAccess(state) && !state.isSuperAdmin) {
+    firebaseService.subscribeMyUploadedContent(user.uid, (subKey, list) => {
+      state.myUploadedContent = { ...(state.myUploadedContent || {}), [subKey]: list };
+      if (state.route === "content-studio") scheduleActiveViewRender();
+    });
+  }
 
   const activeProfile = profileResult.profile;
   if (activeProfile) {
@@ -1771,6 +1823,13 @@ async function handleAuthStateChange(user) {
       collectionSignatures.set(key, nextSig);
       state[key] = data;
       if (state.route === "owner" || state.route === "admin") scheduleActiveViewRender();
+    });
+    firebaseService.subscribeContentManagerAdminData(true, (key, data) => {
+      const nextSig = computeCollectionSignature(data);
+      if (collectionSignatures.get(key) === nextSig) return;
+      collectionSignatures.set(key, nextSig);
+      state[key] = data;
+      if (state.route === "admin") scheduleActiveViewRender();
     });
   }
 
@@ -4095,6 +4154,12 @@ bindSkillZoneEvents({
   showToast,
   openAuthModal,
   navigateTo
+});
+bindContentManagerEvents({
+  state,
+  firebaseService,
+  showToast,
+  renderActiveView
 });
 bindAgriEntrepreneurshipEvents({
   state,

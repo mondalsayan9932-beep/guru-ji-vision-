@@ -30,6 +30,14 @@ import {
   normalizeCommonZoneId
 } from "./common-zone-utils.js";
 import {
+  CONTENT_MANAGER_STATUSES,
+  VALID_CM_STATUS_LIST,
+  isValidGmailOrEmail,
+  normalizeActionPermissionMap,
+  normalizeCategoryPermissionMap,
+  normalizeGmailAddress
+} from "./content-permissions.js";
+import {
   buildMergedShopPayload,
   computeSyncUpsertPlan
 } from "./women-nearby-sync.js";
@@ -442,7 +450,55 @@ class FirebaseService {
       }
     }
 
-    return { isSuperAdmin, isAdmin, facultyIdentity };
+    // Check centralized Content Manager permission via Super-Admin-controlled invite doc + UID binding
+    let contentManagerProfile = null;
+    if (isVerifiedEmail) {
+      try {
+        const inviteRef = this.mods.fsMod.doc(this.db, "contentManagerInvites", emailLower);
+        const inviteSnap = await this.mods.fsMod.getDoc(inviteRef);
+        if (inviteSnap.exists()) {
+          const inv = inviteSnap.data();
+          contentManagerProfile = {
+            email: emailLower,
+            displayName: inv.displayName || user.displayName || "",
+            status: inv.status || CONTENT_MANAGER_STATUSES.REVOKED,
+            categories: normalizeCategoryPermissionMap(inv.categories),
+            actions: normalizeActionPermissionMap(inv.actions),
+            grantedAtMs: getTimestampMs(inv.grantedAt),
+            updatedAtMs: getTimestampMs(inv.updatedAt),
+            revokedAtMs: inv.revokedAt ? getTimestampMs(inv.revokedAt) : 0,
+            uid: user.uid
+          };
+          if (inv.status === CONTENT_MANAGER_STATUSES.ACTIVE) {
+            await this.ensureContentManagerUidBinding(user, inv).catch(() => {});
+          }
+        }
+      } catch (_) {}
+    }
+
+    return { isSuperAdmin, isAdmin, facultyIdentity, contentManagerProfile };
+  }
+
+  async ensureContentManagerUidBinding(user, inviteData = null) {
+    if (!this.ready || !user?.uid || !user?.emailVerified) return;
+    const emailLower = normalizeGmailAddress(user.email);
+    if (!emailLower) return;
+    const { doc, getDoc, setDoc, serverTimestamp } = this.mods.fsMod;
+    const ref = doc(this.db, "contentManagers", user.uid);
+    const prevSnap = await getDoc(ref).catch(() => null);
+    const prev = prevSnap && prevSnap.exists() ? prevSnap.data() : null;
+    if (prev && prev.email === emailLower && prev.status === CONTENT_MANAGER_STATUSES.ACTIVE && prev.role === "CONTENT_MANAGER") {
+      return;
+    }
+    await setDoc(ref, {
+      uid: user.uid,
+      email: emailLower,
+      displayName: String(inviteData?.displayName || user.displayName || "").trim().slice(0, 100),
+      role: "CONTENT_MANAGER",
+      status: CONTENT_MANAGER_STATUSES.ACTIVE,
+      linkedAt: prev?.linkedAt || serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -465,6 +521,8 @@ class FirebaseService {
       "studyMaterials", "quizzes", "careerOpportunities", "communityPosts",
       "announcements", "meetings", "professors", "appSettings", "homePromoBanner", "firestoreMarketPrices",
       "agricultureSchemes", "universitySyllabi", "discoveredStudyResources", "mockTests",
+      "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
+      "skillPrograms", "skillCareerResources", "farmerCropGuides",
       "nearbyServiceListings", "nearbySyncMeta", "shgDirectoryListings"
     ]);
     for (const [key, unsub] of this.activeUnsubs.entries()) {
@@ -673,6 +731,7 @@ class FirebaseService {
       "announcements", "meetings", "professors", "firestoreMarketPrices", "agricultureSchemes",
       "universitySyllabi", "discoveredStudyResources", "mockTests",
       "womenVideos", "womenLearningResources", "womenSchemeDiscoveryQueue",
+      "skillPrograms", "skillCareerResources", "farmerCropGuides",
       "appSettings", "homePromoBanner"
     ];
     // Prevent duplicate tear-down and re-subscription when the public query scope has not changed
@@ -934,6 +993,21 @@ class FirebaseService {
         fromCloud: true
       })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
       onUpdate("skillCareerResources", list, true);
+    }, () => {}));
+
+    // Farmer Zone Dynamic Crop Production, Irrigation, Pest, Disease & Resistant Variety Guides (/farmerCropGuides)
+    const cropGuidesQ = isAdmin
+      ? query(collection(this.db, "farmerCropGuides"), limit(200))
+      : query(collection(this.db, "farmerCropGuides"), where("published", "==", true), limit(200));
+    this.setSub("farmerCropGuides", onSnapshot(cropGuidesQ, (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        createdAtMs: getTimestampMs(d.data().createdAt),
+        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt),
+        fromCloud: true
+      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onUpdate("farmerCropGuides", list, true);
     }, () => {}));
 
     // App Settings (/appSettings/global — public read for WhatsApp Helpline & Notices)
@@ -3358,8 +3432,8 @@ class FirebaseService {
     });
   }
 
-  // Firebase Storage Upload (for Admin PDF & Supported Study Document uploads)
-  async uploadPdfToStorage(file) {
+  // Firebase Storage Upload (for Admin & Authorized Content Manager PDF/DOC/PPT/TXT uploads)
+  async uploadPdfToStorage(file, { uploaderUid = "", useOwnerScopedPath = false } = {}) {
     if (!this.ready || !this.storage) throw new Error("Firebase Storage unavailable.");
     const allowedMimes = new Set([
       "application/pdf",
@@ -3387,8 +3461,11 @@ class FirebaseService {
       throw new Error("File exceeds the 25 MB limit.");
     }
     const { ref, uploadBytes, getDownloadURL } = this.mods.storageMod;
-    const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-    const storageRef = ref(this.storage, `study_materials/${safeName}`);
+    const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`.slice(0, 175);
+    const storagePath = (useOwnerScopedPath && uploaderUid)
+      ? `study_materials/${uploaderUid}/${safeName}`
+      : `study_materials/${safeName}`;
+    const storageRef = ref(this.storage, storagePath);
     await uploadBytes(storageRef, file, { contentType: resolvedType });
     return getDownloadURL(storageRef);
   }
@@ -3506,8 +3583,8 @@ class FirebaseService {
     await this.mods.fsMod.deleteDoc(this.mods.fsMod.doc(this.db, "syllabi", id));
   }
 
-  async saveDiscoveredStudyResource(uid, data, editId = "") {
-    if (!this.ready || !uid) throw new Error("Admin sign-in required.");
+  async saveDiscoveredStudyResource(uid, data, editId = "", { asContentManager = false } = {}) {
+    if (!this.ready || !uid) throw new Error("Authorized sign-in required.");
     const { collection, doc, addDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
     const validSubjects = [
       "AGRONOMY", "SOIL_SCIENCE", "GENETICS_BREEDING", "PLANT_PATHOLOGY", "ENTOMOLOGY",
@@ -3523,6 +3600,7 @@ class FirebaseService {
     const validStatuses = ["PENDING_REVIEW", "APPROVED_PUBLISHED", "REJECTED"];
     const validLanguages = ["EN", "BN", "HI", "BILINGUAL"];
     const validOrigins = ["OFFICIAL_ICAR", "UNIVERSITY", "GOVT", "RESEARCH", "CURATED"];
+    const validZoneTags = ["STUDENT", "FARMER", "WOMEN_FARMER", "SKILL", "AGRI_ENTREPRENEURSHIP", "SHARED"];
 
     const sourceUrl = String(data.sourceUrl || "").trim().slice(0, 400);
     const title = String(data.title || "").trim().slice(0, 150);
@@ -3536,24 +3614,32 @@ class FirebaseService {
       topic: String(data.topic || "General Agriculture").trim().slice(0, 120),
       category: validCats.includes(data.category) ? data.category : "ICAR_RESOURCE",
       sourceUrl,
-      reviewStatus: validStatuses.includes(data.reviewStatus) ? data.reviewStatus : "PENDING_REVIEW",
+      reviewStatus: asContentManager
+        ? "PENDING_REVIEW"
+        : (validStatuses.includes(data.reviewStatus) ? data.reviewStatus : "PENDING_REVIEW"),
       summary: String(data.summary || "").trim().slice(0, 500),
-      reviewedBy: uid,
       updatedAt: serverTimestamp()
     };
+    if (!asContentManager) {
+      editableFields.reviewedBy = uid;
+    }
+    if (data.zoneTag && validZoneTags.includes(data.zoneTag)) editableFields.zoneTag = data.zoneTag;
     if (data.language && validLanguages.includes(data.language)) editableFields.language = data.language;
     if (typeof data.thumbnailUrl === "string" && data.thumbnailUrl.trim()) editableFields.thumbnailUrl = data.thumbnailUrl.trim().slice(0, 400);
     if (data.resourceOrigin && validOrigins.includes(data.resourceOrigin)) editableFields.resourceOrigin = data.resourceOrigin;
 
     if (editId) {
       await updateDoc(doc(this.db, "discoveredStudyResources", editId), editableFields);
+      return editId;
     } else {
-      await addDoc(collection(this.db, "discoveredStudyResources"), {
+      const ref = await addDoc(collection(this.db, "discoveredStudyResources"), {
         ...editableFields,
+        createdBy: uid,
         dedupeKey,
         discoveryMethod: validMethods.includes(data.discoveryMethod) ? data.discoveryMethod : "ADMIN_SUBMITTED",
         createdAt: serverTimestamp()
       });
+      return ref.id;
     }
   }
 
@@ -4643,6 +4729,310 @@ class FirebaseService {
       payload.completedAt = prevData?.completedAt || serverTimestamp();
     }
     await setDoc(ref, payload);
+  }
+
+  // --------------------------------------------------------------------------
+  // 13. CENTRALIZED CONTENT MANAGER PERMISSIONS, DYNAMIC CROP GUIDES & AUDIT LOGS
+  // --------------------------------------------------------------------------
+  subscribeContentManagerSelfPermission(user, onUpdate) {
+    if (!this.ready || !user?.uid || !user?.emailVerified || !onUpdate) return;
+    const emailLower = normalizeGmailAddress(user.email);
+    if (!emailLower) return;
+    const { doc, onSnapshot } = this.mods.fsMod;
+    this.setSub("contentManagerSelf", onSnapshot(doc(this.db, "contentManagerInvites", emailLower), (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      const inv = snap.data();
+      const profile = {
+        email: emailLower,
+        displayName: inv.displayName || user.displayName || "",
+        status: inv.status || CONTENT_MANAGER_STATUSES.REVOKED,
+        categories: normalizeCategoryPermissionMap(inv.categories),
+        actions: normalizeActionPermissionMap(inv.actions),
+        grantedAtMs: getTimestampMs(inv.grantedAt),
+        updatedAtMs: getTimestampMs(inv.updatedAt),
+        revokedAtMs: inv.revokedAt ? getTimestampMs(inv.revokedAt) : 0,
+        uid: user.uid
+      };
+      if (profile.status === CONTENT_MANAGER_STATUSES.ACTIVE) {
+        this.ensureContentManagerUidBinding(user, inv).catch(() => {});
+      }
+      onUpdate(profile);
+    }, () => {}));
+  }
+
+  subscribeContentManagerAdminData(isSuperAdmin, onUpdate) {
+    if (!this.ready || !isSuperAdmin || !onUpdate) return;
+    const { collection, query, limit, onSnapshot } = this.mods.fsMod;
+
+    this.setSub("contentManagerInvites", onSnapshot(query(collection(this.db, "contentManagerInvites"), limit(200)), (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        categories: normalizeCategoryPermissionMap(d.data().categories),
+        actions: normalizeActionPermissionMap(d.data().actions),
+        grantedAtMs: getTimestampMs(d.data().grantedAt),
+        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().grantedAt),
+        revokedAtMs: d.data().revokedAt ? getTimestampMs(d.data().revokedAt) : 0
+      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onUpdate("contentManagerInvites", list);
+    }, () => {}));
+
+    this.setSub("contentManagers", onSnapshot(query(collection(this.db, "contentManagers"), limit(200)), (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        linkedAtMs: getTimestampMs(d.data().linkedAt),
+        updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().linkedAt)
+      })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onUpdate("contentManagers", list);
+    }, () => {}));
+
+    this.setSub("contentUploadAuditLogs", onSnapshot(query(collection(this.db, "contentUploadAuditLogs"), limit(300)), (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+        createdAtMs: getTimestampMs(d.data().createdAt)
+      })).sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onUpdate("contentUploadAuditLogs", list);
+    }, () => {}));
+  }
+
+  subscribeMyUploadedContent(uid, onUpdate) {
+    if (!this.ready || !uid || !onUpdate) return;
+    const { collection, query, where, limit, onSnapshot } = this.mods.fsMod;
+    const specs = [
+      ["myStudyMaterials", "studyMaterials", 120],
+      ["myQuizzes", "quizzes", 120],
+      ["myMockTests", "mockTests", 60],
+      ["mySyllabi", "syllabi", 60],
+      ["myDiscoveredResources", "discoveredStudyResources", 100],
+      ["myAnnouncements", "announcements", 80],
+      ["myFarmerCropGuides", "farmerCropGuides", 80],
+      ["myWomenVideos", "womenVideos", 80],
+      ["myWomenLearningResources", "womenLearningResources", 80],
+      ["mySkillPrograms", "skillPrograms", 80],
+      ["mySkillCareerResources", "skillCareerResources", 80]
+    ];
+    specs.forEach(([stateKey, colName, lim]) => {
+      const q = query(collection(this.db, colName), where("createdBy", "==", uid), limit(lim));
+      this.setSub(`cm_${stateKey}`, onSnapshot(q, (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...d.data(),
+          createdAtMs: getTimestampMs(d.data().createdAt),
+          updatedAtMs: getTimestampMs(d.data().updatedAt || d.data().createdAt)
+        })).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+        onUpdate(stateKey, list);
+      }, () => {}));
+    });
+  }
+
+  async saveContentManagerInvite(superAdminUser, data, { isEdit = false } = {}) {
+    if (!this.ready || !superAdminUser?.uid) throw new Error("Super Admin sign-in required.");
+    const emailLower = normalizeGmailAddress(data.email);
+    if (!isValidGmailOrEmail(emailLower, { gmailOnly: true })) {
+      throw new Error("Please enter a valid Gmail address (e.g., contributor@gmail.com).");
+    }
+    if (emailLower === FOUNDER_EMAIL) {
+      throw new Error("The Super Admin account already has full permissions and cannot be downgraded to Content Manager.");
+    }
+    const status = VALID_CM_STATUS_LIST.includes(data.status) ? data.status : CONTENT_MANAGER_STATUSES.ACTIVE;
+    const categories = normalizeCategoryPermissionMap(data.categories);
+    const actions = normalizeActionPermissionMap(data.actions);
+    const enabledCount = Object.values(categories).filter(Boolean).length;
+    if (status === CONTENT_MANAGER_STATUSES.ACTIVE && enabledCount === 0) {
+      throw new Error("Select at least one content category before granting active access.");
+    }
+
+    const { doc, getDoc, setDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    const ref = doc(this.db, "contentManagerInvites", emailLower);
+    const prevSnap = await getDoc(ref).catch(() => null);
+    const prev = prevSnap && prevSnap.exists() ? prevSnap.data() : null;
+
+    const cleanDisplayName = String(data.displayName || "").trim().slice(0, 100);
+    const cleanNotes = String(data.notes || "").trim().slice(0, 300);
+    const revokedAtValue = status === CONTENT_MANAGER_STATUSES.ACTIVE ? null : serverTimestamp();
+
+    if (prev || isEdit) {
+      await updateDoc(ref, {
+        displayName: cleanDisplayName,
+        notes: cleanNotes,
+        status,
+        categories,
+        actions,
+        revokedAt: revokedAtValue,
+        updatedAt: serverTimestamp()
+      });
+    } else {
+      await setDoc(ref, {
+        email: emailLower,
+        displayName: cleanDisplayName,
+        notes: cleanNotes,
+        status,
+        categories,
+        actions,
+        grantedByUid: superAdminUser.uid,
+        grantedByEmail: normalizeGmailAddress(superAdminUser.email || FOUNDER_EMAIL),
+        grantedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        revokedAt: revokedAtValue
+      });
+    }
+
+    // If a UID-bound doc is known, mirror status immediately
+    if (data.linkedUid) {
+      await setDoc(doc(this.db, "contentManagers", String(data.linkedUid).trim()), {
+        uid: String(data.linkedUid).trim(),
+        email: emailLower,
+        displayName: cleanDisplayName,
+        role: "CONTENT_MANAGER",
+        status,
+        linkedAt: prev?.grantedAt || serverTimestamp(),
+        updatedAt: serverTimestamp()
+      }).catch(() => {});
+    }
+
+    const auditAction = prev
+      ? (status === CONTENT_MANAGER_STATUSES.REVOKED
+        ? "PERMISSION_REVOKED"
+        : (status === CONTENT_MANAGER_STATUSES.DISABLED ? "PERMISSION_DISABLED" : "PERMISSION_UPDATED"))
+      : "PERMISSION_GRANTED";
+
+    await this.logContentUploadAudit(superAdminUser, {
+      contentTitle: `${emailLower} (${enabledCount} categories)`,
+      categoryKey: "admin_permissions",
+      categoryLabel: "Content Manager Permissions",
+      zoneName: "Admin Governance",
+      collectionName: "contentManagerInvites",
+      recordId: emailLower,
+      action: auditAction,
+      details: `Status: ${status} • Create:${actions.canCreate ? "Y" : "N"} EditOwn:${actions.canEditOwn ? "Y" : "N"} DelOwn:${actions.canDeleteOwn ? "Y" : "N"} Files:${actions.canUploadFiles ? "Y" : "N"}`
+    }).catch(() => {});
+  }
+
+  async setContentManagerStatus(superAdminUser, email, nextStatus, linkedUid = "") {
+    if (!this.ready || !superAdminUser?.uid) throw new Error("Super Admin sign-in required.");
+    const emailLower = normalizeGmailAddress(email);
+    const status = VALID_CM_STATUS_LIST.includes(nextStatus) ? nextStatus : CONTENT_MANAGER_STATUSES.DISABLED;
+    const { doc, updateDoc, setDoc, serverTimestamp } = this.mods.fsMod;
+    await updateDoc(doc(this.db, "contentManagerInvites", emailLower), {
+      status,
+      revokedAt: status === CONTENT_MANAGER_STATUSES.ACTIVE ? null : serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    if (linkedUid) {
+      await setDoc(doc(this.db, "contentManagers", String(linkedUid).trim()), {
+        uid: String(linkedUid).trim(),
+        email: emailLower,
+        role: "CONTENT_MANAGER",
+        status,
+        linkedAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      }, { merge: true }).catch(() => {});
+    }
+    const auditAction = status === CONTENT_MANAGER_STATUSES.REVOKED
+      ? "PERMISSION_REVOKED"
+      : (status === CONTENT_MANAGER_STATUSES.DISABLED ? "PERMISSION_DISABLED" : "PERMISSION_UPDATED");
+    await this.logContentUploadAudit(superAdminUser, {
+      contentTitle: `${emailLower} → ${status}`,
+      categoryKey: "admin_permissions",
+      categoryLabel: "Content Manager Permissions",
+      zoneName: "Admin Governance",
+      collectionName: "contentManagerInvites",
+      recordId: emailLower,
+      action: auditAction,
+      details: `Access status updated to ${status}`
+    }).catch(() => {});
+  }
+
+  async deleteContentManagerInvite(superAdminUser, email, linkedUid = "") {
+    if (!this.ready || !superAdminUser?.uid) throw new Error("Super Admin sign-in required.");
+    const emailLower = normalizeGmailAddress(email);
+    const { doc, deleteDoc } = this.mods.fsMod;
+    await deleteDoc(doc(this.db, "contentManagerInvites", emailLower));
+    if (linkedUid) {
+      await deleteDoc(doc(this.db, "contentManagers", String(linkedUid).trim())).catch(() => {});
+    }
+    await this.logContentUploadAudit(superAdminUser, {
+      contentTitle: `${emailLower} removed`,
+      categoryKey: "admin_permissions",
+      categoryLabel: "Content Manager Permissions",
+      zoneName: "Admin Governance",
+      collectionName: "contentManagerInvites",
+      recordId: emailLower,
+      action: "PERMISSION_REVOKED",
+      details: "Authorized Gmail permission entry permanently deleted by Super Admin"
+    }).catch(() => {});
+  }
+
+  async logContentUploadAudit(user, entry) {
+    if (!this.ready || !user?.uid || !user?.emailVerified) return;
+    const { collection, addDoc, serverTimestamp } = this.mods.fsMod;
+    const validActions = [
+      "CREATED", "UPDATED", "DELETED",
+      "PERMISSION_GRANTED", "PERMISSION_UPDATED", "PERMISSION_DISABLED", "PERMISSION_REVOKED"
+    ];
+    const action = validActions.includes(entry.action) ? entry.action : "CREATED";
+    await addDoc(collection(this.db, "contentUploadAuditLogs"), {
+      contentTitle: String(entry.contentTitle || "Untitled Item").trim().slice(0, 180),
+      categoryKey: String(entry.categoryKey || "general").trim().slice(0, 60),
+      categoryLabel: String(entry.categoryLabel || "Content").trim().slice(0, 120),
+      zoneName: String(entry.zoneName || "Guru Ji Vision").trim().slice(0, 60),
+      collectionName: String(entry.collectionName || "content").trim().slice(0, 60),
+      recordId: String(entry.recordId || "").trim().slice(0, 160),
+      action,
+      actorUid: user.uid,
+      actorEmail: normalizeGmailAddress(user.email),
+      actorName: String(entry.actorName || user.displayName || user.email || "User").trim().slice(0, 100),
+      details: String(entry.details || "").trim().slice(0, 300),
+      createdAt: serverTimestamp()
+    });
+  }
+
+  async saveFarmerCropGuide(uid, data, editId = "") {
+    if (!this.ready || !uid) throw new Error("Authorized sign-in required.");
+    const { collection, doc, addDoc, updateDoc, serverTimestamp } = this.mods.fsMod;
+    const validSeasons = ["KHARIF", "RABI", "ZAID", "ALL_SEASON"];
+    const validTopics = [
+      "CROP_PRODUCTION", "CROP_MANAGEMENT", "IRRIGATION",
+      "PEST_MANAGEMENT", "DISEASE_MANAGEMENT", "RESISTANT_VARIETIES"
+    ];
+    const base = {
+      cropName: String(data.cropName || "").trim().slice(0, 120),
+      season: validSeasons.includes(data.season) ? data.season : "KHARIF",
+      topicCategory: validTopics.includes(data.topicCategory) ? data.topicCategory : "CROP_PRODUCTION",
+      title: String(data.title || "").trim().slice(0, 160),
+      summary: String(data.summary || "").trim().slice(0, 600),
+      content: String(data.content || "").trim().slice(0, 6000),
+      published: data.published !== false,
+      updatedAt: serverTimestamp()
+    };
+    if (typeof data.cropNameBn === "string" && data.cropNameBn.trim()) base.cropNameBn = data.cropNameBn.trim().slice(0, 140);
+    if (typeof data.titleBn === "string" && data.titleBn.trim()) base.titleBn = data.titleBn.trim().slice(0, 180);
+    if (typeof data.contentBn === "string" && data.contentBn.trim()) base.contentBn = data.contentBn.trim().slice(0, 6000);
+    if (typeof data.resistantVarieties === "string" && data.resistantVarieties.trim()) base.resistantVarieties = data.resistantVarieties.trim().slice(0, 1200);
+    if (typeof data.safetyNote === "string" && data.safetyNote.trim()) base.safetyNote = data.safetyNote.trim().slice(0, 600);
+    if (typeof data.sourceName === "string" && data.sourceName.trim()) base.sourceName = data.sourceName.trim().slice(0, 140);
+    if (typeof data.sourceUrl === "string" && data.sourceUrl.trim()) base.sourceUrl = data.sourceUrl.trim().slice(0, 400);
+
+    if (editId) {
+      await updateDoc(doc(this.db, "farmerCropGuides", editId), base);
+      return editId;
+    }
+    const ref = await addDoc(collection(this.db, "farmerCropGuides"), {
+      ...base,
+      createdBy: uid,
+      createdAt: serverTimestamp()
+    });
+    return ref.id;
+  }
+
+  async deleteFarmerCropGuide(id) {
+    if (!this.ready || !id) return;
+    await this.mods.fsMod.deleteDoc(this.mods.fsMod.doc(this.db, "farmerCropGuides", id));
   }
 }
 

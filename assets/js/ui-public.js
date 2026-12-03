@@ -33,6 +33,7 @@ import {
   mergeSyllabi
 } from "./agri-education-data.js";
 import { renderAgriEducationView } from "./agri-education-ui.js";
+import { hasActiveContentManagerAccess } from "./content-permissions.js";
 import {
   WOMEN_FARMER_DASHBOARD_AREAS,
   filterWomenDiscussions,
@@ -264,6 +265,11 @@ export function renderHomeView(state) {
                 <button data-nav="professor" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#ECFDF5] text-[#14532D] text-xs sm:text-sm font-extrabold shadow-md transition-colors">
                   ${AGRI_ICONS.professor}
                   <span>Professor Dashboard</span>
+                </button>
+              ` : ""}
+              ${hasActiveContentManagerAccess(state) ? `
+                <button data-nav="content-studio" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#052E16] text-xs sm:text-sm font-extrabold shadow-md transition-colors">
+                  <span>Content Upload Studio</span>
                 </button>
               ` : ""}
               ${state.isAdmin ? `

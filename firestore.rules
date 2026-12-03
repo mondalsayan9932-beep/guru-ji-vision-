@@ -99,6 +99,180 @@ service cloud.firestore {
       );
     }
 
+    // --- CENTRALIZED CONTENT MANAGER PERMISSION HELPERS (Zero-Trust UID + Super-Admin-Controlled Invite) ---
+    function isValidEmailDocId(id) {
+      return id is string &&
+        id.size() >= 6 &&
+        id.size() <= 120 &&
+        id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function hasVerifiedAuthEmail() {
+      return isSignedIn() &&
+        ('email' in request.auth.token) &&
+        ('email_verified' in request.auth.token) &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() >= 6;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function cmBindingMatches(cmPath, email) {
+      let cm = get(cmPath).data;
+      return cm.status == 'ACTIVE' && cm.email == email;
+    }
+
+    function inviteAllows(invPath, catKey, actionKey) {
+      let inv = get(invPath).data;
+      return inv.status == 'ACTIVE' &&
+        inv.categories.get(catKey, false) == true &&
+        inv.actions.get(actionKey, false) == true;
+    }
+
+    function isActiveContentManager() {
+      let email = authEmailLower();
+      let cmPath = /databases/$(database)/documents/contentManagers/$(request.auth.uid);
+      let invPath = /databases/$(database)/documents/contentManagerInvites/$(email);
+      return hasVerifiedAuthEmail() &&
+        exists(cmPath) &&
+        exists(invPath) &&
+        cmBindingMatches(cmPath, email) &&
+        get(invPath).data.status == 'ACTIVE';
+    }
+
+    function hasContentPermission(catKey, actionKey) {
+      let email = authEmailLower();
+      let cmPath = /databases/$(database)/documents/contentManagers/$(request.auth.uid);
+      let invPath = /databases/$(database)/documents/contentManagerInvites/$(email);
+      return hasVerifiedAuthEmail() &&
+        exists(cmPath) &&
+        exists(invPath) &&
+        cmBindingMatches(cmPath, email) &&
+        inviteAllows(invPath, catKey, actionKey);
+    }
+
+    function canCreateStudyMaterialAsCM(data) {
+      return (data.category in ['NOTES_PDF', 'PRACTICAL'] && hasContentPermission('student_notes_pdf', 'canCreate')) ||
+        (data.category == 'VIDEO_LECTURE' && hasContentPermission('student_videos', 'canCreate')) ||
+        (data.category == 'PYQ' && hasContentPermission('student_pyq', 'canCreate'));
+    }
+
+    function canEditOwnStudyMaterialAsCM(data, existingData) {
+      return existingData.createdBy == request.auth.uid && (
+        (existingData.category in ['NOTES_PDF', 'PRACTICAL'] && data.category in ['NOTES_PDF', 'PRACTICAL'] && hasContentPermission('student_notes_pdf', 'canEditOwn')) ||
+        (existingData.category == 'VIDEO_LECTURE' && data.category == 'VIDEO_LECTURE' && hasContentPermission('student_videos', 'canEditOwn')) ||
+        (existingData.category == 'PYQ' && data.category == 'PYQ' && hasContentPermission('student_pyq', 'canEditOwn'))
+      );
+    }
+
+    function canDeleteOwnStudyMaterialAsCM(existingData) {
+      return existingData.createdBy == request.auth.uid && (
+        (existingData.category in ['NOTES_PDF', 'PRACTICAL'] && hasContentPermission('student_notes_pdf', 'canDeleteOwn')) ||
+        (existingData.category == 'VIDEO_LECTURE' && hasContentPermission('student_videos', 'canDeleteOwn')) ||
+        (existingData.category == 'PYQ' && hasContentPermission('student_pyq', 'canDeleteOwn'))
+      );
+    }
+
+    function canManageAnnouncementAsCM(audience, actionKey) {
+      return (audience == 'STUDENTS' && hasContentPermission('student_notices', actionKey)) ||
+        (audience == 'FARMERS' && hasContentPermission('farmer_notices', actionKey)) ||
+        (audience == 'ALL' && hasContentPermission('shared_notices', actionKey));
+    }
+
+    function canManageDiscoveredResourceAsCM(actionKey) {
+      return hasContentPermission('student_resources', actionKey) ||
+        hasContentPermission('farmer_resources', actionKey) ||
+        hasContentPermission('shared_resources', actionKey);
+    }
+
+    function canManageSkillProgramAsCM(category, actionKey) {
+      return hasContentPermission('skill_programs', actionKey) ||
+        (category == 'ENTREPRENEURSHIP_BUSINESS' && hasContentPermission('agri_entrepreneurship_resources', actionKey));
+    }
+
+    function isValidContentManagerInvite(data) {
+      return isValidEmailDocId(data.email) &&
+        data.status in ['ACTIVE', 'DISABLED', 'REVOKED'] &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        (!('linkedUid' in data) || (data.linkedUid is string && data.linkedUid.size() <= 128)) &&
+        data.categories is map &&
+        data.categories.keys().hasOnly([
+          'student_notes_pdf', 'student_videos', 'student_mcq', 'student_mock_tests',
+          'student_pyq', 'student_syllabus', 'student_resources', 'student_notices',
+          'farmer_crop_guides', 'farmer_resources', 'farmer_notices',
+          'women_training_resources', 'women_videos', 'women_stories',
+          'skill_programs', 'skill_career_resources', 'agri_entrepreneurship_resources',
+          'shared_notices', 'shared_resources'
+        ]) &&
+        data.actions is map &&
+        data.actions.keys().hasAll(['canCreate', 'canEditOwn', 'canDeleteOwn', 'canUploadFiles']) &&
+        data.actions.keys().hasOnly(['canCreate', 'canEditOwn', 'canDeleteOwn', 'canUploadFiles']) &&
+        data.actions.canCreate is bool &&
+        data.actions.canEditOwn is bool &&
+        data.actions.canDeleteOwn is bool &&
+        data.actions.canUploadFiles is bool &&
+        data.grantedByUid is string && data.grantedByUid.size() >= 1 && data.grantedByUid.size() <= 128 &&
+        data.grantedByEmail is string && data.grantedByEmail.size() >= 6 && data.grantedByEmail.size() <= 120 &&
+        isValidTimestamp(data.grantedAt) &&
+        isValidTimestamp(data.updatedAt) &&
+        (!('revokedAt' in data) || data.revokedAt == null || isValidTimestamp(data.revokedAt));
+    }
+
+    function isValidContentManagerBinding(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        isValidEmailDocId(data.email) &&
+        data.role == 'CONTENT_MANAGER' &&
+        data.status in ['ACTIVE', 'DISABLED', 'REVOKED'] &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100)) &&
+        isValidTimestamp(data.linkedAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidContentUploadAuditLog(data) {
+      return data.contentTitle is string && data.contentTitle.size() >= 1 && data.contentTitle.size() <= 180 &&
+        data.categoryKey is string && data.categoryKey.size() >= 2 && data.categoryKey.size() <= 60 &&
+        data.categoryLabel is string && data.categoryLabel.size() >= 2 && data.categoryLabel.size() <= 120 &&
+        data.zoneName is string && data.zoneName.size() >= 2 && data.zoneName.size() <= 60 &&
+        data.collectionName is string && data.collectionName.size() >= 2 && data.collectionName.size() <= 60 &&
+        data.recordId is string && data.recordId.size() <= 160 &&
+        data.action in [
+          'CREATED', 'UPDATED', 'DELETED',
+          'PERMISSION_GRANTED', 'PERMISSION_UPDATED', 'PERMISSION_DISABLED', 'PERMISSION_REVOKED'
+        ] &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        isValidEmailDocId(data.actorEmail) &&
+        (!('actorName' in data) || (data.actorName is string && data.actorName.size() <= 100)) &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 300)) &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFarmerCropGuide(data) {
+      return data.cropName is string && data.cropName.size() >= 2 && data.cropName.size() <= 120 &&
+        (!('cropNameBn' in data) || (data.cropNameBn is string && data.cropNameBn.size() <= 140)) &&
+        data.season in ['KHARIF', 'RABI', 'ZAID', 'ALL_SEASON'] &&
+        data.topicCategory in [
+          'CROP_PRODUCTION', 'CROP_MANAGEMENT', 'IRRIGATION',
+          'PEST_MANAGEMENT', 'DISEASE_MANAGEMENT', 'RESISTANT_VARIETIES'
+        ] &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        (!('titleBn' in data) || (data.titleBn is string && data.titleBn.size() <= 180)) &&
+        data.summary is string && data.summary.size() >= 5 && data.summary.size() <= 600 &&
+        data.content is string && data.content.size() >= 10 && data.content.size() <= 6000 &&
+        (!('contentBn' in data) || (data.contentBn is string && data.contentBn.size() <= 6000)) &&
+        (!('resistantVarieties' in data) || (data.resistantVarieties is string && data.resistantVarieties.size() <= 1200)) &&
+        (!('safetyNote' in data) || (data.safetyNote is string && data.safetyNote.size() <= 600)) &&
+        (!('sourceName' in data) || (data.sourceName is string && data.sourceName.size() <= 140)) &&
+        (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 400)) &&
+        data.published is bool &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- VALIDATION BLUEPRINTS (Anti-Update-Gap) ---
 
     function isValidUserProfile(data) {
@@ -472,6 +646,8 @@ service cloud.firestore {
         (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 400)) &&
         (!('resourceOrigin' in data) || data.resourceOrigin in ['OFFICIAL_ICAR', 'UNIVERSITY', 'GOVT', 'RESEARCH', 'CURATED']) &&
         (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128)) &&
+        (!('zoneTag' in data) || data.zoneTag in ['STUDENT', 'FARMER', 'WOMEN_FARMER', 'SKILL', 'AGRI_ENTREPRENEURSHIP', 'SHARED']) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -1532,10 +1708,16 @@ service cloud.firestore {
         ((existing().userId == request.auth.uid && existing().status == 'OPEN') || isAdmin());
     }
 
-    // --- 3. STUDY MATERIALS (Publicly Readable when Published) ---
+    // --- 3. STUDY MATERIALS (Publicly Readable when Published; Admin or Authorized Content Manager) ---
     match /studyMaterials/{materialId} {
-      allow get: if isValidId(materialId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isValidId(materialId) && (
+        existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid);
 
       allow create: if isSignedIn() &&
         isValidId(materialId) &&
@@ -1551,14 +1733,14 @@ service cloud.firestore {
           'examCategory', 'examYear', 'answerKeyUrl', 'pyqOrigin', 'fileName', 'fileType',
           'resourceUrl', 'published', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
-        isAdmin();
+        (isAdmin() || canCreateStudyMaterialAsCM(incoming()));
 
       allow update: if isSignedIn() &&
         isValidId(materialId) &&
         isValidStudyMaterial(incoming()) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
-        isAdmin() &&
+        (isAdmin() || canEditOwnStudyMaterialAsCM(incoming(), existing())) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'titleBn', 'semester', 'subject', 'subjectKey', 'topic', 'category',
           'summary', 'summaryBn', 'contentText', 'contentTextBn',
@@ -1569,13 +1751,20 @@ service cloud.firestore {
           'resourceUrl', 'published', 'updatedAt'
         ]);
 
-      allow delete: if isSignedIn() && isValidId(materialId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(materialId) &&
+        (isAdmin() || canDeleteOwnStudyMaterialAsCM(existing()));
     }
 
-    // --- 4. QUIZZES / MCQs (Publicly Readable when Published) ---
+    // --- 4. QUIZZES / MCQs (Publicly Readable when Published; Admin or Authorized Content Manager) ---
     match /quizzes/{quizId} {
-      allow get: if isValidId(quizId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isValidId(quizId) && (
+        existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid);
 
       allow create: if isSignedIn() &&
         isValidId(quizId) &&
@@ -1589,14 +1778,14 @@ service cloud.firestore {
           'examCategory', 'examYear', 'sourcePaper', 'sourceUrl',
           'published', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
-        isAdmin();
+        (isAdmin() || hasContentPermission('student_mcq', 'canCreate'));
 
       allow update: if isSignedIn() &&
         isValidId(quizId) &&
         isValidQuizQuestion(incoming()) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
-        isAdmin() &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('student_mcq', 'canEditOwn'))) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'semester', 'subject', 'subjectKey', 'topic',
           'questionText', 'questionTextBn', 'options', 'correctIndex',
@@ -1605,7 +1794,8 @@ service cloud.firestore {
           'published', 'updatedAt'
         ]);
 
-      allow delete: if isSignedIn() && isValidId(quizId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(quizId) &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('student_mcq', 'canDeleteOwn')));
     }
 
     // --- 5. CAREER OPPORTUNITIES (Publicly Readable when Published) ---
@@ -1701,10 +1891,16 @@ service cloud.firestore {
       }
     }
 
-    // --- 7. ANNOUNCEMENTS (Active Notices Publicly Readable) ---
+    // --- 7. ANNOUNCEMENTS (Active Notices Publicly Readable; Admin, Authorized Host, or Notice Content Manager) ---
     match /announcements/{announcementId} {
-      allow get: if isValidId(announcementId) && (existing().active == true || isAdmin());
-      allow list: if existing().active == true || isAdmin();
+      allow get: if isValidId(announcementId) && (
+        existing().active == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if existing().active == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid);
 
       allow create: if isSignedIn() &&
         isValidId(announcementId) &&
@@ -1712,17 +1908,31 @@ service cloud.firestore {
         incoming().createdBy == request.auth.uid &&
         incoming().keys().hasAll(['title', 'message', 'audience', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly(['title', 'message', 'audience', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
-        (isAdmin() || (isAuthorizedMeetingHost() && incoming().audience == 'STUDENTS'));
+        (
+          isAdmin() ||
+          (isAuthorizedMeetingHost() && incoming().audience == 'STUDENTS') ||
+          canManageAnnouncementAsCM(incoming().audience, 'canCreate')
+        );
 
       allow update: if isSignedIn() &&
         isValidId(announcementId) &&
         isValidAnnouncement(incoming()) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
-        isAdmin() &&
+        (
+          isAdmin() ||
+          (
+            existing().createdBy == request.auth.uid &&
+            incoming().audience == existing().audience &&
+            canManageAnnouncementAsCM(existing().audience, 'canEditOwn')
+          )
+        ) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'audience', 'active', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(announcementId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(announcementId) && (
+        isAdmin() ||
+        (existing().createdBy == request.auth.uid && canManageAnnouncementAsCM(existing().audience, 'canDeleteOwn'))
+      );
     }
 
     // --- 8. GLOBAL APP SETTINGS & OWNER FEATURE FLAGS (Public Global Config Read, Founder-Only Writes) ---
@@ -2804,14 +3014,20 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // --- PHASE 7: UNIVERSITY-WISE OFFICIAL SYLLABI (Public Read when Published, Admin-Only Write) ---
+    // --- PHASE 7: UNIVERSITY-WISE OFFICIAL SYLLABI (Public Read when Published; Admin or Syllabus CM) ---
     match /syllabi/{syllabusId} {
-      allow get: if isValidId(syllabusId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isValidId(syllabusId) && (
+        existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid);
 
       allow create: if isSignedIn() &&
         isValidId(syllabusId) &&
-        isAdmin() &&
+        (isAdmin() || hasContentPermission('student_syllabus', 'canCreate')) &&
         incoming().createdBy == request.auth.uid &&
         incoming().keys().hasAll([
           'university', 'universityShort', 'course', 'semester', 'subject',
@@ -2826,7 +3042,7 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
         isValidId(syllabusId) &&
-        isAdmin() &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('student_syllabus', 'canEditOwn'))) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         isValidUniversitySyllabus(incoming()) &&
@@ -2836,17 +3052,23 @@ service cloud.firestore {
           'published', 'updatedAt'
         ]);
 
-      allow delete: if isSignedIn() && isValidId(syllabusId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(syllabusId) &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('student_syllabus', 'canDeleteOwn')));
     }
 
     // --- PHASE 7 & PHASE 3: AGRICULTURAL LEARNING RESOURCES & AUTO-DISCOVERY REVIEW QUEUE ---
     match /discoveredStudyResources/{resourceId} {
-      allow get: if isValidId(resourceId) && (existing().reviewStatus == 'APPROVED_PUBLISHED' || isAdmin());
-      allow list: if existing().reviewStatus == 'APPROVED_PUBLISHED' || isAdmin();
+      allow get: if isValidId(resourceId) && (
+        existing().reviewStatus == 'APPROVED_PUBLISHED' ||
+        isAdmin() ||
+        (isSignedIn() && ('createdBy' in existing()) && existing().createdBy == request.auth.uid)
+      );
+      allow list: if existing().reviewStatus == 'APPROVED_PUBLISHED' ||
+        isAdmin() ||
+        (isSignedIn() && ('createdBy' in existing()) && existing().createdBy == request.auth.uid);
 
       allow create: if isSignedIn() &&
         isValidId(resourceId) &&
-        isAdmin() &&
         incoming().keys().hasAll([
           'title', 'sourceWebsite', 'publicationDate', 'subjectKey', 'topic',
           'category', 'sourceUrl', 'dedupeKey', 'discoveryMethod', 'reviewStatus',
@@ -2856,32 +3078,70 @@ service cloud.firestore {
           'title', 'sourceWebsite', 'publicationDate', 'subjectKey', 'topic',
           'category', 'sourceUrl', 'dedupeKey', 'discoveryMethod', 'reviewStatus',
           'summary', 'language', 'thumbnailUrl', 'resourceOrigin', 'reviewedBy',
-          'createdAt', 'updatedAt'
+          'createdBy', 'zoneTag', 'createdAt', 'updatedAt'
         ]) &&
-        isValidDiscoveredStudyResource(incoming());
+        isValidDiscoveredStudyResource(incoming()) &&
+        (
+          isAdmin() ||
+          (
+            canManageDiscoveredResourceAsCM('canCreate') &&
+            incoming().createdBy == request.auth.uid &&
+            incoming().reviewStatus == 'PENDING_REVIEW' &&
+            !('reviewedBy' in incoming())
+          )
+        );
 
       allow update: if isSignedIn() &&
         isValidId(resourceId) &&
-        isAdmin() &&
         incoming().createdAt == existing().createdAt &&
         isValidDiscoveredStudyResource(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'sourceWebsite', 'publicationDate', 'subjectKey', 'topic',
-          'category', 'sourceUrl', 'reviewStatus', 'summary', 'language', 'thumbnailUrl',
-          'resourceOrigin', 'reviewedBy', 'updatedAt'
-        ]);
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'sourceWebsite', 'publicationDate', 'subjectKey', 'topic',
+              'category', 'sourceUrl', 'reviewStatus', 'summary', 'language', 'thumbnailUrl',
+              'resourceOrigin', 'reviewedBy', 'zoneTag', 'updatedAt'
+            ])
+          ) ||
+          (
+            canManageDiscoveredResourceAsCM('canEditOwn') &&
+            ('createdBy' in existing()) &&
+            existing().createdBy == request.auth.uid &&
+            incoming().createdBy == existing().createdBy &&
+            incoming().reviewStatus == 'PENDING_REVIEW' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'sourceWebsite', 'publicationDate', 'subjectKey', 'topic',
+              'category', 'sourceUrl', 'reviewStatus', 'summary', 'language', 'thumbnailUrl',
+              'resourceOrigin', 'zoneTag', 'updatedAt'
+            ])
+          )
+        );
 
-      allow delete: if isSignedIn() && isValidId(resourceId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(resourceId) && (
+        isAdmin() ||
+        (
+          canManageDiscoveredResourceAsCM('canDeleteOwn') &&
+          ('createdBy' in existing()) &&
+          existing().createdBy == request.auth.uid
+        )
+      );
     }
 
-    // --- PHASE 3: ADMIN-MANAGED PRACTICE TESTS & MOCK TESTS (Public Read when Published, Admin-Only Write) ---
+    // --- PHASE 3: ADMIN-MANAGED PRACTICE TESTS & MOCK TESTS (Public Read when Published; Admin or MockTest CM) ---
     match /mockTests/{testId} {
-      allow get: if isValidId(testId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isValidId(testId) && (
+        existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid);
 
       allow create: if isSignedIn() &&
         isValidId(testId) &&
-        isAdmin() &&
+        (isAdmin() || hasContentPermission('student_mock_tests', 'canCreate')) &&
         incoming().createdBy == request.auth.uid &&
         incoming().keys().hasAll([
           'title', 'testType', 'examCategory', 'subjectKey', 'semester', 'difficulty',
@@ -2896,7 +3156,7 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
         isValidId(testId) &&
-        isAdmin() &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('student_mock_tests', 'canEditOwn'))) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         isValidMockTest(incoming()) &&
@@ -2906,17 +3166,24 @@ service cloud.firestore {
           'published', 'updatedAt'
         ]);
 
-      allow delete: if isSignedIn() && isValidId(testId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(testId) &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('student_mock_tests', 'canDeleteOwn')));
     }
 
-    // --- PHASE 4: WOMEN FARMER YOUTUBE LEARNING LIBRARY (Public Read when Published, Admin-Only Write) ---
+    // --- PHASE 4: WOMEN FARMER YOUTUBE LEARNING LIBRARY (Public Read when Published; Admin or Women Video CM) ---
     match /womenVideos/{videoId} {
-      allow get: if isValidId(videoId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isValidId(videoId) && (
+        existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid);
 
       allow create: if isSignedIn() &&
         isValidId(videoId) &&
-        isAdmin() &&
+        (isAdmin() || hasContentPermission('women_videos', 'canCreate')) &&
         incoming().createdBy == request.auth.uid &&
         incoming().keys().hasAll([
           'title', 'category', 'language', 'youtubeUrl', 'videoId', 'audience',
@@ -2931,7 +3198,7 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
         isValidId(videoId) &&
-        isAdmin() &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('women_videos', 'canEditOwn'))) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         isValidWomenVideo(incoming()) &&
@@ -2941,17 +3208,24 @@ service cloud.firestore {
           'lastVerifiedDate', 'published', 'updatedAt'
         ]);
 
-      allow delete: if isSignedIn() && isValidId(videoId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(videoId) &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('women_videos', 'canDeleteOwn')));
     }
 
-    // --- PHASE 4: WOMEN FARMER LEARNING CENTRE GUIDES (Public Read when Published, Admin-Only Write) ---
+    // --- PHASE 4: WOMEN FARMER LEARNING CENTRE GUIDES (Public Read when Published; Admin or Women Training CM) ---
     match /womenLearningResources/{resourceId} {
-      allow get: if isValidId(resourceId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isValidId(resourceId) && (
+        existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid);
 
       allow create: if isSignedIn() &&
         isValidId(resourceId) &&
-        isAdmin() &&
+        (isAdmin() || hasContentPermission('women_training_resources', 'canCreate')) &&
         incoming().createdBy == request.auth.uid &&
         incoming().keys().hasAll([
           'pillar', 'title', 'summary', 'officialSourceName', 'officialSourceUrl',
@@ -2966,7 +3240,7 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
         isValidId(resourceId) &&
-        isAdmin() &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('women_training_resources', 'canEditOwn'))) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         isValidWomenLearningResource(incoming()) &&
@@ -2975,7 +3249,8 @@ service cloud.firestore {
           'officialSourceName', 'officialSourceUrl', 'lastVerifiedDate', 'published', 'updatedAt'
         ]);
 
-      allow delete: if isSignedIn() && isValidId(resourceId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(resourceId) &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('women_training_resources', 'canDeleteOwn')));
     }
 
     // --- PHASE 4: AUTOMATIC SCHEME DISCOVERY ADMIN REVIEW QUEUE (Admin Review Before Publication) ---
@@ -3196,14 +3471,20 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // --- PHASE 6: SKILL ZONE TRAINING PROGRAMS (/skillPrograms — Public Published Only, Admin CRUD) ---
+    // --- PHASE 6: SKILL ZONE TRAINING PROGRAMS (/skillPrograms — Public Published; Admin or Skill/Agri-Enterprise CM) ---
     match /skillPrograms/{programId} {
-      allow get: if isValidId(programId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isValidId(programId) && (
+        existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid);
 
       allow create: if isSignedIn() &&
         isValidId(programId) &&
-        isAdmin() &&
+        (isAdmin() || canManageSkillProgramAsCM(incoming().category, 'canCreate')) &&
         incoming().createdBy == request.auth.uid &&
         incoming().keys().hasAll([
           'title', 'category', 'targetRoles', 'provider', 'description',
@@ -3219,7 +3500,14 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
         isValidId(programId) &&
-        isAdmin() &&
+        (
+          isAdmin() ||
+          (
+            existing().createdBy == request.auth.uid &&
+            canManageSkillProgramAsCM(existing().category, 'canEditOwn') &&
+            canManageSkillProgramAsCM(incoming().category, 'canEditOwn')
+          )
+        ) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         isValidSkillProgram(incoming()) &&
@@ -3230,17 +3518,26 @@ service cloud.firestore {
           'certificateUrl', 'lessons', 'published', 'updatedAt'
         ]);
 
-      allow delete: if isSignedIn() && isValidId(programId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(programId) && (
+        isAdmin() ||
+        (existing().createdBy == request.auth.uid && canManageSkillProgramAsCM(existing().category, 'canDeleteOwn'))
+      );
     }
 
-    // --- PHASE 6: SKILL ZONE JOB & CAREER PREPARATION RESOURCES (/skillCareerResources — Public Published Only, Admin CRUD) ---
+    // --- PHASE 6: SKILL ZONE JOB & CAREER PREPARATION RESOURCES (/skillCareerResources — Public Published; Admin or Career CM) ---
     match /skillCareerResources/{resourceId} {
-      allow get: if isValidId(resourceId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isValidId(resourceId) && (
+        existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid);
 
       allow create: if isSignedIn() &&
         isValidId(resourceId) &&
-        isAdmin() &&
+        (isAdmin() || hasContentPermission('skill_career_resources', 'canCreate')) &&
         incoming().createdBy == request.auth.uid &&
         incoming().keys().hasAll([
           'title', 'recordKind', 'prepCategory', 'targetRoles', 'organization',
@@ -3255,7 +3552,7 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
         isValidId(resourceId) &&
-        isAdmin() &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('skill_career_resources', 'canEditOwn'))) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         isValidSkillCareerResource(incoming()) &&
@@ -3265,7 +3562,147 @@ service cloud.firestore {
           'youtubeUrl', 'pdfUrl', 'verifiedNote', 'published', 'updatedAt'
         ]);
 
-      allow delete: if isSignedIn() && isValidId(resourceId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(resourceId) &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('skill_career_resources', 'canDeleteOwn')));
+    }
+
+    // --- FARMER ZONE DYNAMIC CROP PRODUCTION, IRRIGATION, PEST, DISEASE & RESISTANT VARIETY GUIDES ---
+    match /farmerCropGuides/{guideId} {
+      allow get: if isValidId(guideId) && (
+        existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if existing().published == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().createdBy == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(guideId) &&
+        (isAdmin() || hasContentPermission('farmer_crop_guides', 'canCreate')) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().keys().hasAll([
+          'cropName', 'season', 'topicCategory', 'title', 'summary', 'content',
+          'published', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'cropName', 'cropNameBn', 'season', 'topicCategory', 'title', 'titleBn',
+          'summary', 'content', 'contentBn', 'resistantVarieties', 'safetyNote',
+          'sourceName', 'sourceUrl', 'published', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidFarmerCropGuide(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(guideId) &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('farmer_crop_guides', 'canEditOwn'))) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        isValidFarmerCropGuide(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'cropName', 'cropNameBn', 'season', 'topicCategory', 'title', 'titleBn',
+          'summary', 'content', 'contentBn', 'resistantVarieties', 'safetyNote',
+          'sourceName', 'sourceUrl', 'published', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(guideId) &&
+        (isAdmin() || (existing().createdBy == request.auth.uid && hasContentPermission('farmer_crop_guides', 'canDeleteOwn')));
+    }
+
+    // --- CENTRALIZED CONTENT MANAGER PERMISSIONS (Super Admin ONLY Writes; Self-Read Only for Verified Matching Email) ---
+    match /contentManagerInvites/{emailId} {
+      allow get: if isValidEmailDocId(emailId) && (
+        isSuperAdmin() ||
+        (hasVerifiedAuthEmail() && emailId == authEmailLower())
+      );
+      allow list: if isSuperAdmin();
+
+      allow create: if isSuperAdmin() &&
+        isValidEmailDocId(emailId) &&
+        incoming().email == emailId &&
+        incoming().grantedByUid == request.auth.uid &&
+        incoming().keys().hasAll([
+          'email', 'status', 'categories', 'actions',
+          'grantedByUid', 'grantedByEmail', 'grantedAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'email', 'displayName', 'notes', 'status', 'categories', 'actions',
+          'linkedUid', 'grantedByUid', 'grantedByEmail', 'grantedAt', 'updatedAt', 'revokedAt'
+        ]) &&
+        isValidContentManagerInvite(incoming());
+
+      allow update: if isSuperAdmin() &&
+        isValidEmailDocId(emailId) &&
+        incoming().email == existing().email &&
+        incoming().grantedByUid == existing().grantedByUid &&
+        incoming().grantedAt == existing().grantedAt &&
+        isValidContentManagerInvite(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'notes', 'status', 'categories', 'actions',
+          'linkedUid', 'updatedAt', 'revokedAt'
+        ]);
+
+      allow delete: if isSuperAdmin() && isValidEmailDocId(emailId);
+    }
+
+    // --- UID-BOUND CONTENT MANAGER REGISTRY (Binds Firebase UID to Super-Admin-Authorized Invite) ---
+    match /contentManagers/{managerUid} {
+      allow get: if isValidId(managerUid) && (
+        isSuperAdmin() ||
+        (isSignedIn() && request.auth.uid == managerUid)
+      );
+      allow list: if isSuperAdmin();
+
+      allow create, update: if isSignedIn() &&
+        isValidId(managerUid) &&
+        incoming().uid == managerUid &&
+        incoming().keys().hasAll(['uid', 'email', 'role', 'status', 'linkedAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'linkedAt', 'updatedAt']) &&
+        isValidContentManagerBinding(incoming()) &&
+        (
+          isSuperAdmin() ||
+          (
+            request.auth.uid == managerUid &&
+            hasVerifiedAuthEmail() &&
+            incoming().email == authEmailLower() &&
+            incoming().role == 'CONTENT_MANAGER' &&
+            incoming().status == 'ACTIVE' &&
+            exists(/databases/$(database)/documents/contentManagerInvites/$(authEmailLower())) &&
+            get(/databases/$(database)/documents/contentManagerInvites/$(authEmailLower())).data.status == 'ACTIVE'
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(managerUid);
+    }
+
+    // --- IMMUTABLE CONTENT UPLOAD & PERMISSION AUDIT LOGS (Super Admin Read-Only; Append-Only Create) ---
+    match /contentUploadAuditLogs/{logId} {
+      allow get: if isValidId(logId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(logId) &&
+        hasVerifiedAuthEmail() &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().actorEmail == authEmailLower() &&
+        incoming().keys().hasAll([
+          'contentTitle', 'categoryKey', 'categoryLabel', 'zoneName',
+          'collectionName', 'recordId', 'action', 'actorUid', 'actorEmail', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'contentTitle', 'categoryKey', 'categoryLabel', 'zoneName',
+          'collectionName', 'recordId', 'action', 'actorUid', 'actorEmail',
+          'actorName', 'details', 'createdAt'
+        ]) &&
+        isValidContentUploadAuditLog(incoming()) &&
+        (
+          isSuperAdmin() ||
+          (
+            isActiveContentManager() &&
+            incoming().action in ['CREATED', 'UPDATED', 'DELETED']
+          )
+        );
+
+      allow update, delete: if false;
     }
   }
 }

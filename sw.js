@@ -1,4 +1,4 @@
-const CACHE_NAME = "guruji-vision-static-v44";
+const CACHE_NAME = "guruji-vision-static-v45";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
@@ -61,6 +61,10 @@ const STATIC_ASSETS = [
   "./assets/js/navigation-utils.js",
   "./assets/js/crop-guide-data.js",
   "./assets/js/crop-guide-ui.js",
+  "./assets/js/content-permissions.js",
+  "./assets/js/content-manager-admin-ui.js",
+  "./assets/js/content-manager-studio-ui.js",
+  "./assets/js/content-manager-controller.js",
   "./assets/js/ui-public.js",
   "./assets/js/ui-private.js",
   "./assets/js/ui-admin.js",
