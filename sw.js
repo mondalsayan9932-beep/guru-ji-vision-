@@ -1,4 +1,4 @@
-const CACHE_NAME = "guruji-vision-static-v46";
+const CACHE_NAME = "guruji-vision-static-v47";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
@@ -9,6 +9,9 @@ const STATIC_ASSETS = [
   "./assets/icons/icon-192.png",
   "./assets/icons/icon-512.png",
   "./assets/icons/icon-maskable-512.png",
+  "./assets/images/hero-iywf-paddy-planting.jpg",
+  "./assets/images/hero-iywf-harvest.jpg",
+  "./assets/images/hero-iywf-agritech.jpg",
   "./assets/images/iywf-scene-1.jpg",
   "./assets/images/iywf-scene-2.jpg",
   "./assets/images/iywf-scene-3.jpg",

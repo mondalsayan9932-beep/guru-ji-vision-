@@ -107,41 +107,112 @@ const AGRI_ICONS = {
   entrepreneur: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09Z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2Z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>`
 };
 
-// Lightweight Precision Agriculture Landscape Background Illustration (Inline SVG — 0 network requests)
-const SMART_FARMING_HERO_ART = `
-  <svg class="absolute inset-0 w-full h-full pointer-events-none select-none opacity-90" viewBox="0 0 1200 420" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <defs>
-      <radialGradient id="gvHeroGlow" cx="85%" cy="18%" r="48%">
-        <stop offset="0%" stop-color="#22C55E" stop-opacity="0.34"/>
-        <stop offset="55%" stop-color="#15803D" stop-opacity="0.12"/>
-        <stop offset="100%" stop-color="#14532D" stop-opacity="0"/>
-      </radialGradient>
-      <linearGradient id="gvFieldWave1" x1="0%" y1="0%" x2="100%" y2="0%">
-        <stop offset="0%" stop-color="#22C55E" stop-opacity="0.10"/>
-        <stop offset="50%" stop-color="#DCFCE7" stop-opacity="0.16"/>
-        <stop offset="100%" stop-color="#22C55E" stop-opacity="0.06"/>
-      </linearGradient>
-    </defs>
-    <rect width="1200" height="420" fill="url(#gvHeroGlow)"/>
-    <!-- Subtle terraced smart-farming crop field contours -->
-    <path d="M0 335 C 240 275, 480 375, 760 305 C 940 260, 1080 280, 1200 250 L 1200 420 L 0 420 Z" fill="url(#gvFieldWave1)"/>
-    <path d="M0 370 C 290 325, 560 405, 860 340 C 1020 306, 1120 320, 1200 300 L 1200 420 L 0 420 Z" fill="#22C55E" fill-opacity="0.09"/>
-    <path d="M-20 315 C 250 255, 500 355, 780 285 C 950 242, 1090 258, 1220 228" fill="none" stroke="#DCFCE7" stroke-opacity="0.18" stroke-width="1.5" stroke-dasharray="6 8"/>
-    <!-- Precision Agriculture Telemetry Nodes & Signal Arcs -->
-    <g stroke="#DCFCE7" stroke-opacity="0.22" fill="none">
-      <circle cx="980" cy="110" r="34" stroke-width="1.2"/>
-      <circle cx="980" cy="110" r="64" stroke-width="1" stroke-dasharray="4 6"/>
-      <circle cx="980" cy="110" r="96" stroke-width="0.9" stroke-dasharray="2 8"/>
-      <line x1="980" y1="110" x2="860" y2="195" stroke-width="1" stroke-dasharray="3 5"/>
-      <line x1="980" y1="110" x2="1095" y2="180" stroke-width="1" stroke-dasharray="3 5"/>
-    </g>
-    <g fill="#22C55E" fill-opacity="0.7">
-      <circle cx="980" cy="110" r="4.5"/>
-      <circle cx="860" cy="195" r="3.5"/>
-      <circle cx="1095" cy="180" r="3.5"/>
-    </g>
-  </svg>
-`;
+// International Year of the Woman Farmer 2026 — Cinematic Animated Hero Background Scenes
+// Seamless 6-scene GPU-accelerated Ken Burns reel with static poster fallback & reduced-motion support
+const HERO_IYWF_POSTER_URL = "./assets/images/hero-iywf-paddy-planting.jpg";
+const HERO_IYWF_SCENES = [
+  {
+    src: "./assets/images/hero-iywf-paddy-planting.jpg",
+    alt: "Indian women farmers planting rice seedlings together in sunlit green paddy fields",
+    panClass: "gv-hero-iywf-slide--a",
+    delaySec: -2,
+    position: "center 34%"
+  },
+  {
+    src: "./assets/images/hero-iywf-harvest.jpg",
+    alt: "Smiling Indian women farmers harvesting abundant crops in green and golden fields",
+    panClass: "gv-hero-iywf-slide--b",
+    delaySec: -37,
+    position: "center 28%"
+  },
+  {
+    src: "./assets/images/hero-iywf-agritech.jpg",
+    alt: "Indian women farmers using modern agricultural tablet, drip irrigation, and drone technology",
+    panClass: "gv-hero-iywf-slide--a",
+    delaySec: -30,
+    position: "center 26%"
+  },
+  {
+    src: "./assets/images/iywf-scene-1.jpg",
+    alt: "Indian woman farmer tending lush green terraced crops in natural morning sunlight",
+    panClass: "gv-hero-iywf-slide--b",
+    delaySec: -23,
+    position: "center 24%"
+  },
+  {
+    src: "./assets/images/iywf-scene-2.jpg",
+    alt: "Indian women farmers collaborating together with modern mobile agri guidance in green fields",
+    panClass: "gv-hero-iywf-slide--a",
+    delaySec: -16,
+    position: "center 24%"
+  },
+  {
+    src: "./assets/images/iywf-scene-3.jpg",
+    alt: "Empowered Indian woman farmer standing proudly in verdant green agricultural fields at golden hour",
+    panClass: "gv-hero-iywf-slide--b",
+    delaySec: -9,
+    position: "center 26%"
+  }
+];
+
+function renderHomeHeroAnimatedBackground(rawVideoUrl = "") {
+  const safeVideo = safeUrl(rawVideoUrl);
+  const validVideoSrc = safeVideo && /\.(?:mp4|webm)(?:\?.*)?$/i.test(safeVideo) ? safeVideo : "";
+
+  return `
+    <div class="gv-hero-iywf-stage" data-hero-iywf-bg="true" aria-hidden="true">
+      <!-- Immediate static poster & reduced-motion fallback -->
+      <img
+        src="${HERO_IYWF_POSTER_URL}"
+        alt=""
+        loading="eager"
+        decoding="async"
+        class="gv-hero-iywf-poster"
+        onerror="this.style.display='none';"
+      />
+
+      <!-- Seamless 6-scene slow-moving cinematic Ken Burns reel -->
+      ${HERO_IYWF_SCENES.map((scene, idx) => `
+        <div
+          class="gv-hero-iywf-slide ${scene.panClass}"
+          style="animation-delay: ${scene.delaySec}s;"
+        >
+          <img
+            src="${scene.src}"
+            alt=""
+            loading="${idx < 2 ? "eager" : "lazy"}"
+            decoding="async"
+            style="object-position: ${scene.position};"
+            onerror="this.parentElement.style.display='none';"
+          />
+        </div>
+      `).join("")}
+
+      ${validVideoSrc ? `
+        <!-- Optional verified looping background video when provided in app settings -->
+        <video
+          class="gv-hero-iywf-video"
+          autoplay
+          muted
+          loop
+          playsinline
+          webkit-playsinline="true"
+          preload="metadata"
+          poster="${HERO_IYWF_POSTER_URL}"
+          oncanplay="this.style.opacity='1';"
+          onerror="this.remove();"
+        >
+          <source src="${escapeHtml(validVideoSrc)}" />
+        </video>
+      ` : ""}
+
+      <!-- Subtle golden sunlight glow, fine agri-grid texture & dark-green contrast scrim -->
+      <div class="gv-hero-iywf-sunlight"></div>
+      <div class="gv-hero-iywf-scrim"></div>
+      <div class="absolute inset-0 z-[5] gv-hero-grid opacity-55"></div>
+    </div>
+  `;
+}
 
 function renderGreenHeavenCompactCard() {
   const gh = GREEN_HEAVEN_CONFIG;
@@ -206,25 +277,39 @@ export function renderHomeView(state) {
         ` : ""}
       </div>
 
-      <!-- ==================== SMART AGRICULTURE HERO HEADER ==================== -->
+      <!-- ==================== SMART AGRICULTURE HERO HEADER (IYWF 2026 ANIMATED BACKGROUND) ==================== -->
       <section class="relative overflow-hidden rounded-3xl gv-hero-agritech text-white">
-        <div class="absolute inset-0 gv-hero-grid pointer-events-none"></div>
-        ${SMART_FARMING_HERO_ART}
+        ${renderHomeHeroAnimatedBackground(settings.heroVideoUrl)}
 
         <div class="relative z-10 p-5 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div class="space-y-4 max-w-2xl">
+            <!-- Prominent Guru Ji Vision App Branding -->
+            <div class="flex flex-wrap items-center gap-2.5">
+              <div class="inline-flex items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 rounded-2xl bg-[#052E16]/60 border border-white/25 backdrop-blur-md shadow-[0_6px_18px_-8px_rgba(0,0,0,0.45)] max-w-full">
+                <img src="./assets/icons/logo.svg" alt="Guru Ji Vision Logo" class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl shadow-sm ring-1 ring-[#86EFAC]/55 shrink-0" />
+                <div class="min-w-0 leading-tight">
+                  <div class="font-display text-sm sm:text-base font-extrabold tracking-[0.14em] uppercase text-white drop-shadow-sm truncate">
+                    GURU JI VISION
+                  </div>
+                  <div class="text-[9.5px] sm:text-[10px] font-bold tracking-[0.06em] uppercase text-[#FDE68A] truncate">
+                    International Year of the Woman Farmer 2026
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div class="flex flex-wrap items-center gap-2">
-              <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/12 border border-white/20 backdrop-blur-sm text-[11px] font-bold text-[#DCFCE7]">
+              <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#052E16]/50 border border-white/22 backdrop-blur-md text-[11px] font-bold text-[#DCFCE7]">
                 <span class="w-2 h-2 rounded-full bg-[#22C55E] shadow-[0_0_8px_#22C55E]"></span>
                 <span data-home-slot="cloud-status">${state.cloudConnected ? "Live Smart Agri Cloud Connected" : "Smart Agriculture • Open Public Access"}</span>
               </span>
-              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 text-[11px] font-bold text-[#DCFCE7]">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#14532D]/55 border border-[#86EFAC]/35 backdrop-blur-md text-[11px] font-bold text-[#DCFCE7]">
                 Smart Agriculture Technology Platform
               </span>
             </div>
 
             ${state.user ? `
-              <div class="inline-flex items-center gap-3 rounded-2xl bg-white/12 border border-white/20 backdrop-blur-sm px-3.5 py-2.5 max-w-full">
+              <div class="inline-flex items-center gap-3 rounded-2xl bg-[#052E16]/50 border border-white/22 backdrop-blur-md px-3.5 py-2.5 max-w-full shadow-sm">
                 ${userPhoto
                   ? `<img src="${escapeHtml(userPhoto)}" alt="${escapeHtml(userDisplayName)}" class="w-9 h-9 rounded-xl object-cover ring-2 ring-[#22C55E]/70 shrink-0" />`
                   : `<div class="w-9 h-9 rounded-xl bg-[#22C55E]/25 border border-[#DCFCE7]/30 text-white font-extrabold text-sm flex items-center justify-center shrink-0">${escapeHtml(userDisplayName.charAt(0).toUpperCase())}</div>`
@@ -232,9 +317,9 @@ export function renderHomeView(state) {
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-1.5">
                     <span data-home-slot="user-name" class="text-xs sm:text-sm font-extrabold text-white truncate">Welcome, ${escapeHtml(userDisplayName)}</span>
-                    <span data-home-slot="user-role" class="px-2 py-0.5 rounded-full bg-[#22C55E]/25 text-[#DCFCE7] text-[10px] font-extrabold">${escapeHtml(userRoleLabel)}</span>
+                    <span data-home-slot="user-role" class="px-2 py-0.5 rounded-full bg-[#22C55E]/30 text-[#DCFCE7] text-[10px] font-extrabold">${escapeHtml(userRoleLabel)}</span>
                   </div>
-                  <div data-home-slot="user-sub" class="text-[11px] text-[#DCFCE7]/85 truncate ${userSubMeta ? "" : "hidden"}">${escapeHtml(userSubMeta)}</div>
+                  <div data-home-slot="user-sub" class="text-[11px] text-[#DCFCE7]/90 truncate ${userSubMeta ? "" : "hidden"}">${escapeHtml(userSubMeta)}</div>
                 </div>
                 <button data-action="open-profile" type="button" class="ml-1 px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-[11px] font-extrabold text-white shrink-0 transition-colors">
                   Profile
@@ -243,10 +328,10 @@ export function renderHomeView(state) {
             ` : ""}
 
             <div class="space-y-2">
-              <h2 data-home-slot="hero-headline" class="font-display text-2xl sm:text-4xl font-bold leading-tight tracking-tight text-white">
+              <h2 data-home-slot="hero-headline" class="font-display text-2xl sm:text-4xl font-bold leading-tight tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.35)]">
                 ${escapeHtml(settings.heroHeadline)}
               </h2>
-              <p data-home-slot="about-text" class="text-sm sm:text-base text-[#DCFCE7]/90 leading-relaxed max-w-xl">
+              <p data-home-slot="about-text" class="text-sm sm:text-base text-[#ECFDF5]/95 leading-relaxed max-w-xl drop-shadow-[0_1px_6px_rgba(0,0,0,0.32)]">
                 ${escapeHtml(settings.aboutText)}
               </p>
             </div>
@@ -257,7 +342,7 @@ export function renderHomeView(state) {
                   <span>Continue with Google</span>
                 </button>
               ` : `
-                <button data-action="open-profile" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/14 hover:bg-white/24 border border-white/25 text-white text-xs sm:text-sm font-bold backdrop-blur-sm transition-colors">
+                <button data-action="open-profile" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#052E16]/50 hover:bg-[#052E16]/70 border border-white/30 text-white text-xs sm:text-sm font-bold backdrop-blur-md transition-colors shadow-sm">
                   <span>My Account &amp; Role</span>
                 </button>
               `}
@@ -273,7 +358,7 @@ export function renderHomeView(state) {
                 </button>
               ` : ""}
               ${state.isAdmin ? `
-                <button data-nav="admin" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/14 hover:bg-white/24 border border-white/25 text-white text-xs sm:text-sm font-bold backdrop-blur-sm transition-colors">
+                <button data-nav="admin" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#052E16]/50 hover:bg-[#052E16]/70 border border-white/30 text-white text-xs sm:text-sm font-bold backdrop-blur-md transition-colors shadow-sm">
                   <span>Admin Panel</span>
                 </button>
               ` : ""}
@@ -287,25 +372,25 @@ export function renderHomeView(state) {
 
           <!-- Compact Live Platform Counters -->
           <div class="grid grid-cols-3 lg:grid-cols-2 gap-2.5 sm:gap-3 shrink-0 lg:w-72">
-            <div class="rounded-2xl bg-white/10 border border-white/18 backdrop-blur-md p-3.5 text-center lg:text-left">
-              <div class="text-[10px] font-bold uppercase tracking-wider text-[#DCFCE7]/80">Resources</div>
+            <div class="rounded-2xl gv-hero-stat-card backdrop-blur-md p-3.5 text-center lg:text-left">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-[#DCFCE7]/90">Resources</div>
               <div data-home-slot="stat-materials" class="text-xl sm:text-2xl font-extrabold text-white mt-0.5">${publicMaterials.length}</div>
-              <div class="text-[11px] text-[#DCFCE7]/85">Notes &amp; PDFs</div>
+              <div class="text-[11px] text-[#DCFCE7]/90">Notes &amp; PDFs</div>
             </div>
-            <div class="rounded-2xl bg-white/10 border border-white/18 backdrop-blur-md p-3.5 text-center lg:text-left">
-              <div class="text-[10px] font-bold uppercase tracking-wider text-[#DCFCE7]/80">Experts</div>
+            <div class="rounded-2xl gv-hero-stat-card backdrop-blur-md p-3.5 text-center lg:text-left">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-[#DCFCE7]/90">Experts</div>
               <div data-home-slot="stat-professors" class="text-xl sm:text-2xl font-extrabold text-[#86EFAC] mt-0.5">${state.professors.length}</div>
-              <div class="text-[11px] text-[#DCFCE7]/85">Faculty Advisors</div>
+              <div class="text-[11px] text-[#DCFCE7]/90">Faculty Advisors</div>
             </div>
-            <div class="rounded-2xl bg-white/10 border border-white/18 backdrop-blur-md p-3.5 text-center lg:text-left">
-              <div class="text-[10px] font-bold uppercase tracking-wider text-[#DCFCE7]/80">Updates</div>
+            <div class="rounded-2xl gv-hero-stat-card backdrop-blur-md p-3.5 text-center lg:text-left">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-[#DCFCE7]/90">Updates</div>
               <div data-home-slot="stat-notices" class="text-xl sm:text-2xl font-extrabold text-white mt-0.5">${activeNotices.length}</div>
-              <div class="text-[11px] text-[#DCFCE7]/85">Active Notices</div>
+              <div class="text-[11px] text-[#DCFCE7]/90">Active Notices</div>
             </div>
-            <div class="hidden lg:block rounded-2xl bg-[#22C55E]/15 border border-[#22C55E]/30 backdrop-blur-md p-3.5 text-left">
-              <div class="text-[10px] font-bold uppercase tracking-wider text-[#DCFCE7]/85">Live Sessions</div>
+            <div class="hidden lg:block rounded-2xl gv-hero-stat-card--accent backdrop-blur-md p-3.5 text-left">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-[#DCFCE7]/90">Live Sessions</div>
               <div data-home-slot="stat-meetings" class="text-xl sm:text-2xl font-extrabold text-[#DCFCE7] mt-0.5">${upcomingMeetings.length}</div>
-              <div class="text-[11px] text-[#DCFCE7]/85">Scheduled Meets</div>
+              <div class="text-[11px] text-[#DCFCE7]/90">Scheduled Meets</div>
             </div>
           </div>
         </div>
