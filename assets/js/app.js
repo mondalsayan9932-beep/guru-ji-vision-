@@ -186,6 +186,11 @@ const state = {
   route: "home",
   lastZone: "",
   farmerZoneTab: "overview",
+  farmerCropGuide: {
+    selectedCropId: "",
+    activeTab: "overview",
+    seasonFilter: "ALL"
+  },
   lang: localStorage.getItem("gjv_lang") || "en",
   cloudConnected: false,
 
@@ -1195,10 +1200,10 @@ function navigateTo(route, optionsOrUpdateHash = true) {
       state.activeDoubtChat = null;
     }
   } else if (cleanRoute === "farmer-zone") {
-    if (opts.section !== undefined) {
-      state.farmerZoneTab = normalizeSectionForRoute("farmer-zone", opts.section);
-    } else if (!opts.preserveSection) {
-      state.farmerZoneTab = "overview";
+    state.farmerZoneTab = "overview";
+    if (state.farmerCropGuide) {
+      state.farmerCropGuide.selectedCropId = "";
+      state.farmerCropGuide.activeTab = "overview";
     }
   } else if (cleanRoute === "skill-zone") {
     if (opts.section !== undefined) {
@@ -2000,6 +2005,7 @@ function bindGlobalEvents() {
       "[data-nav-back]", "[data-nav]", "[data-action]",
       "[data-weather-quick]", "[data-weather-pick]", "[data-market-quick-crop]", "[data-market-quick-mandi]",
       "[data-student-sub]", "[data-student-sem]", "[data-student-cat]", "[data-student-jump-sem]", "[data-read-material]", "[data-quiz-q]",
+      "[data-open-crop-guide]", "[data-close-crop-guide]", "[data-crop-guide-tab]", "[data-crop-season-filter]", "[data-set-crop-lang]",
       "[data-load-crop-tool]", "[data-apply-crop-preset]", "[data-edit-fq]", "[data-del-fq]",
       "[data-ai-prompt]",
       "[data-comm-sub]", "[data-comm-topic]", "[data-comm-circle]", "[data-community-zone]", "[data-career-cat]", "[data-upvote-post]", "[data-report-post]", "[data-edit-post]", "[data-del-post]",
@@ -2403,6 +2409,50 @@ function bindGlobalEvents() {
     }
     if (target.dataset.readMaterial) { openMaterialReader(target.dataset.readMaterial); return; }
     if (target.dataset.quizQ) { state.quizAnswers[target.dataset.quizQ] = parseInt(target.dataset.quizOpt, 10); renderActiveView(); return; }
+
+    // Enhanced Bilingual Crop Production, Disease & Pest Management Guide interactions
+    if (target.dataset.openCropGuide) {
+      if (!state.farmerCropGuide) {
+        state.farmerCropGuide = { selectedCropId: "", activeTab: "overview", seasonFilter: "ALL" };
+      }
+      state.farmerCropGuide.selectedCropId = target.dataset.openCropGuide;
+      state.farmerCropGuide.activeTab = "overview";
+      renderActiveView();
+      document.querySelector("[data-crop-detail-view]")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (target.dataset.closeCropGuide) {
+      if (state.farmerCropGuide) {
+        state.farmerCropGuide.selectedCropId = "";
+        state.farmerCropGuide.activeTab = "overview";
+      }
+      renderActiveView();
+      document.querySelector("[data-crop-guide-directory]")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (target.dataset.cropGuideTab) {
+      if (!state.farmerCropGuide) {
+        state.farmerCropGuide = { selectedCropId: "", activeTab: "overview", seasonFilter: "ALL" };
+      }
+      state.farmerCropGuide.activeTab = target.dataset.cropGuideTab;
+      renderActiveView();
+      document.querySelector("[data-crop-detail-view]")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (target.dataset.cropSeasonFilter) {
+      if (!state.farmerCropGuide) {
+        state.farmerCropGuide = { selectedCropId: "", activeTab: "overview", seasonFilter: "ALL" };
+      }
+      state.farmerCropGuide.seasonFilter = target.dataset.cropSeasonFilter;
+      renderActiveView();
+      return;
+    }
+    if (target.dataset.setCropLang) {
+      state.lang = target.dataset.setCropLang === "bn" ? "bn" : "en";
+      localStorage.setItem("gjv_lang", state.lang);
+      renderActiveView();
+      return;
+    }
 
     // Farmer Help & Agri Tools presets (preserves parent zone context for nested Back!)
     if (target.dataset.loadCropTool || target.dataset.applyCropPreset) {

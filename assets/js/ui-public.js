@@ -49,8 +49,7 @@ import {
 } from "./common-zone-utils.js";
 import { mergeSkillPrograms } from "./skill-zone-data.js";
 import { renderSkillZoneWorkspace } from "./skill-zone-ui.js";
-import { computePublishedNearbyCategoryCounts, formatShopCountLabel } from "./women-nearby-data.js";
-import { renderNearbyServicesView } from "./women-nearby-ui.js";
+import { renderCropGuideSection } from "./crop-guide-ui.js";
 import {
   buildHomePromoBannerSignature,
   mountHomePromoBannerController,
@@ -897,14 +896,6 @@ export function renderStudentZoneView(state) {
 // ----------------------------------------------------------------------------
 export function renderFarmerZoneView(state) {
   const marketCount = (state.mandiApiRecords?.length || 0) + (state.firestoreMarketPrices?.filter((r) => r.published !== false).length || 0);
-  const activeFarmerTab = state.farmerZoneTab === "nearby" ? "nearby" : "overview";
-  const nearbyCounts = computePublishedNearbyCategoryCounts(state.nearbyServiceListings || []);
-  const liveCount = state.womenNearby?.apiResult?.liveListings?.length || 0;
-  const nearbyBadgeText = liveCount > 0
-    ? `${formatShopCountLabel(nearbyCounts.totalPublished + liveCount)} • 6 Categories`
-    : (nearbyCounts.totalPublished > 0
-        ? `${formatShopCountLabel(nearbyCounts.totalPublished)} • 6 Categories`
-        : "6 Shop Categories • Direct OSM");
 
   const farmerItems = [
     {
@@ -929,22 +920,13 @@ export function renderFarmerZoneView(state) {
       attrs: { "data-from-zone": "farmer-zone" }
     },
     {
-      route: "farmer-zone",
-      title: "Nearby Services – নিকটবর্তী দোকান ও কৃষি কেন্দ্র (6 Categories)",
-      subtitle: "Find Medical Stores, Fertilizer, Seed, Pesticide, Grocery & Agricultural Equipment shops by PIN Code or map using direct OpenStreetMap Overpass & Firestore",
-      icon: "mapPin",
-      accent: "teal",
-      badge: nearbyBadgeText,
-      featured: true,
-      attrs: { "data-farmer-zone-tab": "nearby" }
-    },
-    {
       route: "farmer",
       title: "Crop Information, Disease & Pest Management",
-      subtitle: "ICAR crop production guides (Paddy, Wheat, Potato, Mustard, Tomato, Jute), disease/pest IPM & crop photo query desk",
+      subtitle: "Bilingual (EN & বাংলা) ICAR/KVK guides for Paddy, Wheat, Potato, Mustard, Tomato & Jute — production, irrigation, nutrients, IPM, diseases & resistant varieties",
       icon: "sprout",
       accent: "forest",
-      badge: "ICAR IPM Guide",
+      badge: "EN & বাংলা Guide",
+      featured: true,
       attrs: { "data-from-zone": "farmer-zone" }
     },
     {
@@ -974,19 +956,8 @@ export function renderFarmerZoneView(state) {
       badge: `${mergeAgricultureSchemes(state.agricultureSchemes || [], false).length} Schemes • ${SCHEME_CATEGORIES.length} Categories`,
       featured: true,
       attrs: { "data-from-zone": "farmer-zone", "data-open-ff-sub": "schemes" }
-    },
-    {
-      route: "farmer-finance",
-      title: "Farmer Financial Support, Bank Rate Comparison & Helplines (কৃষক আর্থিক সহায়তা ও হেল্পলাইন)",
-      subtitle: "Verified Bank vs Private Lender interest rate comparison (KCC/SBI/RRB), toll-free Kisan Call Centre (1800-180-1551), Crop Insurance 14447 & legal rights",
-      icon: "shieldCheck",
-      accent: "indigo",
-      badge: "Financial Support & Rights",
-      attrs: { "data-from-zone": "farmer-zone", "data-open-ff-sub": "helplines" }
     }
   ];
-
-  const langCode = state.lang === "bn" ? "BN" : "EN";
 
   return `
     <div data-zone-dashboard="farmer-zone" class="space-y-6">
@@ -1006,37 +977,28 @@ export function renderFarmerZoneView(state) {
             <div class="space-y-1">
               <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#22C55E]/25 border border-[#22C55E]/40 text-[#DCFCE7] text-[10px] font-extrabold uppercase tracking-wider">Smart Farming &amp; Kisan Support</span>
               <h2 class="font-display text-2xl sm:text-3xl font-bold leading-tight">Farmer Zone | কৃষক জোন</h2>
-              <p class="text-xs sm:text-sm text-[#DCFCE7]/90">Smart Agriculture, Farming Resources, Nearby Local Shops and Farmer Support.</p>
+              <p class="text-xs sm:text-sm text-[#DCFCE7]/90">Smart Agriculture, Crop Production &amp; IPM Guides, Farming Resources, Government Schemes and Farmer Support.</p>
             </div>
           </div>
           <div class="flex flex-wrap gap-2 shrink-0">
             <span class="px-3 py-1.5 rounded-xl bg-white/12 border border-white/20 text-xs font-bold text-[#DCFCE7]">Live Mandi Rates</span>
-            <span class="px-3 py-1.5 rounded-xl bg-white/12 border border-white/20 text-xs font-bold text-[#DCFCE7]">Nearby 6-Cat Shops</span>
+            <span class="px-3 py-1.5 rounded-xl bg-white/12 border border-white/20 text-xs font-bold text-[#DCFCE7]">Crop IPM Guides</span>
             <span class="px-3 py-1.5 rounded-xl bg-white/12 border border-white/20 text-xs font-bold text-[#DCFCE7]">Govt Schemes</span>
           </div>
         </div>
       </section>
 
-      <!-- Farmer Zone Sub-Section Switcher (Services vs Shared Nearby Services) -->
+      <!-- Farmer Zone Quick Navigation Tabs -->
       <nav data-farmer-zone-tabs="1" class="zn-tab-bar zn-tab-bar-wrap no-scrollbar" aria-label="Farmer Zone Navigation">
         <button
           type="button"
           data-farmer-zone-tab="overview"
-          aria-pressed="${activeFarmerTab === "overview" ? "true" : "false"}"
-          class="zn-tab-btn ${activeFarmerTab === "overview" ? "is-active" : ""}"
+          aria-pressed="true"
+          class="zn-tab-btn is-active"
         >
           ${AGRI_ICONS.farmer}
           <span>Farmer Services</span>
           <span class="zn-tab-count">${farmerItems.length}</span>
-        </button>
-        <button
-          type="button"
-          data-farmer-zone-tab="nearby"
-          aria-pressed="${activeFarmerTab === "nearby" ? "true" : "false"}"
-          class="zn-tab-btn ${activeFarmerTab === "nearby" ? "is-active" : ""}"
-        >
-          ${AGRI_ICONS.marketplace}
-          <span>Nearby Services (6 Shop Categories)</span>
         </button>
         <button type="button" data-nav="market" data-from-zone="farmer-zone" class="zn-tab-btn">
           ${AGRI_ICONS.market}
@@ -1046,34 +1008,33 @@ export function renderFarmerZoneView(state) {
           ${AGRI_ICONS.weather}
           <span>Weather</span>
         </button>
+        <button type="button" data-nav="farmer" data-from-zone="farmer-zone" class="zn-tab-btn">
+          ${AGRI_ICONS.farmer}
+          <span>Crop &amp; IPM Guide</span>
+        </button>
         <button type="button" data-nav="farmer-finance" data-from-zone="farmer-zone" data-open-ff-sub="schemes" class="zn-tab-btn">
           ${AGRI_ICONS.scheme}
           <span>Govt Schemes</span>
         </button>
       </nav>
 
-      ${activeFarmerTab === "nearby" ? `
-        <!-- Shared Nearby Services Component (Identical Direct OSM Discovery Engine as Women Farmer Dashboard) -->
-        ${renderNearbyServicesView(state, langCode, { dashboardContext: "FARMER" })}
-      ` : `
-        <!-- Farmer-Specific Modules Navigation Cards -->
-        <section class="space-y-3">
-          <div class="flex flex-wrap items-end justify-between gap-2 px-1">
-            <div>
-              <h3 class="text-base sm:text-lg font-extrabold text-[#14532D] tracking-tight">Smart Farming, Nearby Services, Advisory &amp; Government Support</h3>
-              <p class="text-xs text-[#475569]">Mandi Prices, Weather Forecast, Nearby Local Shops (6 Categories), Crop Information, Pest &amp; Disease Management, Advisory, Govt Schemes &amp; Resources</p>
-            </div>
-            <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">${farmerItems.length} Services</span>
+      <!-- Farmer-Specific Modules Navigation Cards -->
+      <section class="space-y-3">
+        <div class="flex flex-wrap items-end justify-between gap-2 px-1">
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold text-[#14532D] tracking-tight">Smart Farming, Crop Production &amp; IPM, Advisory &amp; Government Support</h3>
+            <p class="text-xs text-[#475569]">Mandi Prices, Weather Forecast, Crop Production, Disease &amp; Pest Management, Advisory, Precision Calculators &amp; Govt Schemes</p>
           </div>
-          ${renderFeatureNavGrid(farmerItems, {
-            zone: "farmer",
-            columnsClass: "grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3.5"
-          })}
-        </section>
+          <span class="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#D9EAE0] text-[11px] font-bold text-[#15803D]">${farmerItems.length} Services</span>
+        </div>
+        ${renderFeatureNavGrid(farmerItems, {
+          zone: "farmer",
+          columnsClass: "grid-cols-2 md:grid-cols-3 xl:grid-cols-3 gap-2.5 sm:gap-3.5"
+        })}
+      </section>
 
-        <!-- 5 Common Services -->
-        ${renderSharedCommonModulesSection(state, "farmer-zone")}
-      `}
+      <!-- 5 Common Services -->
+      ${renderSharedCommonModulesSection(state, "farmer-zone")}
     </div>
   `;
 }
@@ -1379,50 +1340,19 @@ export function renderFarmerView(state) {
           </div>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-2 border-t border-white/15">
-          <button data-nav="weather" class="px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold text-left">⛅ আবহাওয়া / Weather</button>
-          <button data-nav="market" class="px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold text-left">📊 বাজারদর / Mandi Price</button>
-          <button data-nav="farmer-zone" data-open-farmer-tab="nearby" class="px-3 py-2.5 rounded-xl bg-emerald-400/95 hover:bg-emerald-300 text-[#052E16] text-xs font-extrabold text-left">📍 Nearby Shops</button>
-          <button data-nav="marketplace" class="px-3 py-2.5 rounded-xl bg-amber-400/95 hover:bg-amber-300 text-[#0C3B20] text-xs font-extrabold text-left">🌿 Green Heaven Store</button>
-          <button data-nav="farmer-advisor" class="px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold text-left">👨‍🌾 বিশেষজ্ঞ পরামর্শ</button>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-2 border-t border-white/15">
+          <button data-nav="weather" data-from-zone="farmer-zone" class="px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold text-left">⛅ আবহাওয়া / Weather</button>
+          <button data-nav="market" data-from-zone="farmer-zone" class="px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold text-left">📊 বাজারদর / Mandi Price</button>
+          <button data-nav="marketplace" data-from-zone="farmer-zone" class="px-3 py-2.5 rounded-xl bg-amber-400/95 hover:bg-amber-300 text-[#0C3B20] text-xs font-extrabold text-left">🌿 Green Heaven Store</button>
+          <button data-nav="farmer-advisor" data-from-zone="farmer-zone" class="px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold text-left">👨‍🌾 বিশেষজ্ঞ পরামর্শ</button>
           <button data-nav="money" data-from-zone="farmer-zone" data-open-money-scope="FARMER" class="px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold text-left">🔒 কৃষি আয়-ব্যয় হিসাব</button>
         </div>
       </div>
 
       ${renderGreenHeavenCompactCard()}
 
-      <!-- Crop Production, Disease & IPM Knowledge Base (All 6 Original Crops) -->
-      <div class="space-y-3">
-        <h3 class="text-base font-extrabold text-[#14532D] px-1">Crop Production, Disease &amp; Pest Management Guide</h3>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          ${CROP_PRESETS.map((crop) => `
-            <article class="gv-card p-4 sm:p-5 flex flex-col justify-between gap-3">
-              <div class="space-y-2">
-                <div class="flex items-start justify-between gap-2">
-                  <div>
-                    <h4 class="text-base font-extrabold text-[#14532D]">${escapeHtml(crop.nameEn)}</h4>
-                    <p class="text-xs font-semibold text-[#1E7E45]">${escapeHtml(crop.nameBn)}</p>
-                  </div>
-                  <span class="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 text-[10px] font-bold shrink-0">NPK ${crop.npkPerHa.n}:${crop.npkPerHa.p}:${crop.npkPerHa.k}</span>
-                </div>
-                <div class="text-xs text-[#496052] space-y-1">
-                  <p><strong>Season:</strong> ${escapeHtml(crop.season)}</p>
-                  <p><strong>Soil pH:</strong> ${escapeHtml(crop.soilPh)}</p>
-                  <p><strong>Seed Rate:</strong> ${escapeHtml(crop.seedRateKgPerHa)}</p>
-                  <p><strong>Diseases:</strong> ${escapeHtml(crop.majorDiseases.join(", "))}</p>
-                  <p><strong>Pests:</strong> ${escapeHtml(crop.majorPests.join(", "))}</p>
-                </div>
-                <div class="rounded-xl bg-[#F1F7F2] border border-[#CDE0D3] p-2.5 text-xs text-[#132219] leading-relaxed">
-                  <strong>IPM Guidance:</strong> ${escapeHtml(crop.ipmGuidance)}
-                </div>
-              </div>
-              <button data-load-crop-tool="${escapeHtml(crop.id)}" class="w-full py-2.5 rounded-xl bg-[#EDF4EE] hover:bg-[#D8F3DC] text-[#14532D] text-xs font-extrabold transition-colors">
-                Open in Fertilizer &amp; Seed Calculator →
-              </button>
-            </article>
-          `).join("")}
-        </div>
-      </div>
+      <!-- Enhanced Bilingual Crop Production, Disease & Pest Management Guide (All 6 Crops) -->
+      ${renderCropGuideSection(state)}
 
       <!-- Submit / Edit Private Farmer Crop Query -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">

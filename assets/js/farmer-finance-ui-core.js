@@ -69,8 +69,9 @@ export function renderAuthGateCard(title, subtitle) {
 
 export function renderFarmerFinanceView(state) {
   const ff = state.farmerFinance || {};
+  const isFromFarmerZone = state.lastZone === "farmer-zone";
   const rawTab = ff.subTab || "schemes";
-  const activeTab = (rawTab === "helplines" || rawTab === "rights") ? "helplines" : "schemes";
+  const activeTab = !isFromFarmerZone && (rawTab === "helplines" || rawTab === "rights") ? "helplines" : "schemes";
   const mergedSchemes = mergeAgricultureSchemes(state.agricultureSchemes || [], false);
 
   const bodyHtml = activeTab === "helplines"
@@ -119,19 +120,21 @@ export function renderFarmerFinanceView(state) {
         </div>
       </section>
 
-      <!-- ==================== SIMPLE 2-DESTINATION SWITCHER ==================== -->
-      <div class="flex flex-wrap items-center gap-2">
-        ${SUB_TABS.map((t) => `
-          <button data-ff-tab="${t.key}" type="button" class="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold border transition-all ${
-            activeTab === t.key
-              ? "bg-[#064E3B] text-white border-[#064E3B] shadow-sm"
-              : "bg-white text-[#064E3B] border-[#CBD5E1] hover:bg-[#ECFDF5]"
-          }">
-            <span class="shrink-0">${t.icon}</span>
-            <span>${escapeHtml(t.label)}</span>
-          </button>
-        `).join("")}
-      </div>
+      ${isFromFarmerZone ? "" : `
+        <!-- ==================== SIMPLE 2-DESTINATION SWITCHER ==================== -->
+        <div class="flex flex-wrap items-center gap-2">
+          ${SUB_TABS.map((t) => `
+            <button data-ff-tab="${t.key}" type="button" class="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold border transition-all ${
+              activeTab === t.key
+                ? "bg-[#064E3B] text-white border-[#064E3B] shadow-sm"
+                : "bg-white text-[#064E3B] border-[#CBD5E1] hover:bg-[#ECFDF5]"
+            }">
+              <span class="shrink-0">${t.icon}</span>
+              <span>${escapeHtml(t.label)}</span>
+            </button>
+          `).join("")}
+        </div>
+      `}
 
       <!-- ==================== ACTIVE SECTION CONTENT ==================== -->
       ${bodyHtml}
